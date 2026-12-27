@@ -187,6 +187,65 @@
     padding: 8px;
 }
 
+/* Searchable type picker (createSearchableEnumInput): a text input standing in
+   for the categorized <select>, with a fixed-position results panel on <body>
+   so the card's overflow:hidden cannot clip it. The input mirrors the select
+   box + chevron above so rows keep one visual language. */
+.form-grid .type-picker { position: relative; min-width: 0; }
+.form-grid .type-picker > .type-picker-input {
+    width: 100%;
+    box-sizing: border-box;
+    padding-right: 32px;
+    cursor: text;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23a1a1aa' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 10px center;
+}
+.form-grid .type-picker > .type-picker-input:focus {
+    outline: none;
+    border-color: var(--brand-primary);
+    box-shadow: 0 0 0 2px rgba(0, 212, 170, 0.15);
+}
+/* .invalid sits on the wrapper (the Save gate scans for the class); paint the
+   input inside it, mirroring .form-grid .invalid on a native select. */
+.form-grid .type-picker.invalid > .type-picker-input { border-color: var(--danger); }
+.type-picker-panel {
+    position: fixed;
+    z-index: 10000;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-sm);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+    padding: 4px 0;
+    box-sizing: border-box;
+}
+.type-picker-heading {
+    padding: 8px 12px 4px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text-secondary);
+}
+.type-picker-option {
+    padding: 10px 12px;
+    font-size: 14px;
+    line-height: 1.35;
+    color: var(--text-primary);
+    cursor: pointer;
+    word-break: break-word;
+    -webkit-tap-highlight-color: transparent;
+}
+.type-picker-option.highlighted { background: var(--bg-elevated); }
+.type-picker-option.selected { color: var(--brand-primary); font-weight: 600; }
+.type-picker-none {
+    padding: 12px;
+    font-size: 14px;
+    color: var(--text-secondary);
+}
+
 /* Native <input type=time> (createTimeInput) inherits the .form-grid input box
    above, but Chrome-58 WebKit paints the INTERNAL time chrome (digits, spin
    buttons, the clock icon) in default light-theme colours that clash with the
