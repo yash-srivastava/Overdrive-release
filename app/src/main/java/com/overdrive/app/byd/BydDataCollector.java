@@ -10842,7 +10842,6 @@ public class BydDataCollector {
 
             // Charging rest time via instrument feature IDs (primary path)
             // Fallback to chargingDevice.getChargingRestTime() is in collectChargingExtended()
-            // Validates: 255 = not available, hours 0-23, minutes 0-59
             //
             // CRITICAL: reset to UNAVAILABLE FIRST so this value RE-DERIVES every poll.
             // The builder carries the previous snapshot forward via toBuilder(), and the
@@ -10862,7 +10861,7 @@ public class BydDataCollector {
                 if (hourVal != null && minVal != null) {
                     int hours = BydDeviceHelper.getIntValue(hourVal);
                     int minutes = BydDeviceHelper.getIntValue(minVal);
-                    if (hours != 255 && minutes != 255 && hours >= 0 && hours <= 23 && minutes >= 0 && minutes <= 59) {
+                    if (isChargingRestTime(hours, minutes)) {
                         b.chargingRestTimeHours(hours);
                         b.chargingRestTimeMinutes(minutes);
                     }
@@ -14953,6 +14952,14 @@ public class BydDataCollector {
     }
 
     /**
+     * Whether the car's time to full is a real one. The limits are the SDK's REST_HOUR_MAX and REST_MINUTE_MAX, and
+     * 255 means not available. A slow charge with the car on can take days, so the hours don't stop at 23.
+     */
+    static boolean isChargingRestTime(int hours, int minutes) {
+        return hours >= 0 && hours <= 254 && minutes >= 0 && minutes <= 59;
+    }
+
+    /**
      * Extended charging data: charging rest time (time-to-full).
      * Called from collectAll() (every poll, so a live charge keeps it fresh)
      * and collectAllFull(). Acts as the fallback when the instrument feature-ID
@@ -14972,7 +14979,7 @@ public class BydDataCollector {
                         if (times.length >= 2) {
                             int hours = times[0];
                             int minutes = times[1];
-                            if (hours != 255 && minutes != 255 && hours >= 0 && hours <= 23 && minutes >= 0 && minutes <= 59) {
+                            if (isChargingRestTime(hours, minutes)) {
                                 b.chargingRestTimeHours(hours);
                                 b.chargingRestTimeMinutes(minutes);
                             }
