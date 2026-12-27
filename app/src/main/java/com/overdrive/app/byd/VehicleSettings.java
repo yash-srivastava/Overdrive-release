@@ -33,7 +33,7 @@ public final class VehicleSettings {
         String feature;
         /** Setting-device getter that returns 1 when the car has the setting. */
         String fitted;
-        /** Row of the car's system settings table, above 0 when the car's own screen offers the setting. */
+        /** Row for {@link BydCarSettings#readEquipment}, above 0 when the car's own screen offers the setting. */
         String shown;
         String getter, setter;
         int readId, writeId;

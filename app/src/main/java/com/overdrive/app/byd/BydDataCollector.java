@@ -26175,10 +26175,19 @@ public class BydDataCollector {
         return getterInt(BydDeviceHelper.callGetter(settingDevice, getter)) == 1;
     }
 
+    /** Answers of {@link BydCarSettings#readEquipment}, which don't change. Guarded by vehicleSettingsLock. */
+    private final java.util.Map<String, Integer> equipment = new java.util.HashMap<>();
+
     private boolean isFitted(VehicleSettings.Setting setting) {
-        return (setting.fitted == null || carHas(setting.fitted))
-                && (setting.shown == null
-                        || BydCarSettings.getInstance().readSystemInt(setting.shown, 0) > 0);
+        if (setting.fitted != null && !carHas(setting.fitted)) return false;
+        if (setting.shown == null) return true;
+        Integer row = equipment.get(setting.shown);
+        if (row == null) {
+            row = BydCarSettings.getInstance().readEquipment(setting.shown);
+            if (row == Integer.MIN_VALUE) return false;
+            equipment.put(setting.shown, row);
+        }
+        return row > 0;
     }
 
     private int readVehicleSetting(VehicleSettings.Setting setting) {
