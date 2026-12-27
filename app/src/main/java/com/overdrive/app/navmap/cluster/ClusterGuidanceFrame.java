@@ -86,4 +86,23 @@ public final class ClusterGuidanceFrame {
                 return maneuverType == 26 || maneuverType == 27 ? 17 : 9;
         }
     }
+
+    /** Windshield HUD icon namespace, derived from {@link #canIcon()}. */
+    public int hudIcon() {
+        int icon = canIcon();
+        switch (icon) {
+            case 1: return 1;
+            case 2: return 2;
+            case 3: case 4: return 3;
+            case 5: case 6: return 4;
+            case 7: return 5;
+            case 8: return 6;
+            case 9: return 7;
+            case 10: return 12;
+            case 13: return 53;
+            case 14: return 51;
+            case 48: return 58;
+            default: return icon >= 15 && icon <= 44 ? 18 : 8;
+        }
+    }
 }

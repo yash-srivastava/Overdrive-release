@@ -15,9 +15,9 @@
     <string name="projection_guidance_di5">Experimental DiLink 5 cluster strip</string>
     <string name="projection_guidance_notifications">Map notification access</string>
     <string name="projection_guidance_setup">Save, then start navigation in RoadSense. Google Maps or Waze also need Map notification access.\n\nKeep the DiLink 3 HUD on and stop any built-in navigation. If your car offers a HUD setting for navigation content, enable it; not every model has one. This toggle does not power the HUD, and arrow rendering still needs an in-car check.</string>
-    <string name="projection_guidance_setup_di5">Save, then start navigation in RoadSense. Google Maps or Waze also need Map notification access.\n\nThe DiLink 5 cluster strip is experimental. Stop any full-screen cluster cast or map before testing it. Windshield guidance is unavailable on DiLink 5.</string>
+    <string name="projection_guidance_setup_di5">Save, then start navigation in RoadSense. Google Maps or Waze also need Map notification access.\n\nThe DiLink 5 cluster strip is experimental. Stop any full-screen cluster cast or map before testing it.</string>
     <string name="projection_keyboard_auto">Automatically open the DiLink 5 keyboard on cluster text fields</string>
-    <string name="projection_guidance_saved">Saved. Windshield guidance is DiLink 3 only; DiLink 5 strip rendering still needs an in-car check.</string>
+    <string name="projection_guidance_saved">Saved. Guidance on the driver display and windshield HUD still needs an in-car check.</string>
     <string name="projection_tools_dialog_title">Projection tools</string>
     <string name="projection_tools_description">Set up navigation, app size and text input for the cluster.</string>
     <string name="projection_tools_navigation">Navigation guidance</string>
@@ -31,7 +31,9 @@
     <string name="projection_tools_di3_description">Send directions to the windshield HUD and cluster strip. Confirm arrow rendering in the car.</string>
     <string name="projection_tools_di3_only">Available in DiLink 3 mode.</string>
     <string name="projection_tools_di5_title">DiLink 5 cluster strip</string>
-    <string name="projection_tools_di5_description">Experimental directions on the cluster strip. Windshield guidance is unavailable in DiLink 5.</string>
+    <string name="projection_tools_di5_description">Experimental directions on the cluster strip.</string>
     <string name="projection_tools_di5_only">Available in DiLink 5 mode.</string>
+    <string name="projection_tools_di5_hud_title">DiLink 5 windshield HUD</string>
+    <string name="projection_tools_di5_hud_description">Shows the next turn, its distance and the road name on the windshield HUD, if your car has one. Turn the HUD on first.</string>
     <string name="projection_tools_setup">Getting started</string>
 </resources>

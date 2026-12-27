@@ -28,6 +28,7 @@ object ClusterGuidanceClient {
         val config = all.optJSONObject("projection")
         config?.optBoolean("clusterGuidanceEnabled", false) == true ||
             config?.optBoolean("clusterGuidanceDi5StripEnabled", false) == true ||
+            config?.optBoolean("clusterGuidanceDi5HudEnabled", false) == true ||
             // Custom Layouts draws the guidance on its own cluster.
             all.optJSONObject(CustomLayoutsConfig.SECTION)?.optBoolean(CustomLayoutsConfig.ENABLED, false) == true
     } catch (_: Throwable) { false }

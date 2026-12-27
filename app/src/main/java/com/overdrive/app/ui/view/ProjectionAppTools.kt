@@ -205,7 +205,7 @@ object ProjectionAppTools {
                 return@launch
             }
             val values = booleanArrayOf(status.optBoolean("enabled", false),
-                status.optBoolean("di5StripEnabled", false))
+                status.optBoolean("di5StripEnabled", false), status.optBoolean("di5HudEnabled", false))
             val body = ProjectionToolsUi.body(ctx)
             fun setting(index: Int, title: Int, description: Int, supported: Boolean, mode: Int) {
                 val card = ProjectionToolsUi.card(ctx)
@@ -229,6 +229,8 @@ object ProjectionAppTools {
                 status.optBoolean("windshieldHudSupported", false), R.string.projection_tools_di3_only)
             setting(1, R.string.projection_tools_di5_title, R.string.projection_tools_di5_description,
                 status.optBoolean("di5StripExperimental", false), R.string.projection_tools_di5_only)
+            setting(2, R.string.projection_tools_di5_hud_title, R.string.projection_tools_di5_hud_description,
+                status.optBoolean("di5HudSupported", false), R.string.projection_tools_di5_only)
             val setup = ProjectionToolsUi.card(ctx).apply {
                 addView(ProjectionToolsUi.text(ctx, ctx.getString(R.string.projection_tools_setup), true))
                 ProjectionToolsUi.addSection(this, ProjectionToolsUi.text(ctx,
@@ -261,7 +263,8 @@ object ProjectionAppTools {
                     owner.lifecycleScope.launch {
                         val result = withContext(Dispatchers.IO) {
                             request("/api/cluster/guidance/settings", JSONObject()
-                                .put("enabled", values[0]).put("di5StripEnabled", values[1]))
+                                .put("enabled", values[0]).put("di5StripEnabled", values[1])
+                                .put("di5HudEnabled", values[2]))
                         }
                         if (!currentView(fragment, owner) || !dialog.isShowing) return@launch
                         if (result?.optBoolean("success", false) == true) {
