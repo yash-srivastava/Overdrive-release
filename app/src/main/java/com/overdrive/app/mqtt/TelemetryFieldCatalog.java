@@ -276,6 +276,12 @@ public final class TelemetryFieldCatalog {
         // door_open: any door, the hood or the trunk. locked: 1 = locked (payloads inverted for
         // HA's lock class in HomeAssistantDiscovery).
         add("door_open", "Doors", BINARY, "door", null, null, null, false, 0);
+        add("door_open_lf", "Door Front Left",  BINARY, "door", null, null, null, false, 0);
+        add("door_open_rf", "Door Front Right", BINARY, "door", null, null, null, false, 0);
+        add("door_open_lr", "Door Rear Left",   BINARY, "door", null, null, null, false, 0);
+        add("door_open_rr", "Door Rear Right",  BINARY, "door", null, null, null, false, 0);
+        add("hood_open",    "Hood",             BINARY, "door", null, null, null, false, 0);
+        add("trunk_open",   "Trunk",            BINARY, "door", null, null, null, false, 0);
         add("locked",    "Lock",  BINARY, "lock", null, null, null, false, 0);
 
         // ---------- Arrays / time: present but not mapped to entities ----------
