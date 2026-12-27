@@ -26089,6 +26089,64 @@ public class BydDataCollector {
         }
     }
 
+    private static final long CONTROL_STATES_TTL_MS = 30_000L;
+    private final Object controlStatesLock = new Object();
+    private org.json.JSONObject controlStates;
+    private long controlStatesAtMs;
+
+    /**
+     * Adds the current state of the switches and selects MQTT can control, read from the car at most
+     * every 30 s. Not on DiLink 5, where these ADAS getters are stubs.
+     */
+    public void putControlStates(org.json.JSONObject out) {
+        if (isDiLink5Vehicle()) return;
+        org.json.JSONObject states;
+        synchronized (controlStatesLock) {
+            long now = SystemClock.elapsedRealtime();
+            if (controlStates == null || now - controlStatesAtMs >= CONTROL_STATES_TTL_MS) {
+                controlStates = readControlStates();
+                controlStatesAtMs = now;
+            }
+            states = controlStates;
+        }
+        java.util.Iterator<String> keys = states.keys();
+        while (keys.hasNext()) {
+            String key = keys.next();
+            ControlStates.put(out, key, states.opt(key));
+        }
+    }
+
+    private org.json.JSONObject readControlStates() {
+        org.json.JSONObject s = new org.json.JSONObject();
+        Object adas = ensureAdasDevice();
+        if (adas != null) {
+            ControlStates.putAdas(s, id -> BydDeviceHelper.callGetSingle(adas, id),
+                    getter -> getterInt(BydDeviceHelper.callGetter(adas, getter)));
+            ControlStates.put(s, "lane_assist", ControlStates.inRange(getLaneAssistMode(), 0, 3));
+            ControlStates.put(s, "brake_feel", ControlStates.option(getBrakeFootSense(), "comfort", "sport"));
+        }
+        if (settingDevice != null) {
+            ControlStates.put(s, "itac", ControlStates.onOff(getItacState()));
+            ControlStates.put(s, "regen_level", ControlStates.option(getEnergyFeedback(), "standard", "high"));
+            ControlStates.put(s, "steering_mode", ControlStates.option(getSteerAssist(), "comfort", "sport"));
+            ControlStates.put(s, "mirror_auto_follow_up", ControlStates.onOff(getterInt(
+                    BydDeviceHelper.callGetter(settingDevice, "getAutoExternalRearMirrorFollowUpSwitch"))));
+            // The carsettings tables behind BydCarSettings can be empty or stale; the car's own
+            // settings screen reads these from the vehicle, so prefer that.
+            ControlStates.put(s, "setting_shut_window_after_locking", ControlStates.onOff(getterInt(
+                    BydDeviceHelper.callGetter(settingDevice, "getLockCarRiseWindow"))));
+            ControlStates.put(s, "setting_lighting_ambient_brightness", ControlStates.inRange(getterInt(
+                    BydDeviceHelper.callGetter(settingDevice, "getIALBrightness", 1)), 0, 10));
+        }
+        ControlStates.put(s, "setting_rain_close_window", ControlStates.onOff(getterInt(
+                BydDeviceHelper.callGetter(bodyworkDevice, "getRainCloseWindow"))));
+        return s;
+    }
+
+    private static int getterInt(Object value) {
+        return value instanceof Number ? ((Number) value).intValue() : ControlStates.UNKNOWN;
+    }
+
     // NOTE: setIslaSwitch / setIslcSwitch removed — they were dead (no callers) and
     // carried the wrong-device/wrong-value bug (settingDevice + 1:0). The LIVE speed-
     // limit paths are setSpeedLimitWarning (ISLA, adasDevice, 2:1) and

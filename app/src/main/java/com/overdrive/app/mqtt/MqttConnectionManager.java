@@ -1449,6 +1449,12 @@ public class MqttConnectionManager {
             } catch (Exception e) {
                 logger.debug("Car settings snapshot failed: " + e.getMessage());
             }
+            // After the car settings: where both have a value, the one read from the vehicle wins.
+            try {
+                BydDataCollector.getInstance().putControlStates(payload);
+            } catch (Exception e) {
+                logger.debug("Control state readback failed: " + e.getMessage());
+            }
         }
 
         // Update the cache
