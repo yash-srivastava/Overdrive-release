@@ -558,6 +558,16 @@ public final class VehicleCommandRouter {
     // cloudOnly: the cloud leg alone, ungated as before the local rail existed (BYD refuses it in
     // motion). For BYD Cloud "Test Connection", whose result must come from the account.
 
+    /** Switches Sentry on. There is no "off" here: turning it off has to ask for confirmation. */
+    public static final class SentryOnCommand extends VehicleCommand {
+        public String name() { return "sentry-on"; }
+        public Capability sdkCapability() { return Capability.REQUIRED; }
+        public RoutePreference defaultPreference() { return RoutePreference.SDK_ONLY; }
+        public boolean executeViaSdk(BydDataCollector c) {
+            return com.overdrive.app.server.SurveillanceApiHandler.turnOnSentry();
+        }
+    }
+
     /** Horn + lights. */
     public static final class FindCarCommand extends VehicleCommand {
         private final boolean cloudOnly;

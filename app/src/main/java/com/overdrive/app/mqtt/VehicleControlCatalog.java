@@ -641,6 +641,14 @@ public final class VehicleControlCatalog {
         return new ControlEntity("climate", "climate", "Climate", "mdi:air-conditioner", null, false, null,
                 17, 33, 1, null, null, null, null, null, cmd, null);
     }
+    /** A button that sends the same command on every press. */
+    private static ControlEntity button(String key, String name, String icon,
+                                        java.util.function.Supplier<VehicleCommandRouter.VehicleCommand> command) {
+        return new ControlEntity(key, "button", name, icon, null, false, null, 0, 0, 0,
+                null, null, null, null, null,
+                (sub, payload, snap) -> ControlAction.of(command.get()), null);
+    }
+
     static ControlEntity text(String key, String name, String icon, String category, CommandFn cmd) {
         return new ControlEntity(key, "text", name, icon, category, false, null,
                 0, 0, 0, null, null, null, null, null, cmd, null);
@@ -1362,6 +1370,13 @@ public final class VehicleControlCatalog {
                                     enabled.booleanValue()),
                             "smart_charging", enabled.booleanValue() ? "1" : "0");
                 }));
+        // Buttons, not a lock entity or a switch: those would also offer to unlock the car and to turn
+        // Sentry off, which have to ask for confirmation.
+        register(button("lock_car", "Lock Car", "mdi:car-door-lock", VehicleCommandRouter.LockCommand::new));
+        register(button("find_car", "Find Car", "mdi:car-search", VehicleCommandRouter.FindCarCommand::new));
+        register(button("flash_lights", "Flash Lights", "mdi:car-light-alert",
+                VehicleCommandRouter.FlashLightsCommand::new));
+        register(button("sentry_on", "Turn Sentry On", "mdi:shield-car", VehicleCommandRouter.SentryOnCommand::new));
         register(new ControlEntity("start_charging_now", "button", "Start Charging Now",
                 "mdi:battery-charging", null, false, null, 0, 0, 0,
                 null, null, null, null, null,
