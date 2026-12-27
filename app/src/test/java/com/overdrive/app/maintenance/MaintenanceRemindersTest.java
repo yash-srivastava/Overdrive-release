@@ -35,7 +35,7 @@ public class MaintenanceRemindersTest {
         Calendar lastDone = Calendar.getInstance();
         lastDone.set(2026, Calendar.JANUARY, 31, 12, 0, 0);
         JSONObject item = item(0, 12, -1, lastDone.getTimeInMillis());
-        Calendar expected = Calendar.getInstance();
+        Calendar expected = (Calendar) lastDone.clone();
         expected.set(2027, Calendar.JANUARY, 31, 12, 0, 0);
         assertEquals(expected.getTimeInMillis(), MaintenanceReminders.nextDueMs(item));
         assertEquals(-1, MaintenanceReminders.nextDueKm(item));
