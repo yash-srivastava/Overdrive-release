@@ -40,8 +40,7 @@ public class DaemonWatchdogOwnershipContractTest {
             throws Exception {
         Path shell = Paths.get("/bin/sh");
         Assume.assumeTrue(Files.isExecutable(shell));
-        // Both contenders sometimes win mkdir on the GitHub runner only; it passes locally.
-        Assume.assumeFalse("true".equals(System.getenv("CI")));
+        Assume.assumeTrue("this mkdir can let both callers win", mkdirLetsOneCallerWin());
 
         Path root = Files.createTempDirectory("overdrive-watchdog-race-");
         try {
@@ -149,6 +148,18 @@ public class DaemonWatchdogOwnershipContractTest {
                 }
             }
         }
+    }
+
+    /**
+     * Newer Ubuntu versions have a Rust mkdir that can tell two callers at once that each of them made the
+     * directory. Android's reports what the kernel says, so there only one can win.
+     */
+    private static boolean mkdirLetsOneCallerWin() throws Exception {
+        if (System.getProperty("os.name", "").startsWith("Mac")) return true;
+        Process version = new ProcessBuilder("mkdir", "--version").redirectErrorStream(true).start();
+        String text = new String(version.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        version.waitFor();
+        return text.contains("GNU coreutils");
     }
 
     @Test
