@@ -15,7 +15,7 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
-/** An SD card whose I/O never reaches the reader is not remounted: only a head-unit restart clears it. */
+/** A reader that stops receiving SCSI requests needs a guarded parked USB power cycle. */
 public class SdStuckCardTest {
 
     // Read on a DiLink 3 car with a stuck card, before and after one `sm mount`.
@@ -81,17 +81,68 @@ public class SdStuckCardTest {
     }
 
     @Test
-    public void stuckCheckComesBeforeTheAlertAndTheRemounts() throws Exception {
+    public void stuckReaderRequestsGuardedUsbRecovery() throws Exception {
         String src = read("app/src/main/java/com/overdrive/app/storage/StorageManager.java");
         int retest = src.indexOf("private void retestWriteFault(StorageType type)");
-        int probe = src.indexOf("if (conclusive && ioBefore != null && probeSdStuck(f, sdRow[0], ioBefore)) return;", retest);
-        int alert = src.indexOf("if (alert) notifyWriteFault(type, f);", retest);
-        int remount = src.indexOf("requestWriteFaultRecovery(type, \"re-test\");", retest);
-        assertTrue(retest > 0 && probe > retest && alert > probe && remount > alert);
-        int pick = src.indexOf("String[] unreadable = pickUuidlessSdVolume(");
-        int skip = src.indexOf("isSdStillStuck(sdIoCounters(unreadable[0]))", pick);
-        int retry = src.indexOf("uuidlessSdVolume = volumeId;", pick);
-        assertTrue(pick > 0 && skip > pick && retry > skip);
+        int probe = src.indexOf("if (conclusive && ioBefore != null && probeSdStuck(f, sdRow[0], ioBefore)) {", retest);
+        int request = src.indexOf("requestWriteFaultRecovery(type, \"stuck-reader\");", probe);
+        int recovery = src.indexOf("private void runWriteFaultRecovery(");
+        int stuck = src.indexOf("stuckReader = sd", recovery);
+        int preflight = src.indexOf("SdUsbRecoverySignal.prepareAndAwait(20_000L)", stuck);
+        int unmount = src.indexOf("new String[]{\"sm\", \"unmount\", volumeId}", preflight);
+        int reset = src.indexOf("SdUsbRecoverySignal.requestAndAwait(sdRecoveryToken, 20_000L)", unmount);
+        int recoveryEnd = src.indexOf("private boolean mountSdAfterUsbRebindLocked", recovery);
+        assertTrue(retest > 0 && probe > retest && request > probe);
+        int earlyReturn = src.indexOf("return;", request);
+        int alert = src.indexOf("if (alert) notifyWriteFault(type, f);", request);
+        assertTrue(earlyReturn > request && alert > earlyReturn);
+        assertTrue(stuck > recovery && preflight > stuck && unmount > preflight && reset > unmount);
+        assertTrue(src.contains("!probeWired.get()"));
+        assertTrue(src.contains("recordingActive.get()"));
+        assertTrue(src.contains("activeTripFilePath != null"));
+        assertTrue(src.contains("out.exitCode <= 0 || stuckReader"));
+        assertFalse(src.substring(recovery, recoveryEnd).contains("surveillanceActive.get()"));
+        int normalMount = src.indexOf("} else {\n                    back = mountPublicVolumeLocked(sd, volumeId, uuid);", reset);
+        int rebindEnd = src.indexOf("private boolean commitMountedVolumeLocked", recoveryEnd);
+        assertTrue(normalMount > reset && rebindEnd > recoveryEnd);
+        assertFalse(src.substring(reset, normalMount).contains("mountPublicVolumeLocked"));
+        assertFalse(src.substring(recoveryEnd, rebindEnd).contains("mountPublicVolumeLocked"));
+        assertTrue(src.contains("only a head unit"));
+        assertTrue(src.contains("restarting the head unit usually brings it back"));
+    }
+
+    @Test
+    public void parkedUsbPowerCycleIsRestrictedToIdleDilink3() throws Exception {
+        String src = read("app/src/main/java/com/overdrive/app/daemon/AccSentryDaemon.java");
+        assertTrue(src.contains("android.os.Build.VERSION.SDK_INT == 29"));
+        assertTrue(src.contains("inSentryMode"));
+        assertTrue(src.contains("isKeepUsbPowerOnAccOff()"));
+        assertTrue(src.contains("!isDilink4CameraMode()"));
+        assertTrue(src.contains("!isDilink5CameraMode()"));
+        assertTrue(src.contains("!isCameraPipelineActiveForSdRecovery()"));
+        assertTrue(src.contains("camera_pipeline_active_lease"));
+        assertTrue(src.contains("consumePrepareRequest()"));
+        assertTrue(src.contains("preparedSdUsbRecoveryToken"));
+        assertTrue(src.contains("isSdUsbRecoveryEligible(generation)"));
+        assertTrue(src.contains("goToSleep"));
+        assertTrue(src.contains("performSystemWakeUp()"));
+    }
+
+    @Test
+    public void cameraPipelineLeaseCoversLegacyDiLink3() throws Exception {
+        String camera = read("app/src/main/java/com/overdrive/app/daemon/CameraDaemon.java");
+        int heartbeat = camera.indexOf("public static void startCameraActiveHeartbeatIfNeeded()");
+        int heartbeatEnd = camera.indexOf("public static void stopCameraActiveHeartbeat()", heartbeat);
+        assertTrue(heartbeat > 0 && heartbeatEnd > heartbeat);
+        String body = camera.substring(heartbeat, heartbeatEnd);
+        assertTrue(body.contains("publishCameraPipelineLease()"));
+        assertTrue(body.contains("clearCameraPipelineLease()"));
+        assertFalse(body.contains("if (!isDilink4ModeActive()) return;"));
+        assertTrue(camera.contains("ScratchRoot.path(\"camera_pipeline_active_lease\")"));
+
+        String sentry = read("app/src/main/java/com/overdrive/app/daemon/AccSentryDaemon.java");
+        assertTrue(sentry.contains("isCameraPipelineActiveForSdRecovery()"));
+        assertTrue(sentry.contains("CAMERA_PIPELINE_LEASE_PATH"));
     }
 
     @Test
@@ -102,9 +153,12 @@ public class SdStuckCardTest {
         int check = src.indexOf("checkSdStuck(volumeId, ioBefore);", mount);
         assertTrue(before > 0 && mount > before && check > mount);
         int recovery = src.indexOf("private void runWriteFaultRecovery(");
-        int guard = src.indexOf("if (isSdStillStuck(ioBefore) || checkSdStuck(volumeId, ioBefore)) return;", recovery);
-        int unmount = src.indexOf("new String[]{\"sm\", \"unmount\", volumeId}", recovery);
-        assertTrue(recovery > 0 && guard > recovery && unmount > guard);
+        int stuck = src.indexOf("stuckReader = sd", recovery);
+        int preflight = src.indexOf("prepareAndAwait(20_000L)", stuck);
+        int unmount = src.indexOf("new String[]{\"sm\", \"unmount\", volumeId}", preflight);
+        int reset = src.indexOf("requestAndAwait(sdRecoveryToken, 20_000L)", unmount);
+        assertTrue(recovery > 0 && stuck > recovery && preflight > stuck
+                && unmount > preflight && reset > unmount);
     }
 
     @Test

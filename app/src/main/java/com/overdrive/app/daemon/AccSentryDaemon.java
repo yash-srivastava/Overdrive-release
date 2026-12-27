@@ -11,6 +11,7 @@ import android.os.PowerManager;
 import com.overdrive.app.daemon.proxy.Safe;
 import com.overdrive.app.logging.DaemonLogger;
 import com.overdrive.app.monitor.VehicleDataMonitor;
+import com.overdrive.app.power.SdUsbRecoverySignal;
 
 import org.json.JSONObject;
 
@@ -4625,6 +4626,7 @@ public class AccSentryDaemon {
      */
     // Cached 3-arg PowerManager.wakeUp(long, int, String), resolved once.
     private static volatile Method pmWakeUp3ArgMethod;
+    private static volatile Method pmGoToSleep3ArgMethod;
 
     private static boolean performSystemWakeUp() {
         return performSystemWakeUp(-1L);
@@ -4659,6 +4661,93 @@ public class AccSentryDaemon {
         }
         requestPanelForLatestTransition();
         return committed;
+    }
+
+    private static volatile long preparedSdUsbRecoveryToken = -1L;
+    private static volatile long preparedSdUsbRecoveryGeneration = -1L;
+    private static volatile long preparedSdUsbRecoveryUntilMs;
+
+    private static boolean isSdUsbRecoveryEligible(long generation) {
+        return android.os.Build.VERSION.SDK_INT == 29
+                && inSentryMode
+                && isKeepAliveCommitCurrent(generation)
+                && isKeepUsbPowerOnAccOff()
+                && !isDilink4CameraMode()
+                && !isDilink5CameraMode()
+                && !isCameraPipelineActiveForSdRecovery();
+    }
+
+    private static void handleSdUsbRecoveryRequest(long generation) {
+        long prepareToken = SdUsbRecoverySignal.consumePrepareRequest();
+        if (prepareToken >= 0L) {
+            boolean ready = isSdUsbRecoveryEligible(generation);
+            preparedSdUsbRecoveryToken = ready ? prepareToken : -1L;
+            preparedSdUsbRecoveryGeneration = ready ? generation : -1L;
+            preparedSdUsbRecoveryUntilMs = ready
+                    ? android.os.SystemClock.elapsedRealtime() + 60_000L : 0L;
+            if (!SdUsbRecoverySignal.acknowledgePrepared(prepareToken, ready)) {
+                log("SD reader recovery preflight acknowledgement could not be written");
+            }
+            log("SD reader recovery preflight " + (ready ? "ready" : "unavailable"));
+            return;
+        }
+
+        long token = SdUsbRecoverySignal.consumeRequest();
+        if (token < 0L) return;
+        boolean prepared = token == preparedSdUsbRecoveryToken
+                && generation == preparedSdUsbRecoveryGeneration
+                && android.os.SystemClock.elapsedRealtime() <= preparedSdUsbRecoveryUntilMs;
+        preparedSdUsbRecoveryToken = -1L;
+        preparedSdUsbRecoveryGeneration = -1L;
+        preparedSdUsbRecoveryUntilMs = 0L;
+        boolean eligible = prepared && isSdUsbRecoveryEligible(generation);
+        boolean recovered = eligible && runBoundedHardwareBooleanAwaitingLane(
+                "SD reader USB power-cycle",
+                () -> isKeepAliveGenerationCurrent(generation),
+                () -> performSdUsbPowerCycle(generation),
+                AccSentryDaemon::requestPanelForLatestTransition);
+        if (!eligible) {
+            log("SD reader power-cycle request skipped: no current parked DiLink 3 recovery reservation");
+        }
+        if (!SdUsbRecoverySignal.acknowledge(token, recovered)) {
+            log("SD reader power-cycle acknowledgement could not be written");
+        }
+        log("SD reader parked USB power-cycle " + (recovered ? "completed" : "not completed"));
+    }
+
+    /**
+     * Recovery-only exception to the normal keep-USB sleep suppression: after a
+     * confirmed stuck SD reader, briefly sleep/wake the parked DiLink 3 AP so
+     * USB VBUS drops and the reader can enumerate again.
+     */
+    private static boolean performSdUsbPowerCycle(long generation) {
+        if (appContext == null || !isKeepAliveGenerationCurrent(generation)
+                || !inSentryMode || !isKeepUsbPowerOnAccOff()
+                || android.os.Build.VERSION.SDK_INT != 29
+                || isDilink4CameraMode() || isDilink5CameraMode()
+                || isCameraPipelineActiveForSdRecovery()) return false;
+        boolean sleepRequested = false;
+        boolean wakeCommitted = false;
+        try {
+            Context permissiveContext = new PermissionBypassContext(appContext);
+            PowerManager pm = (PowerManager) permissiveContext.getSystemService(Context.POWER_SERVICE);
+            if (pmGoToSleep3ArgMethod == null) {
+                pmGoToSleep3ArgMethod = PowerManager.class.getMethod(
+                        "goToSleep", Long.TYPE, Integer.TYPE, Integer.TYPE);
+            }
+            log("SD reader recovery: briefly sleeping the parked AP to reset USB VBUS");
+            pmGoToSleep3ArgMethod.invoke(pm, android.os.SystemClock.uptimeMillis(), 0, 0);
+            sleepRequested = true;
+            Thread.sleep(1_000L);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            log("SD reader power-cycle sleep was interrupted");
+        } catch (Throwable t) {
+            log("SD reader power-cycle sleep failed: " + t.getMessage());
+        } finally {
+            if (sleepRequested) wakeCommitted = performSystemWakeUp();
+        }
+        return sleepRequested && wakeCommitted && isKeepAliveGenerationCurrent(generation);
     }
 
     private static boolean isPanelRequestCurrent(
@@ -5388,6 +5477,9 @@ public class AccSentryDaemon {
                     }
                     if (!isKeepAliveCommitCurrent(transitionGeneration)) break;
                     reconcileParkedBluetoothKeepAlive();
+                    if (isKeepAliveCommitCurrent(transitionGeneration)) {
+                        handleSdUsbRecoveryRequest(transitionGeneration);
+                    }
                     // Fake-activity injection resets the AP sleep timer using the
                     // 2-arg stealth userActivity(uptime, noChangeLights=true), which
                     // holds the AP awake (USB VBUS follows wakefulness) WITHOUT
@@ -6647,7 +6739,7 @@ public class AccSentryDaemon {
      * in the shared unified config — reading/writing it must not take the
      * cross-process config lock or bump the config mtime every 4s (that defeated
      * the mtime-gated config cache other subsystems rely on; see
-     * CameraDaemon.writeCameraActiveLease). We read the sidecar directly and fall
+     * CameraDaemon.writeCameraLease). We read the sidecar directly and fall
      * back to the legacy {@code surveillance.cameraActiveUntilMs} key for
      * compatibility with an older CameraDaemon build that still writes it there.
      * A missing/unparseable lease → false, so legacy fleets (that write neither)
@@ -6674,6 +6766,25 @@ public class AccSentryDaemon {
     private static boolean isLeaseDeadlineLive(long deadlineMs, long nowMs) {
         return deadlineMs > nowMs
                 && deadlineMs <= nowMs + CAMERA_ACTIVE_LEASE_MAX_HORIZON_MS;
+    }
+
+    private static final String CAMERA_PIPELINE_LEASE_PATH =
+        com.overdrive.app.util.ScratchRoot.path("camera_pipeline_active_lease");
+
+    /** The SD-reader reset must not interrupt any live camera pipeline, including DiLink 3. */
+    private static boolean isCameraPipelineActiveForSdRecovery() {
+        if (isCameraPipelineActive()) return true;
+        java.io.File lease = new java.io.File(CAMERA_PIPELINE_LEASE_PATH);
+        if (!lease.exists()) return false;
+        try {
+            if (!lease.isFile()) return true;
+            byte[] raw = java.nio.file.Files.readAllBytes(lease.toPath());
+            long deadline = Long.parseLong(
+                    new String(raw, java.nio.charset.StandardCharsets.US_ASCII).trim());
+            return isLeaseDeadlineLive(deadline, System.currentTimeMillis());
+        } catch (Throwable ignored) {
+            return true;
+        }
     }
 
     private static boolean isCameraPipelineActive() {

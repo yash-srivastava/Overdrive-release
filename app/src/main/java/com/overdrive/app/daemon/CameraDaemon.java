@@ -2142,7 +2142,7 @@ public class CameraDaemon {
                         + ", accOn=" + AccMonitor.isAccOn() + ")");
                 }
             }
-            // Heartbeat is dilink4-only and self-gates inside; safe on legacy.
+            // Heartbeat also publishes the all-platform camera-pipeline lease used by SD recovery.
             startCameraActiveHeartbeatIfNeeded();
         }
     }
@@ -2183,13 +2183,10 @@ public class CameraDaemon {
     // down the AVMCamera preview surface and emits HAL event=8. To stop
     // that, we refresh a lease deadline CAMERA_ACTIVE_LEASE_MS (8s) ahead of
     // now every CAMERA_ACTIVE_TICK_MS (4s) while the GPU pipeline is consuming
-    // frames. The lease is a single timestamp in a dedicated sidecar file
-    // (/data/local/tmp/camera_active_lease), NOT a unified-config key — see
-    // writeCameraActiveLease for why the shared-config channel was too
-    // expensive at a 4s cadence. AccSentryDaemon reads the sidecar cross-process
-    // and skips its backlight-off tick while the lease is live. Gated on
-    // cameraMode=dilink4 — legacy cars don't have the HAL-display coupling and
-    // shouldn't suppress power-save.
+    // frames. The panel lease remains DiLink 4-only; the separate
+    // camera_pipeline_active_lease is written for every live GPU pipeline and
+    // is read only by the parked SD-reader recovery guard. Neither uses the
+    // unified config, avoiding a cross-process config rewrite every 4s.
     private static volatile Thread cameraActiveHeartbeatThread = null;
     private static volatile boolean cameraActiveHeartbeatRunning = false;
     private static final long CAMERA_ACTIVE_TICK_MS = 4_000L;
@@ -2197,17 +2194,20 @@ public class CameraDaemon {
 
     public static void startCameraActiveHeartbeatIfNeeded() {
         if (gpuPipeline == null || !gpuPipeline.isRunning()) return;
-        if (!isDilink4ModeActive()) return;
         if (cameraActiveHeartbeatRunning) return;
         cameraActiveHeartbeatRunning = true;
         cameraActiveHeartbeatThread = new Thread(() -> {
-            log("Camera-active heartbeat started (dilink4, " +
+            log("Camera-pipeline heartbeat started (" +
                 CAMERA_ACTIVE_LEASE_MS + "ms lease, refreshed every " +
                 CAMERA_ACTIVE_TICK_MS + "ms)");
             while (cameraActiveHeartbeatRunning) {
                 try {
                     if (gpuPipeline != null && gpuPipeline.isRunning()) {
-                        publishCameraActiveLease();
+                        publishCameraPipelineLease();
+                        if (isDilink4ModeActive()) publishCameraActiveLease();
+                    } else {
+                        clearCameraPipelineLease();
+                        if (isDilink4ModeActive()) clearCameraActiveLease();
                     }
                     Thread.sleep(CAMERA_ACTIVE_TICK_MS);
                 } catch (InterruptedException ie) {
@@ -2221,8 +2221,9 @@ public class CameraDaemon {
             // the backlight as soon as we tear the pipeline down. A stuck
             // future-dated lease would keep the screen on for up to 8s
             // after pipeline.stop() — recoverable but messy.
+            try { clearCameraPipelineLease(); } catch (Throwable ignored) {}
             try { clearCameraActiveLease(); } catch (Throwable ignored) {}
-            log("Camera-active heartbeat stopped");
+            log("Camera-pipeline heartbeat stopped");
         }, "CamActiveHeartbeat");
         cameraActiveHeartbeatThread.setDaemon(true);
         cameraActiveHeartbeatThread.start();
@@ -2535,53 +2536,48 @@ public class CameraDaemon {
     // UID 2000, so a plain file in /data/local/tmp is the right cross-process channel.
     private static final String CAMERA_ACTIVE_LEASE_PATH =
         com.overdrive.app.util.ScratchRoot.path("camera_active_lease");
+    private static final String CAMERA_PIPELINE_LEASE_PATH =
+        com.overdrive.app.util.ScratchRoot.path("camera_pipeline_active_lease");
 
     private static void publishCameraActiveLease() {
-        writeCameraActiveLease(System.currentTimeMillis() + CAMERA_ACTIVE_LEASE_MS);
+        writeCameraLease(CAMERA_ACTIVE_LEASE_PATH,
+                System.currentTimeMillis() + CAMERA_ACTIVE_LEASE_MS);
     }
 
     private static void clearCameraActiveLease() {
-        writeCameraActiveLease(0L);
+        writeCameraLease(CAMERA_ACTIVE_LEASE_PATH, 0L);
     }
 
-    private static void writeCameraActiveLease(long deadlineMs) {
+    private static void publishCameraPipelineLease() {
+        writeCameraLease(CAMERA_PIPELINE_LEASE_PATH,
+                System.currentTimeMillis() + CAMERA_ACTIVE_LEASE_MS);
+    }
+
+    private static void clearCameraPipelineLease() {
+        writeCameraLease(CAMERA_PIPELINE_LEASE_PATH, 0L);
+    }
+
+    // Atomic sibling rename keeps cross-process readers from seeing a partial deadline.
+    // These short-lived leases intentionally skip fsync; they expire without recovery.
+    private static void writeCameraLease(String path, long deadlineMs) {
         try {
             byte[] payload = Long.toString(deadlineMs)
                 .getBytes(java.nio.charset.StandardCharsets.US_ASCII);
-            // Atomic write: write to a temp sibling then rename, so a concurrent
-            // reader never sees a half-written value (a torn read would only ever
-            // fail safe to "not active" anyway, but the rename keeps it clean).
-            // NO fsync: this lease is EPHEMERAL — it self-expires in 8s and is
-            // meaningless across a reboot, and cross-process visibility to the
-            // peer daemon is via the page cache (fsync isn't needed for that). An
-            // fsync every 4s on the car-ON path would be a real disk-flush cost on
-            // exactly the path this change exists to make cheap, so it's omitted.
-            java.io.File tmp = new java.io.File(CAMERA_ACTIVE_LEASE_PATH + ".tmp");
+            java.io.File tmp = new java.io.File(path + ".tmp");
             try (java.io.FileOutputStream fos = RemovableStorageFs.openOutput(tmp)) {
                 fos.write(payload);
             }
-            java.io.File dest = new java.io.File(CAMERA_ACTIVE_LEASE_PATH);
+            java.io.File dest = new java.io.File(path);
             if (!RemovableStorageFs.renameTo(tmp, dest)) {
-                // Rename can fail across some FUSE quirks — fall back to a direct
-                // overwrite (the value is a single token, torn read fails safe).
                 try (java.io.FileOutputStream fos = RemovableStorageFs.openOutput(dest)) {
                     fos.write(payload);
                 }
                 RemovableStorageFs.delete(tmp);
             }
-            // Match the UnifiedConfigManager invariant for /data/local/tmp files:
-            // world-readable/writable so a non-creator UID could open it. The only
-            // reader today is the same-UID (2000) acc_sentry daemon, so this isn't
-            // strictly required now, but it keeps parity with the config files and
-            // future-proofs against an app-UID (10xxx) reader. Cheap: perms are
-            // sticky to the inode, so this is a no-op stat/chmod once set.
             RemovableStorageFs.setReadable(dest, true, false);
             RemovableStorageFs.setWritable(dest, true, false);
         } catch (Throwable t) {
-            // Throttled by the caller's cadence; a failed lease write just means
-            // the peer daemon may run one backlight-off tick during active camera,
-            // which self-corrects on the next 4s write.
-            log("writeCameraActiveLease failed: " + t.getMessage());
+            log("writeCameraLease failed: " + t.getMessage());
         }
     }
 

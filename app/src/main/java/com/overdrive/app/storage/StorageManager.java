@@ -6123,7 +6123,10 @@ public class StorageManager {
         }
         logWarn(card + " still refuses writes (" + f.testDir + writeTestReason(failure[0])
             + "); next re-test in " + delayMs / 1000 + " s");
-        if (conclusive && ioBefore != null && probeSdStuck(f, sdRow[0], ioBefore)) return;  // the driver was told; a remount can't help
+        if (conclusive && ioBefore != null && probeSdStuck(f, sdRow[0], ioBefore)) {
+            requestWriteFaultRecovery(type, "stuck-reader");
+            return;
+        }
         // Alert only once a re-test confirms it, so a one-off glitch stays silent.
         if (alert) notifyWriteFault(type, f);
         if (conclusive) requestWriteFaultRecovery(type, "re-test");
@@ -6231,7 +6234,7 @@ public class StorageManager {
         return reason != null && WRITE_FAULT_IO_ERRNO.matcher(reason).find();
     }
 
-    /** One budgeted remount of a confirmed I/O-fault volume, off-thread; a no-op otherwise. */
+    /** One budgeted recovery attempt for a confirmed I/O-fault volume, off-thread; a no-op otherwise. */
     private void requestWriteFaultRecovery(StorageType type, String trigger) {
         WriteFault f = writeFaultFor(type);
         if (f == null || !isWriteFaulted(type)) return;
@@ -6267,7 +6270,7 @@ public class StorageManager {
                 try {
                     runWriteFaultRecovery(type, f, trigger);
                 } catch (Throwable e) {
-                    logWarn(card + " remount failed: " + e.getMessage());
+                    logWarn(card + " recovery failed: " + e.getMessage());
                 } finally {
                     writeFaultRecoveryInFlight.set(false);
                 }
@@ -6285,7 +6288,7 @@ public class StorageManager {
         return path != null && dir != null && path.startsWith(dir.getAbsolutePath() + File.separator);
     }
 
-    /** sm unmount + sm mount of the volume's own id; the came-online hook then re-tests it. */
+    /** Recovers an unreadable volume; a stuck SD reader uses only the guarded parked USB reset. */
     private void runWriteFaultRecovery(StorageType type, WriteFault f, String trigger) {
         boolean sd = type == StorageType.SD_CARD;
         int i = sd ? 0 : 1;
@@ -6334,6 +6337,8 @@ public class StorageManager {
         }
         String sdPathBefore = sdCardPath, usbPathBefore = usbPath;
         boolean sdBeforeLive = false, usbBeforeLive = false, unmounted = false, back = false;
+        boolean stuckReader = false;
+        long sdRecoveryToken = -1L;
         writeFaultRemountClass = sd ? "SD" : "USB";
         try {
             if (writeFaultFor(type) != f || !isWriteFaulted(type)) return;
@@ -6349,11 +6354,24 @@ public class StorageManager {
                     + readProbeSkipReason(readable));
                 return;
             }
-            if (isSdStillStuck(ioBefore) || checkSdStuck(volumeId, ioBefore)) return;
+            stuckReader = sd
+                    && (isSdStillStuck(ioBefore) || checkSdStuck(volumeId, ioBefore));
+            if (stuckReader && (!probeWired.get() || encoderWritingProbe.getAsBoolean()
+                    || recordingActive.get() || activeTripFilePath != null)) {
+                logRemountSkip(i, "SD reader recovery skipped: recording or storage writer is active");
+                return;
+            }
             holder = findOverdriveFileHolderBounded(uuid);
             if (holder != null) {
                 logRemountSkip(i, card + " remount skipped: " + holder);
                 return;
+            }
+            if (stuckReader) {
+                sdRecoveryToken = com.overdrive.app.power.SdUsbRecoverySignal.prepareAndAwait(20_000L);
+                if (sdRecoveryToken < 0L) {
+                    logRemountSkip(i, "SD reader power-cycle unavailable; leaving it mounted — restart the head unit");
+                    return;
+                }
             }
             synchronized (writeFaultLock) {
                 writeFaultRemountPrevAtMs[i] = writeFaultRemountAtMs[i];
@@ -6361,7 +6379,8 @@ public class StorageManager {
             }
             saveRemountBudget();
             logWarn(card + " still refuses writes" + writeTestReason(f.reason)
-                + " — remounting " + volumeId + " (" + trigger + ")");
+                + (stuckReader ? " — re-enumerating its USB reader " : " — remounting ")
+                + volumeId + " (" + trigger + ")");
             Process p = Runtime.getRuntime().exec(new String[]{"sm", "unmount", volumeId});
             ProcessLines out = readProcessLinesBounded(p, true, SM_UNMOUNT_TIMEOUT_MS, "sm unmount " + volumeId);
             java.util.List<String> unmountOut = new java.util.ArrayList<>(out.lines);
@@ -6371,10 +6390,21 @@ public class StorageManager {
             usbPathBefore = usbPath;
             sdBeforeLive = sdCardAvailable && sdCardPath != null && isPathLikelyMounted(sdCardPath);
             usbBeforeLive = usbAvailable && usbPath != null && isPathLikelyMounted(usbPath);
-            // -1 is a timed-out sm whose unmount may still have happened; > 0 is a refusal.
-            unmounted = out.exitCode <= 0 && !(sd ? sdBeforeLive : usbBeforeLive);
+            // A timeout may still have unmounted the volume; a preflighted stuck reader needs only a vanished mount.
+            unmounted = !(sd ? sdBeforeLive : usbBeforeLive) && (out.exitCode <= 0 || stuckReader);
             if (unmounted) {
-                back = mountPublicVolumeLocked(sd, volumeId, uuid);
+                if (stuckReader) {
+                    if (com.overdrive.app.power.SdUsbRecoverySignal.requestAndAwait(sdRecoveryToken, 20_000L)) {
+                        back = mountSdAfterUsbRebindLocked(uuid);
+                        if (!back) {
+                            logWarn("SD reader did not reappear after the AP power cycle; leaving it unmounted");
+                        }
+                    } else {
+                        logWarn("SD reader power-cycle did not complete; leaving it unmounted");
+                    }
+                } else {
+                    back = mountPublicVolumeLocked(sd, volumeId, uuid);
+                }
                 if (back && sd) {
                     sdWatchdogConsecutiveFailures = 0;
                     sdFallbackRecoveryDone = false;
@@ -6382,12 +6412,14 @@ public class StorageManager {
                     usbWatchdogConsecutiveFailures = 0;
                     usbFallbackRecoveryDone = false;
                 }
-                // A failed mount leaves the fields alone: the VolumeWatchdog recovers a vanished mount.
+                // A missing mount leaves the fields alone; the volume watchdog handles later discovery.
             } else {
-                logWarn(card + " is still mounted after sm unmount — left as it is");
+                logWarn(card + " is still mounted after sm unmount — left as it is"
+                    + (stuckReader ? "; restart the head unit to recover the reader" : ""));
             }
         } catch (Exception e) {
-            logWarn(card + " remount failed: " + e.getMessage());
+            logWarn(card + " recovery failed: " + e.getMessage()
+                + (stuckReader ? " — restarting the head unit usually brings it back" : ""));
         } finally {
             writeFaultRemountClass = null;
             mountLock.unlock();
@@ -6395,14 +6427,48 @@ public class StorageManager {
         if (!unmounted) return;
         if (back) {
             notifyIfVolumeCameOnline(sdBeforeLive, usbBeforeLive, sdPathBefore, usbPathBefore,
-                card + " write-fault remount");
-            logInfo(card + " is mounted again after the remount — re-testing writes");
+                card + " write-fault recovery");
+            logInfo(card + " is mounted again after recovery — re-testing writes");
         } else {
             String state = publicVolumeState(volumeId, uuid);
-            logWarn(card + " did not come back after the remount"
+            logWarn(card + " did not come back after recovery"
                 + (state != null ? " (sm state: " + state + ")" : "")
                 + " — restarting the head unit usually brings it back");
         }
+    }
+
+    /** Waits for vold to rediscover the same card UUID after the parked AP power-cycles USB VBUS. */
+    private boolean mountSdAfterUsbRebindLocked(String uuid) throws java.io.IOException {
+        String mountPath = "/storage/" + uuid;
+        pathProbeWedgedUntilMs.remove(mountPath);
+        for (int n = 0; n < 80; n++) {
+            if (commitMountedVolumeLocked(true, uuid)) return true;
+            try {
+                Thread.sleep(500L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+        return false;
+    }
+
+    private boolean commitMountedVolumeLocked(boolean sd, String uuid) {
+        String mountPath = "/storage/" + uuid;
+        if (!isPathLikelyMounted(mountPath)) return false;
+        if (sd) {
+            sdCardPath = mountPath;
+            sdCardAvailable = true;
+            learnSdUuid(uuid);
+            initSdCardDirectories();
+        } else {
+            usbPath = mountPath;
+            usbAvailable = true;
+            initUsbDirectories();
+        }
+        updateActiveDirectories();
+        reclampLimitsToMountedCeilings();
+        return true;
     }
 
     /** {@code sm mount} of one known volume id, then the same commit as ensureVolumeMountedLocked. */
@@ -6422,21 +6488,7 @@ public class StorageManager {
                 Thread.currentThread().interrupt();
                 return false;
             }
-            if (isPathLikelyMounted(mountPath)) {
-                if (sd) {
-                    sdCardPath = mountPath;
-                    sdCardAvailable = true;
-                    learnSdUuid(uuid);
-                    initSdCardDirectories();
-                } else {
-                    usbPath = mountPath;
-                    usbAvailable = true;
-                    initUsbDirectories();
-                }
-                updateActiveDirectories();
-                reclampLimitsToMountedCeilings();
-                return true;
-            }
+            if (commitMountedVolumeLocked(sd, uuid)) return true;
         }
         return false;
     }
