@@ -482,8 +482,8 @@ public final class VehicleControlCatalog {
                         c.put("payload_close", "CLOSE");
                         c.put("payload_stop", "STOP");
                         if (stateKey != null) {
+                            // Read-only: this catalog has no position command (see toAction).
                             c.put("position_topic", baseTopic + "/" + stateKey);
-                            c.put("set_position_topic", cmdBase + "/position/set");
                             c.put("position_open", 100);
                             c.put("position_closed", 0);
                         } else {
@@ -1025,7 +1025,7 @@ public final class VehicleControlCatalog {
                 "config", (sub, payload, snap) -> remoteClimateScheduleAction(payload)));
 
         // ── Windows (all) — cover, command-only (per-window + position: Tier 2) ──
-        register(cover("windows_all", "Windows", "mdi:car-door", "window", true, null, (sub, payload, snap) -> {
+        register(cover("windows_all", "Windows", "mdi:car-door", "window", true, "windows_position", (sub, payload, snap) -> {
             // CLOSE-all routes to the dedicated CloseAllWindowsCommand (SDK_FIRST with
             // cloud fallback), NOT the bare local setAllWindowState(2,2,2,2). On this
             // generation the local all-windows CLOSE is unreliable (anti-pinch / the HAL
@@ -1375,11 +1375,11 @@ public final class VehicleControlCatalog {
                 (sub, payload, snap) -> smartChargeScheduleAction(payload)));
 
         // ── Tier 2: sunroof / sunshade (covers) + child lock + wireless charger ──
-        register(cover("sunroof", "Sunroof", "mdi:window-shutter-open", "window", true, null, (sub, payload, snap) -> {
+        register(cover("sunroof", "Sunroof", "mdi:window-shutter-open", "window", true, "window_open_sunroof", (sub, payload, snap) -> {
             int cmd = "OPEN".equalsIgnoreCase(payload) ? 1 : "STOP".equalsIgnoreCase(payload) ? 3 : 2;
             return ControlAction.of(new VehicleCommandRouter.SunroofCommand(cmd));
         }));
-        register(cover("sunshade", "Sunshade", "mdi:blinds", "shade", true, null, (sub, payload, snap) -> {
+        register(cover("sunshade", "Sunshade", "mdi:blinds", "shade", true, "window_open_sunshade", (sub, payload, snap) -> {
             int cmd = "OPEN".equalsIgnoreCase(payload) ? 1 : "STOP".equalsIgnoreCase(payload) ? 3 : 2;
             return ControlAction.of(new VehicleCommandRouter.SunshadeCommand(cmd));
         }));
