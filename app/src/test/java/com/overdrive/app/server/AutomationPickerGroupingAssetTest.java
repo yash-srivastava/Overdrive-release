@@ -25,7 +25,7 @@ public class AutomationPickerGroupingAssetTest {
                 "app/src/main/assets/web/local/key-mapping.html");
 
         assertTrue(automations.contains(
-                "const items = buckets.get(cat).slice().sort"));
+                "items: buckets.get(cat).slice().sort("));
         assertTrue(automations.contains("this._collator().compare("));
         assertTrue(keyMapping.contains(
                 "var items = buckets[cats[i]].slice().sort"));

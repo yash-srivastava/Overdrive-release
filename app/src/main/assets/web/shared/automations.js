@@ -3778,17 +3778,21 @@ BYD.automations = {
             panel.style.width = width + 'px';
             panel.style.left = Math.max(8,
                 Math.min(rect.left, window.innerWidth - width - 8)) + 'px';
-            const below = window.innerHeight - rect.bottom - 8;
-            const above = rect.top - 8;
-            if (below >= 220 || below >= above) {
-                panel.style.top = (rect.bottom + 4) + 'px';
-                panel.style.bottom = 'auto';
-                list.style.maxHeight = Math.min(320, Math.max(120, below - 52)) + 'px';
-            } else {
-                panel.style.top = 'auto';
-                panel.style.bottom = (window.innerHeight - rect.top + 4) + 'px';
-                list.style.maxHeight = Math.min(320, Math.max(120, above - 52)) + 'px';
-            }
+            // Only the part of the page the on-screen keyboard leaves free counts. Some
+            // browsers shrink the window for the keyboard, others only the visual viewport.
+            const view = window.visualViewport;
+            const top = (view ? view.offsetTop : 0) + 8;
+            const bottom = (view ? view.offsetTop + view.height : window.innerHeight) - 8;
+            const below = bottom - rect.bottom - 4;
+            const above = rect.top - 4 - top;
+            const under = below >= 220 || below >= above;
+            const room = under ? below : above;
+            // The dropdown itself can be behind the keyboard: then use all that is free.
+            const squeezed = room < 220;
+            const height = Math.min(366, squeezed ? bottom - top : room);
+            list.style.maxHeight = Math.max(80, height - 46) + 'px';
+            panel.style.top = (squeezed ? top
+                : under ? rect.bottom + 4 : rect.top - 4 - height) + 'px';
         };
         const queuePosition = () => {
             if (repositionQueued) return;
@@ -3798,10 +3802,11 @@ BYD.automations = {
             else run();
         };
         const onDocumentDown = (ev) => {
-            if (!wrapper.contains(ev.target) && !panel.contains(ev.target)) closePanel();
+            // The dropdown counts as elsewhere: using it ends the search.
+            if (!searchBtn.contains(ev.target) && !panel.contains(ev.target)) closePanel();
         };
         const onFocusIn = (ev) => {
-            if (!wrapper.contains(ev.target) && !panel.contains(ev.target)) closePanel();
+            if (!searchBtn.contains(ev.target) && !panel.contains(ev.target)) closePanel();
         };
         const onScroll = (ev) => {
             if (ev.target !== list) queuePosition();
@@ -3820,6 +3825,7 @@ BYD.automations = {
             document.addEventListener('focusin', onFocusIn, true);
             document.addEventListener('scroll', onScroll, true);
             window.addEventListener('resize', queuePosition);
+            if (window.visualViewport) window.visualViewport.addEventListener('resize', queuePosition);
             searchInput.focus();
         }
         function closePanel() {
@@ -3832,6 +3838,7 @@ BYD.automations = {
             document.removeEventListener('focusin', onFocusIn, true);
             document.removeEventListener('scroll', onScroll, true);
             window.removeEventListener('resize', queuePosition);
+            if (window.visualViewport) window.visualViewport.removeEventListener('resize', queuePosition);
         }
         function pick(option) {
             const changed = selector.value !== option.id;
