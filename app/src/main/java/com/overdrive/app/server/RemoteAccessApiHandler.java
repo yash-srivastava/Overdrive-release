@@ -147,6 +147,8 @@ public final class RemoteAccessApiHandler {
     // that the app-process collector is alive; ProximityCollectorWatchdog restarts it when silent.
     private static volatile long lastObservationRelayElapsedMs = -1;
     private static volatile int lastObservedPower = BydVehicleData.UNAVAILABLE;
+    /** Last confirmed OFF reading, -1 once the car was seen on. Guarded by STATE. */
+    private static long lastConfirmedOffElapsed = -1;
     // The camera daemon alone owns this latch: it is set only after a phone walk-away
     // lock is confirmed and is cleared by power-on, a door edge, or a settings reset.
     private static volatile boolean parkedBluetoothLockConfirmed;
@@ -728,14 +730,18 @@ public final class RemoteAccessApiHandler {
             // Switch-off carries below keep the strict value.
             boolean preconditioningUnlock =
                     com.overdrive.app.remoteaccess.AcParkedProximity.allowsUnlock(power);
-            // #2099: a brief unknown power reading pauses the decision instead
-            // of clearing the phone's proximity evidence; the next fresh
-            // confirmed OFF reading revalidates it. No action is attempted
-            // while the reading is unknown, and the dispatch guard below
-            // re-reads power before any command.
+            // #2099: a brief unknown power reading after a confirmed OFF pauses
+            // the decision instead of clearing the phone's proximity evidence;
+            // the next fresh confirmed OFF reading revalidates it. No action is
+            // attempted while the reading is unknown, and the dispatch guard
+            // below re-reads power before any command.
+            if (power == 0) lastConfirmedOffElapsed = now;
+            else if (power != com.overdrive.app.remoteaccess.ProximityPowerPolicy.UNKNOWN_POWER)
+                lastConfirmedOffElapsed = -1;
             boolean trackingEligible = com.overdrive.app.remoteaccess.ProximityPowerPolicy
                     .tracksEvidence(power, vehicleOnOnly, bluetoothKeepAlive,
-                            preconditioningUnlock);
+                            preconditioningUnlock,
+                            lastConfirmedOffElapsed < 0 ? -1 : now - lastConfirmedOffElapsed);
             com.overdrive.app.remoteaccess.SwitchOffRadioDropCarry switchOff =
                     nativeProof && !DiLink5Platform.isSelected() ? SWITCH_OFF_CARRY.computeIfAbsent(phone,
                             ignored -> new com.overdrive.app.remoteaccess.SwitchOffRadioDropCarry()) : null;

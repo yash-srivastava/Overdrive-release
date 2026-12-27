@@ -35,14 +35,19 @@ public class ProximityPowerPolicyTest {
     @Test
     public void unknownPowerTracksEvidenceWithoutPermittingDispatch() {
         int unknown = ProximityPowerPolicy.UNKNOWN_POWER;
-        assertTrue(ProximityPowerPolicy.tracksEvidence(unknown, false, true, false));
-        assertFalse("onOnly never tracks", ProximityPowerPolicy.tracksEvidence(unknown, true, true, false));
+        assertTrue(ProximityPowerPolicy.tracksEvidence(unknown, false, true, false, 400));
+        assertFalse("onOnly never tracks", ProximityPowerPolicy.tracksEvidence(unknown, true, true, false, 400));
         assertFalse("keep-alive off never tracks",
-                ProximityPowerPolicy.tracksEvidence(unknown, false, false, false));
+                ProximityPowerPolicy.tracksEvidence(unknown, false, false, false, 400));
+        assertFalse("a gap after ON never tracks",
+                ProximityPowerPolicy.tracksEvidence(unknown, false, true, false, -1));
+        assertTrue(ProximityPowerPolicy.tracksEvidence(unknown, false, true, false, 15_000));
+        assertFalse("a long gap still revokes",
+                ProximityPowerPolicy.tracksEvidence(unknown, false, true, false, 15_001));
         assertFalse("a confirmed ON still revokes",
-                ProximityPowerPolicy.tracksEvidence(1, false, true, false));
+                ProximityPowerPolicy.tracksEvidence(1, false, true, false, -1));
         assertTrue("preconditioning unlock keeps its own allow-list",
-                ProximityPowerPolicy.tracksEvidence(1, false, true, true));
+                ProximityPowerPolicy.tracksEvidence(1, false, true, true, -1));
         assertFalse("no dispatch while power is unknown",
                 ProximityPowerPolicy.permitsActionAttempt(unknown));
         assertTrue(ProximityPowerPolicy.permitsActionAttempt(0));
@@ -57,7 +62,7 @@ public class ProximityPowerPolicyTest {
         // Establish a confirmed Near visit with the car off.
         for (long at = 0; at <= 4_000; at += 2_000) {
             evaluator.observe(PHONE, -8, at, true,
-                    ProximityPowerPolicy.tracksEvidence(0, false, true, false));
+                    ProximityPowerPolicy.tracksEvidence(0, false, true, false, 0));
         }
         assertEquals(NEAR, evaluator.snapshot(4_100).state);
 
@@ -65,7 +70,7 @@ public class ProximityPowerPolicyTest {
         // behaviour passed eligible=false, which cleared the Near visit and
         // made the later confirmed OFF reading impossible to lock.
         boolean tracking = ProximityPowerPolicy.tracksEvidence(
-                ProximityPowerPolicy.UNKNOWN_POWER, false, true, false);
+                ProximityPowerPolicy.UNKNOWN_POWER, false, true, false, 400);
         assertTrue(tracking);
         ProximityEvaluator.Snapshot departure = null;
         for (long at = 6_000; at <= 10_000; at += 2_000) {
@@ -92,9 +97,9 @@ public class ProximityPowerPolicyTest {
                 new ProximityEvaluator.Config(-12, -24, 1, 4_000, 5_000), true);
         for (long at = 0; at <= 4_000; at += 2_000) {
             evaluator.observe(PHONE, -8, at, true,
-                    ProximityPowerPolicy.tracksEvidence(0, false, true, false));
+                    ProximityPowerPolicy.tracksEvidence(0, false, true, false, 0));
         }
-        boolean trackOn = ProximityPowerPolicy.tracksEvidence(1, false, true, false);
+        boolean trackOn = ProximityPowerPolicy.tracksEvidence(1, false, true, false, -1);
         assertFalse(trackOn);
         ProximityEvaluator.Snapshot on = evaluator.observe(PHONE, -8, 6_000, true, trackOn);
         assertEquals(ProximityEvaluator.State.UNKNOWN, on.state);
