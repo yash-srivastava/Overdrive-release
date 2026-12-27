@@ -61,6 +61,14 @@ public final class HomeAssistantDiscovery {
     public static String buildBundle(String deviceId, String vin, String model, String swVersion,
                                      String baseTopic, JSONObject snapshot,
                                      java.util.Set<String> stickyKeys, boolean includeControls) {
+        return buildBundle(deviceId, vin, model, swVersion, baseTopic, snapshot, stickyKeys,
+                includeControls, false);
+    }
+
+    static String buildBundle(String deviceId, String vin, String model, String swVersion,
+                              String baseTopic, JSONObject snapshot,
+                              java.util.Set<String> stickyKeys, boolean includeControls,
+                              boolean includeEvents) {
         String node = nodeId(deviceId);
         String availabilityTopic = baseTopic + "/availability";
 
@@ -149,6 +157,8 @@ public final class HomeAssistantDiscovery {
             link.put("device_class", "connectivity");
             link.put("entity_category", "diagnostic");
             cmps.put("connection", link);
+
+            if (includeEvents) HomeAssistantEvents.addComponents(cmps, node, baseTopic);
 
             // ----- control components (only when vehicle control is enabled) -----
             if (includeControls) {

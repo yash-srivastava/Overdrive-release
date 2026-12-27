@@ -643,6 +643,19 @@ public class MqttPublisherService implements MqttCallback {
         return publishString(full, payload, retain, config.qos);
     }
 
+    /** Never retained: Home Assistant must not see an old event as new after a restart. */
+    synchronized void publishEvent(com.overdrive.app.notifications.NotificationEvent event) {
+        HomeAssistantEvents.Group group = HomeAssistantEvents.groupOf(event);
+        if (group == null) return;
+        try {
+            if (!publishString(group.topic(config.topic), HomeAssistantEvents.payload(event), false, config.qos)) {
+                logger.warn("Event not sent, no connection: " + event.category);
+            }
+        } catch (org.json.JSONException e) {
+            logger.warn("Event not sent: " + e.getMessage());
+        }
+    }
+
     /** Low-level single-message publish with reconnect + stats handling. */
     private boolean publishString(String topic, String payload, boolean retain, int qos) {
         Object trace = WorkTrace.start(0);
@@ -1005,7 +1018,8 @@ public class MqttPublisherService implements MqttCallback {
             // (e.g. the derived hv_pack_v) isn't dropped from the bundle on a re-announce — that
             // drop is what left fields Unavailable in HA after a restart.
             String bundle = HomeAssistantDiscovery.buildBundle(deviceId, haVin, haModel, haSwVersion,
-                    config.topic, snapshot, announcedKeys, config.isControlEnabled());
+                    config.topic, snapshot, announcedKeys, config.isControlEnabled(),
+                    config.isEventsEnabled());
             if (publishString(topic, bundle, true, 1)) {
                 discoveryAnnounced = true;
                 chargeCapControlsAnnounced = config.isControlEnabled()
