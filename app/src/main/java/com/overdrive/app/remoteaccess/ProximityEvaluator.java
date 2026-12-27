@@ -247,8 +247,7 @@ public final class ProximityEvaluator {
     private long connectedAwaySinceMs = -1;
     private int connectedAwaySamples;
     private boolean continuingRssiDeparture;
-    private long weakSinceMs = -1, lastWeakMs = -1, edgeSinceMs = -1;
-    private int edgeSamples;
+    private long weakSinceMs = -1, lastWeakMs = -1;
     private long nextEpisodeId, episodeId;
 
     public ProximityEvaluator(Config config) {
@@ -495,32 +494,15 @@ public final class ProximityEvaluator {
             weakSinceMs = connectedAwaySinceMs;
             lastWeakMs = nowMs;
         }
-        if (rssi > config.awayThreshold + 1 || rssi > config.nearThreshold - 5) {
-            edgeSinceMs = -1;
-            edgeSamples = 0;
-        } else if (freshProof) {
-            if (edgeSinceMs < 0) edgeSinceMs = nowMs;
-            edgeSamples++;
-        }
     }
 
     private long corroboratedDeparture(BluetoothConnectionEvidence proof) {
         long at = proof.observedAtElapsedMs;
-        if (lastWeakMs >= 0 && at >= lastWeakMs && at - lastWeakMs <= 10_000)
-            return weakSinceMs;
-        // A phone can drop just short of Away. Require sustained connected decline
-        // and a recent, separate advertisement retreat for this same phone.
-        if (edgeSamples >= 3 && lastSampleMs - edgeSinceMs >= 3_000
-                && medianRssi != null && medianRssi <= config.awayThreshold + 1
-                && proof.bleRetreatAtMs >= edgeSinceMs && proof.bleRetreatAtMs <= at
-                && at - proof.bleRetreatAtMs <= 2_500)
-            return edgeSinceMs;
-        return -1;
+        return lastWeakMs >= 0 && at >= lastWeakMs && at - lastWeakMs <= 10_000 ? weakSinceMs : -1;
     }
 
     private void clearRetreat() {
-        weakSinceMs = lastWeakMs = edgeSinceMs = -1;
-        edgeSamples = 0;
+        weakSinceMs = lastWeakMs = -1;
     }
 
     private void clearConnectedAwayRun() {
