@@ -154,7 +154,7 @@ final class ReadVehicleMap {
             if (dc != null) ReadFormat.put(c, "type", dc == 1 ? "dc" : "ac");
             double kw = ReadFormat.numIn(t, "charge_power", 0.1, 500);
             ReadFormat.putNum(c, "powerKw", round1(kw));
-            Integer h = ReadFormat.intIn(t, "charging_eta_hours", 0, 48);
+            Integer h = ReadFormat.intIn(t, "charging_eta_hours", 0, 254);
             Integer m = ReadFormat.intIn(t, "charging_eta_minutes", 0, 59);
             if (h != null || m != null) {
                 ReadFormat.put(c, "etaMin", (h != null ? h * 60 : 0) + (m != null ? m : 0));
