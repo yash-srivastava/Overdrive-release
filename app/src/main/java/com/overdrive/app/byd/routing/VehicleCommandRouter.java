@@ -2266,6 +2266,18 @@ public final class VehicleCommandRouter {
         }
     }
 
+    /** One of the car's own settings, written through the vehicle SDK and read back. SDK-only. */
+    public static final class VehicleSettingCommand extends VehicleCommand {
+        public final com.overdrive.app.byd.VehicleSettings.Setting setting; public final int raw;
+        public VehicleSettingCommand(com.overdrive.app.byd.VehicleSettings.Setting setting, int raw) {
+            this.setting = setting; this.raw = raw;
+        }
+        public String name() { return "vehicle-setting:" + setting.key; }
+        public Capability sdkCapability() { return Capability.REQUIRED; }
+        public RoutePreference defaultPreference() { return RoutePreference.SDK_ONLY; }
+        public boolean executeViaSdk(BydDataCollector c) { return c.writeVehicleSetting(setting, raw); }
+    }
+
     /** Drive mode on OverDrive's config axis: 1=NORMAL, 2=ECO, 3=SPORT, 4=SNOW.
      *  Routed via {@link BydDataCollector#setDriveConfigMode(int)}, which selects the OEM
      *  Energy, road-surface, or setting-device axis for that mode. */

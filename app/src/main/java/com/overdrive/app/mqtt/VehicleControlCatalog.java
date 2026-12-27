@@ -468,6 +468,10 @@ public final class VehicleControlCatalog {
                         c.put("fan_modes", fans);
                         c.put("fan_mode_command_topic", cmdBase + "/fan_mode/set");
                         c.put("fan_mode_state_topic", baseTopic + "/ac_fan");
+                        // The car reports 0 while the fan is off, which isn't one of the modes.
+                        c.put("fan_mode_state_template",
+                                "{{ value if value | int(0) > 0 else 'None' }}");
+                        c.put("temperature_unit", "C");
                         c.put("current_temperature_topic", baseTopic + "/cabin_temp");
                         break;
                     }
@@ -478,8 +482,8 @@ public final class VehicleControlCatalog {
                         c.put("payload_close", "CLOSE");
                         c.put("payload_stop", "STOP");
                         if (stateKey != null) {
+                            // Read-only: this catalog has no position command (see toAction).
                             c.put("position_topic", baseTopic + "/" + stateKey);
-                            c.put("set_position_topic", cmdBase + "/position/set");
                             c.put("position_open", 100);
                             c.put("position_closed", 0);
                         } else {
@@ -1020,7 +1024,7 @@ public final class VehicleControlCatalog {
                 "config", (sub, payload, snap) -> remoteClimateScheduleAction(payload)));
 
         // ── Windows (all) — cover, command-only (per-window + position: Tier 2) ──
-        register(cover("windows_all", "Windows", "mdi:car-door", "window", true, null, (sub, payload, snap) -> {
+        register(cover("windows_all", "Windows", "mdi:car-door", "window", true, "windows_position", (sub, payload, snap) -> {
             // CLOSE-all routes to the dedicated CloseAllWindowsCommand (SDK_FIRST with
             // cloud fallback), NOT the bare local setAllWindowState(2,2,2,2). On this
             // generation the local all-windows CLOSE is unreliable (anti-pinch / the HAL
@@ -1370,11 +1374,11 @@ public final class VehicleControlCatalog {
                 (sub, payload, snap) -> smartChargeScheduleAction(payload)));
 
         // ── Tier 2: sunroof / sunshade (covers) + child lock + wireless charger ──
-        register(cover("sunroof", "Sunroof", "mdi:window-shutter-open", "window", true, null, (sub, payload, snap) -> {
+        register(cover("sunroof", "Sunroof", "mdi:window-shutter-open", "window", true, "window_open_sunroof", (sub, payload, snap) -> {
             int cmd = "OPEN".equalsIgnoreCase(payload) ? 1 : "STOP".equalsIgnoreCase(payload) ? 3 : 2;
             return ControlAction.of(new VehicleCommandRouter.SunroofCommand(cmd));
         }));
-        register(cover("sunshade", "Sunshade", "mdi:blinds", "shade", true, null, (sub, payload, snap) -> {
+        register(cover("sunshade", "Sunshade", "mdi:blinds", "shade", true, "window_open_sunshade", (sub, payload, snap) -> {
             int cmd = "OPEN".equalsIgnoreCase(payload) ? 1 : "STOP".equalsIgnoreCase(payload) ? 3 : 2;
             return ControlAction.of(new VehicleCommandRouter.SunshadeCommand(cmd));
         }));
@@ -1477,7 +1481,8 @@ public final class VehicleControlCatalog {
         // battery_hold below for a genuine hold. Any payload commands HEV (3).
         register(select("hold_battery", "Engine Mode (HEV)", "mdi:engine", null, "energy_mode",
                 java.util.Arrays.asList("on"),
-                "{% set m = value | int(-1) %}{{ 'on' if m == 3 else 'off' }}",
+                // "None" is Home Assistant's word for unknown; "off" isn't one of the options.
+                "{% set m = value | int(-1) %}{{ 'on' if m == 3 else 'None' }}",
                 (sub, payload, snap) ->
                     ControlAction.echo(new VehicleCommandRouter.EnergyModeCommand(3), "energy_mode", "hev")));
         // battery_hold: THE REAL SOC-hold lever, as a single one-tap control. Writes both legs of
@@ -1599,6 +1604,39 @@ public final class VehicleControlCatalog {
                     break;
                 }
             }
+        }
+
+        // ── The car's own settings, read and written through the vehicle SDK ──
+        for (com.overdrive.app.byd.VehicleSettings.Setting s : com.overdrive.app.byd.VehicleSettings.all()) {
+            register(withAvailable(vehicleSetting(s),
+                    snap -> BydDataCollector.getInstance().hasVehicleSetting(s)));
+        }
+    }
+
+    private static ControlEntity vehicleSetting(com.overdrive.app.byd.VehicleSettings.Setting s) {
+        final String key = s.stateKey();
+        switch (s.kind) {
+            case SWITCH:
+                return sw(key, s.name, s.icon, "config", key, "1", "0", (sub, payload, snap) -> {
+                    boolean on = truthy(payload);
+                    VehicleCommand command = "hud".equals(s.key)
+                            ? new VehicleCommandRouter.HudPowerCommand(on)
+                            : new VehicleCommandRouter.VehicleSettingCommand(s, s.encode(on ? 1 : 0));
+                    return ControlAction.echo(command, key, on ? "1" : "0");
+                });
+            case SELECT:
+                return select(key, s.name, s.icon, "config", key, s.options, (sub, payload, snap) -> {
+                    Integer raw = s.encode(payload == null ? -1 : s.options.indexOf(payload.trim()));
+                    return raw == null ? null : ControlAction.echo(
+                            new VehicleCommandRouter.VehicleSettingCommand(s, raw), key, payload.trim());
+                });
+            default:
+                return number(key, s.name, s.icon, "config", key, s.min, s.max, s.step, s.unit,
+                        (sub, payload, snap) -> {
+                            Integer raw = s.encode(pInt(payload, -1));
+                            return raw == null ? null : ControlAction.echo(
+                                    new VehicleCommandRouter.VehicleSettingCommand(s, raw), key, String.valueOf(raw));
+                        });
         }
     }
 }

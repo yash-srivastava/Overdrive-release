@@ -107,6 +107,8 @@ public class MqttConnectionManager {
     private Object lastDoorOpen = JSONObject.NULL;
     // The per-door read behind lastDoorOpen, for getAgentTelemetry(); null when unread.
     private int[] lastDoorStates = null;
+    /** Doors that have reported at least once; the others are never announced. */
+    private final boolean[] doorsSeen = new boolean[DOOR_KEYS.length];
     // A definite OTA lock read survives transient invalid reads for this long.
     private static final long LOCK_HOLD_NANOS = 60_000_000_000L;
     private int lockUnlockStreak = 0;
@@ -1106,6 +1108,7 @@ public class MqttConnectionManager {
 
             // door_open / locked — live reads that work parked; unknown stays an explicit null.
             payload.put("door_open", sampleDoorOpen(collector));
+            putDoors(payload, lastDoorStates, doorsSeen);
             int[] cloudLocks = freshCloudLocks();
             payload.put("locked", resolveLocked(debouncedOtaLock(collector),
                     cloudLocks != null && isRightHandDrive(), cloudLocks));
@@ -1120,10 +1123,7 @@ public class MqttConnectionManager {
                 if (!Double.isNaN(vd.sohPercent)) payload.put("soh_oem", vd.sohPercent);
 
                 // Charging ETA
-                if (vd.chargingRestTimeHours != BydVehicleData.UNAVAILABLE)
-                    payload.put("charging_eta_hours", vd.chargingRestTimeHours);
-                if (vd.chargingRestTimeMinutes != BydVehicleData.UNAVAILABLE)
-                    payload.put("charging_eta_minutes", vd.chargingRestTimeMinutes);
+                putChargingTimeLeft(payload, vd.chargingRestTimeHours, vd.chargingRestTimeMinutes);
 
                 // Trip data
                 if (!Double.isNaN(vd.currentTripMileageKm)) payload.put("trip_km", vd.currentTripMileageKm);
@@ -1455,6 +1455,11 @@ public class MqttConnectionManager {
             } catch (Exception e) {
                 logger.debug("Control state readback failed: " + e.getMessage());
             }
+            try {
+                com.overdrive.app.byd.BydDataCollector.getInstance().putVehicleSettings(payload);
+            } catch (Exception e) {
+                logger.debug("Vehicle settings snapshot failed: " + e.getMessage());
+            }
         }
 
         // Update the cache
@@ -1463,6 +1468,17 @@ public class MqttConnectionManager {
         lastCachedCabinExpiresAtMs = cabinExpiresAtMs;
 
         return new CollectedTelemetry(payload, cabinExpiresAtMs);
+    }
+
+    /** The car reports whole hours and the minutes past them. Null once it stops, so the last one doesn't stay. */
+    static void putChargingTimeLeft(JSONObject payload, int hours, int minutes)
+            throws org.json.JSONException {
+        boolean hoursKnown = hours != BydVehicleData.UNAVAILABLE;
+        boolean minutesKnown = minutes != BydVehicleData.UNAVAILABLE;
+        payload.put("charging_eta_hours", hoursKnown ? hours : JSONObject.NULL);
+        payload.put("charging_eta_minutes", minutesKnown ? minutes : JSONObject.NULL);
+        payload.put("charging_time_left",
+                hoursKnown ? hours * 60 + (minutesKnown ? minutes : 0) : JSONObject.NULL);
     }
 
     static void putLightTelemetry(
@@ -1636,6 +1652,20 @@ public class MqttConnectionManager {
             lastDoorOpen = JSONObject.NULL;
         }
         return lastDoorOpen;
+    }
+
+    private static final String[] DOOR_KEYS = {
+            "door_open_lf", "door_open_rf", "door_open_lr", "door_open_rr", "hood_open", "trunk_open"};
+
+    /** One key per door in the order of readAllDoorOpenStates; null when a door that has reported stops. */
+    static void putDoors(JSONObject payload, int[] states, boolean[] seen)
+            throws org.json.JSONException {
+        for (int i = 0; i < DOOR_KEYS.length; i++) {
+            int state = states != null && i < states.length ? states[i] : -1;
+            boolean known = state == 0 || state == 1;
+            seen[i] |= known;
+            if (seen[i]) payload.put(DOOR_KEYS[i], known ? state : JSONObject.NULL);
+        }
     }
 
     /** [lf, rf, lr, rr, hood, trunk, …]: 1 if any is open, 0 once all four doors read closed. */
