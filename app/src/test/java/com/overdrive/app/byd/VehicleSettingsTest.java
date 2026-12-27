@@ -40,7 +40,7 @@ public class VehicleSettingsTest {
         for (VehicleSettings.Setting s : VehicleSettings.all()) {
             if (s.decode(0) != null) {
                 assertTrue(s.key + " accepts 0 without a fitted check", s.fitted != null || s.shown != null
-                        || s.fittedId != 0 || s.adas && s.feature != null);
+                        || s.fittedIds.length > 0 || s.adas && s.feature != null);
             }
         }
     }
@@ -88,6 +88,16 @@ public class VehicleSettingsTest {
         assertEquals(0, tone.readBack(2));
         assertEquals(1, tone.readBack(1));
         assertEquals(30, get("headlights_after_exit").readBack(30));
+    }
+
+    @Test
+    public void highBeamIsOnInEveryWorkingState() {
+        VehicleSettings.Setting beam = get("high_beam");
+        assertEquals(0, beam.decode(0));
+        for (int state = 1; state <= 3; state++) assertEquals(1, beam.decode(state));
+        assertNull(beam.decode(4));  // fault
+        assertNull(beam.decode(5));  // camera blocked
+        assertEquals(Integer.valueOf(1), beam.encode(1));
     }
 
     @Test

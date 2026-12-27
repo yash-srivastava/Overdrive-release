@@ -26199,9 +26199,12 @@ public class BydDataCollector {
 
     private boolean isFitted(VehicleSettings.Setting setting) {
         if (setting.fitted != null && !carHas(setting.fitted)) return false;
-        if (setting.fittedId != 0 && (!BydFeatureIds.isResolved(setting.fittedId)
-                || BydDeviceHelper.callGetSingle(deviceOf(setting), setting.fittedId) != setting.fittedValue)) {
-            return false;
+        for (int id : setting.fittedIds) {
+            if (!BydFeatureIds.isResolved(id)
+                    || BydDeviceHelper.callGetSingle(deviceOf(setting), id) != setting.fittedValue) return false;
+        }
+        for (int id : setting.replacedByLights) {
+            if (BydFeatureIds.isResolved(id) && BydDeviceHelper.callGetSingle(lightDevice, id) == 1) return false;
         }
         // Off is 0 on the ADAS device, so there the car has to confirm the feature, not just not deny it.
         if (setting.adas && setting.feature != null
@@ -26241,6 +26244,7 @@ public class BydDataCollector {
             accepted = BydFeatureIds.isResolved(setting.writeId)
                     && BydDeviceHelper.sendSetCommand(device, setting.writeId, raw);
         }
+        Object wanted = setting.decode(setting.readBack(raw));
         boolean confirmed = false;
         for (int i = 0; accepted && !confirmed && i < 10; i++) {
             try {
@@ -26249,7 +26253,7 @@ public class BydDataCollector {
                 Thread.currentThread().interrupt();
                 break;
             }
-            confirmed = readVehicleSetting(setting) == setting.readBack(raw);
+            confirmed = wanted != null && wanted.equals(setting.decode(readVehicleSetting(setting)));
         }
         synchronized (vehicleSettingsLock) {
             vehicleSettings = null;
