@@ -176,6 +176,12 @@ public final class HomeAssistantDiscovery {
                         cmps.put("ctl_" + ent.key, comp);
                     }
                 }
+            } else {
+                // Leaving a control out doesn't remove it from Home Assistant; naming only its
+                // platform does. Ones it never had are ignored.
+                for (VehicleControlCatalog.ControlEntity ent : VehicleControlCatalog.all()) {
+                    cmps.put("ctl_" + ent.key, new JSONObject().put("p", ent.platform));
+                }
             }
 
             bundle.put("cmps", cmps);
