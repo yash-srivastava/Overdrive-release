@@ -423,6 +423,17 @@ public final class BydFeatureIds {
     public static final int SETTING_HUD_CONFIG = resolveOrFallback("Setting.SET_HUD_CONFIG", 951058453);
     public static final int SETTING_HUD_SWITCH_STATUS_FEEDBACK = resolveOrFallback("Setting.SET_HUD_SWITCH_STATUS_FEEDBACK", 951058460);
 
+    // ==================== AUTO POWER ====================
+    // 1 = on, 2 = off. The ids depend on the car's bus, so there is no literal to fall back to.
+    public static final int SETTING_AUTO_POWER_ON =
+            resolveOrFallback("Setting.SET_SMART_ELECTRIC_SWITCH_STATUS", UNRESOLVED_ID);
+    public static final int SETTING_AUTO_POWER_ON_SET =
+            resolveOrFallback("Setting.SET_SMART_ELECTRICITY_SET", UNRESOLVED_ID);
+    public static final int CHARGING_AUTO_POWER_OFF =
+            resolveOrFallback("Charging.CHARGING_SMART_POWER_DOWN_STATUS", UNRESOLVED_ID);
+    public static final int CHARGING_AUTO_POWER_OFF_SET =
+            resolveOrFallback("Charging.CHARGING_SMART_POWER_DOWN_STATUS_SET", UNRESOLVED_ID);
+
     // ==================== PM25 ====================
     public static final int PM25_ANION_STATE = resolveOrFallback("Pm25.ANION_STATE", 1033895958);
     public static final int PM25_ANION_STATE_SET = resolveOrFallback("Pm25.ANION_STATE_SET", 1337982994);

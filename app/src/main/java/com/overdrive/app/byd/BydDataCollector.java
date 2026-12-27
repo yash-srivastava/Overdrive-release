@@ -26166,6 +26166,98 @@ public class BydDataCollector {
         return value instanceof Number ? ((Number) value).intValue() : ControlStates.UNKNOWN;
     }
 
+    private static final long VEHICLE_SETTINGS_TTL_MS = 30_000L;
+    private final Object vehicleSettingsLock = new Object();
+    private final java.util.Set<String> presentVehicleSettings = new java.util.HashSet<>();
+    private org.json.JSONObject vehicleSettings;
+    private long vehicleSettingsAtMs;
+
+    /** Adds the car's own settings ({@link VehicleSettings}), read at most every 30 s. */
+    public void putVehicleSettings(org.json.JSONObject out) {
+        synchronized (vehicleSettingsLock) {
+            refreshVehicleSettings();
+            java.util.Iterator<String> keys = vehicleSettings.keys();
+            while (keys.hasNext()) {
+                String key = keys.next();
+                try {
+                    out.put(key, vehicleSettings.opt(key));
+                } catch (org.json.JSONException ignored) {
+                    // a non-null key with an Integer or String value cannot throw
+                }
+            }
+        }
+    }
+
+    /** Whether this car has shown it has the setting. Stays true after a later failed read. */
+    public boolean hasVehicleSetting(VehicleSettings.Setting setting) {
+        synchronized (vehicleSettingsLock) {
+            refreshVehicleSettings();
+            return presentVehicleSettings.contains(setting.key);
+        }
+    }
+
+    private void refreshVehicleSettings() {
+        long now = SystemClock.elapsedRealtime();
+        if (vehicleSettings != null && now - vehicleSettingsAtMs < VEHICLE_SETTINGS_TTL_MS) return;
+        org.json.JSONObject fresh = new org.json.JSONObject();
+        // Not offered on DiLink 5: what these values mean there hasn't been checked on a car.
+        if (!isDiLink5Vehicle()) {
+            for (VehicleSettings.Setting setting : VehicleSettings.all()) {
+                Object value = setting.decodeIfPresent(readVehicleSetting(setting),
+                        probeFeatureState(settingDevice, setting.feature));
+                if (value == null) continue;
+                presentVehicleSettings.add(setting.key);
+                try {
+                    fresh.put(setting.stateKey(), value);
+                } catch (org.json.JSONException ignored) {
+                    // as above
+                }
+            }
+        }
+        vehicleSettings = fresh;
+        vehicleSettingsAtMs = now;
+    }
+
+    private int readVehicleSetting(VehicleSettings.Setting setting) {
+        Object device = setting.charging ? chargingDevice : settingDevice;
+        if (setting.getter != null) {
+            Object value = BydDeviceHelper.callGetter(device, setting.getter);
+            return value instanceof Number ? ((Number) value).intValue() : BydVehicleData.UNAVAILABLE;
+        }
+        return BydFeatureIds.isResolved(setting.readId)
+                ? BydDeviceHelper.callGetSingle(device, setting.readId) : BydVehicleData.UNAVAILABLE;
+    }
+
+    /** Writes one of the car's own settings and waits up to a second for the car to report it. */
+    public boolean writeVehicleSetting(VehicleSettings.Setting setting, int raw) {
+        if (!hasVehicleSetting(setting)) return false;
+        Object device = setting.charging ? chargingDevice : settingDevice;
+        boolean accepted;
+        if (setting.setter != null) {
+            Object result = BydDeviceHelper.callMethod(device, setting.setter, raw);
+            accepted = result != null && isSdkWriteSuccess(device, result, setting.setter);
+        } else {
+            accepted = BydFeatureIds.isResolved(setting.writeId)
+                    && BydDeviceHelper.sendSetCommand(device, setting.writeId, raw);
+        }
+        boolean confirmed = false;
+        for (int i = 0; accepted && !confirmed && i < 10; i++) {
+            try {
+                Thread.sleep(100L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+            confirmed = readVehicleSetting(setting) == raw;
+        }
+        synchronized (vehicleSettingsLock) {
+            vehicleSettings = null;
+        }
+        logger.info("vehicle setting " + setting.key + "=" + raw + " accepted=" + accepted
+                + " confirmed=" + confirmed);
+        return confirmed;
+    }
+
     // NOTE: setIslaSwitch / setIslcSwitch removed — they were dead (no callers) and
     // carried the wrong-device/wrong-value bug (settingDevice + 1:0). The LIVE speed-
     // limit paths are setSpeedLimitWarning (ISLA, adasDevice, 2:1) and
