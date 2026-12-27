@@ -6,7 +6,8 @@ final class DepartureWindow {
     private final String address;
     private final int near;
     private int peak = Integer.MIN_VALUE;
-    private long started = -1, nearSince = -1, retryAt, lastRead = -1;
+    private long started = -1, nearSince = -1, lastStart = -1, lastRead = -1;
+    private int scans, strongReads;
     private AdvertisementRetreat retreat;
 
     DepartureWindow(String address, int near) {
@@ -21,6 +22,8 @@ final class DepartureWindow {
             reset();
             return false;
         }
+        strongReads = raw >= near + 5 ? strongReads + 1 : 0;
+        if (strongReads >= 8) scans = 0;
         if (retreat != null) {
             if (raw < near) nearSince = -1;
             else if (nearSince < 0) nearSince = now;
@@ -32,9 +35,11 @@ final class DepartureWindow {
             peak = Math.max(peak, raw);
         } else if (peak >= near && peak - raw >= 3) {
             peak = Integer.MIN_VALUE;
-            if (now < retryAt) return false;
-            started = now;
-            retryAt = now + 60_000;
+            // A phone resting at the edge of Near crosses it all night: after three scans,
+            // wait longer until it has really been back at the car or disconnected.
+            if (lastStart >= 0 && now - lastStart < (scans < 3 ? 60_000 : 600_000)) return false;
+            started = lastStart = now;
+            scans++;
             retreat = new AdvertisementRetreat();
             return true;
         }
@@ -49,6 +54,7 @@ final class DepartureWindow {
     long disconnected(long at) {
         long result = retreat != null && at >= started && at - started < LIMIT_MS
                 ? retreat.retreatAt(at) : -1;
+        scans = 0;
         reset();
         return result;
     }

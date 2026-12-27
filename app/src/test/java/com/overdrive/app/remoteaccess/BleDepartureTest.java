@@ -81,6 +81,20 @@ public class BleDepartureTest {
         assertFalse(w.connected(3_724_000, -33));
     }
 
+    @Test public void aPhoneAtTheEdgeOfNearRarelyScansUntilItHasBeenBack() {
+        DepartureWindow w = new DepartureWindow(PHONE, -32);
+        int scans = 0;
+        boolean on = false;
+        for (int t = 0; t < 3_600_000; t += 1000) {
+            boolean active = w.connected(t, t / 1000 % 8 < 4 ? -32 : -35);
+            if (active && !on) scans++;
+            on = active;
+        }
+        assertTrue("scans in an hour: " + scans, scans >= 3 && scans <= 9);
+        for (int i = 0; i < 60; i++) assertFalse(w.connected(3_660_000 + i * 1000, -20));
+        assertTrue(w.connected(3_720_000, -33));
+    }
+
     @Test public void sustainedReturnLostSamplesAndResetEndTheScan() {
         DepartureWindow w = new DepartureWindow(PHONE, -32);
         assertFalse(w.connected(0, -30));
