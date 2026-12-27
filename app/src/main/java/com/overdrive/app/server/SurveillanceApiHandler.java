@@ -2815,6 +2815,21 @@ public class SurveillanceApiHandler {
     }
     
     private static void handleEnable(OutputStream out) throws Exception {
+        if (!turnOnSentry()) {
+            HttpResponse.sendJsonError(out, Messages.get("errors.surveillance_persist_failed"));
+            return;
+        }
+        // deferred=true means "preference stored, nothing armed yet" — the
+        // caller (automation / web toggle / key mapping) can say so instead of
+        // reporting a plain success the user reads as "surveillance is on now".
+        JSONObject response = new JSONObject();
+        response.put("success", true);
+        response.put("deferred", com.overdrive.app.monitor.AccMonitor.isAccOn() || !CameraDaemon.isAccOffAdmitted());
+        HttpResponse.sendJson(out, response.toString());
+    }
+
+    /** Switches Sentry on, and arms it now if the car is off. False when the setting couldn't be saved. */
+    public static boolean turnOnSentry() {
         // SOTA: Only persist the preference. Surveillance should only activate on ACC OFF.
         // Starting motion detection while driving wastes CPU/GPU and is meaningless.
         //
@@ -2825,8 +2840,7 @@ public class SurveillanceApiHandler {
         // automation look like it ran while nothing was ever armed.
         if (!com.overdrive.app.config.UnifiedConfigManager.setSurveillanceEnabled(true)) {
             CameraDaemon.log("Failed to persist surveillanceEnabled=true — surveillance will NOT arm on next ACC OFF");
-            HttpResponse.sendJsonError(out, Messages.get("errors.surveillance_persist_failed"));
-            return;
+            return false;
         }
 
         // Only actually start surveillance if ACC is currently OFF (sentry mode)
@@ -2846,13 +2860,7 @@ public class SurveillanceApiHandler {
                 com.overdrive.app.server.OemDashcamApiHandler.scheduleLifecycleRecalc();
             } catch (Throwable ignored) {}
         }
-        // deferred=true means "preference stored, nothing armed yet" — the
-        // caller (automation / web toggle / key mapping) can say so instead of
-        // reporting a plain success the user reads as "surveillance is on now".
-        JSONObject response = new JSONObject();
-        response.put("success", true);
-        response.put("deferred", accIsOn || !CameraDaemon.isAccOffAdmitted());
-        HttpResponse.sendJson(out, response.toString());
+        return true;
     }
 
     private static void handleDisable(OutputStream out) throws Exception {

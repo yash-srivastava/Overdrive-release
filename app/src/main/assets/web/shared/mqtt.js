@@ -270,6 +270,7 @@ const MQTT = {
         document.getElementById('formDiscoveryPrefix').value = conn.discoveryPrefix || 'homeassistant';
         var hbE = document.getElementById('formHeartbeatSendAll'); if (hbE) hbE.checked = conn.heartbeatSendAll || false;
         var fsE = document.getElementById('formFlushOnStateChange'); if (fsE) fsE.checked = conn.flushOnStateChange !== false;
+        document.getElementById('formHaEvents').checked = conn.homeAssistantEvents || false;
         document.getElementById('formAllowControl').checked = conn.allowControl || false;
         document.getElementById('formRetain').checked = conn.retainMessages || false;
         document.getElementById('formEnabled').checked = conn.enabled || false;
@@ -323,6 +324,8 @@ const MQTT = {
         var hbRow = document.getElementById('formHeartbeatSendAllRow');
         var fsRow = document.getElementById('formFlushOnStateChangeRow');
         if (prefixRow) prefixRow.style.display = on ? '' : 'none';
+        var eventsRow = document.getElementById('formHaEventsRow');
+        if (eventsRow) eventsRow.style.display = on ? 'flex' : 'none';
         if (controlRow) controlRow.style.display = on ? 'flex' : 'none';
         if (hbRow) hbRow.style.display = on ? 'flex' : 'none';
         if (fsRow) fsRow.style.display = on ? 'flex' : 'none';
@@ -347,6 +350,7 @@ const MQTT = {
             discoveryPrefix: (document.getElementById('formDiscoveryPrefix').value || 'homeassistant').trim(),
             heartbeatSendAll: (function(){ var e=document.getElementById('formHeartbeatSendAll'); return e ? e.checked : false; })(),
             flushOnStateChange: (function(){ var e=document.getElementById('formFlushOnStateChange'); return e ? e.checked : true; })(),
+            homeAssistantEvents: document.getElementById('formHaEvents').checked,
             allowControl: document.getElementById('formAllowControl').checked,
             retainMessages: document.getElementById('formRetain').checked,
             enabled: document.getElementById('formEnabled').checked

@@ -88,6 +88,18 @@ public final class VehicleCommand implements Parcelable {
      * ahead, each within ±VehicleSnapshot.AIR_VENT_DEGREES. Core clamps them to the vent's reach and reads them back.
      */
     public static final int CLIMATE_SET_AIR_VENT_DIRECTION = 115;
+    /**
+     * rear-ac: the rear A/C of a car that has one (VehicleSnapshot.rearAc): on (1) or off (0) in {@link #intArg}. The car
+     * takes about five seconds to carry it out; core confirms it once it reads so.
+     */
+    public static final int CLIMATE_SET_REAR = 116;
+    /**
+     * rear-ac: the rear fan's level in {@link #intArg}, 1 .. VehicleSnapshot.rearFanTop. Core sends the level alone: a rear
+     * A/C that is off is started with {@link #CLIMATE_SET_REAR}.
+     */
+    public static final int CLIMATE_SET_REAR_FAN = 117;
+    /** rear-ac: locks (1) or frees (0) the passengers' own rear panel. */
+    public static final int CLIMATE_SET_REAR_LOCK = 118;
 
     /** Set by {@link RailsClient}; unique per client. */
     public long requestId;
@@ -126,7 +138,7 @@ public final class VehicleCommand implements Parcelable {
         return c;
     }
 
-    /** A climate switch (CLIMATE_SET_AUTO, _SYNC, _FAN_ONLY, _RECIRC, _MAX_COOL, _PURIFY, _STEERING_HEAT). */
+    /** A climate switch (CLIMATE_SET_AUTO, _SYNC, _FAN_ONLY, _RECIRC, _MAX_COOL, _PURIFY, _STEERING_HEAT, _REAR, _REAR_LOCK). */
     @NonNull
     public static VehicleCommand climateSwitch(int type, boolean on) {
         VehicleCommand c = new VehicleCommand(type);
@@ -249,6 +261,9 @@ public final class VehicleCommand implements Parcelable {
             case SEAT_SET_VENT: return "seat-vent";
             case CLIMATE_SET_AIR_VENT_MODE: return "air-vent-mode";
             case CLIMATE_SET_AIR_VENT_DIRECTION: return "air-vent-direction";
+            case CLIMATE_SET_REAR: return "climate-rear";
+            case CLIMATE_SET_REAR_FAN: return "climate-rear-fan";
+            case CLIMATE_SET_REAR_LOCK: return "climate-rear-lock";
             default: return "type-" + type;
         }
     }

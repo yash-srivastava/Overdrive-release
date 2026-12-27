@@ -190,6 +190,8 @@ public class ServiceVisitOverlayGatesTest {
         String live = body(service, "private fun livePending(): PublishedOffer? {");
         int gate = live.indexOf("ServiceVisit.isHidden()");
         assertTrue("the daemon's pending offer asks about a hidden visit", gate >= 0);
+        assertTrue("the selectable navigation pause withdraws a pending offer",
+                live.contains("ServiceModeFeatureGate.isPaused(\"navigation\")"));
         assertTrue("before any offer is returned, a test offer too", gate < live.indexOf("return p"));
         String hidden = live.substring(gate, live.indexOf('}', gate));
         assertTrue("the offer is dropped rather than shown after the visit", hidden.contains("withdraw(p)"));
@@ -205,6 +207,7 @@ public class ServiceVisitOverlayGatesTest {
         int startGate = start.indexOf("ServiceVisit.isHiddenInConfig()");
         assertTrue("a yes starts no directions during a hidden visit",
                 startGate >= 0 && startGate < start.indexOf("when (app)"));
+        assertTrue(start.contains("ServiceModeFeatureGate.isPausedInConfig(\"navigation\")"));
         assertTrue("and reports it handled, so no failure toast shows",
                 start.substring(startGate, start.indexOf('}', startGate)).contains("return true"));
         assertEquals("OverDrive's own map opens only through start()",
@@ -255,6 +258,7 @@ public class ServiceVisitOverlayGatesTest {
     public void deferredNavGated() throws Exception {
         String onAccOn = body(read(DEFERRED_NAV), "private fun onAccOn() {");
         int gate = onAccOn.indexOf("ServiceVisit.isHidden()");
+        assertTrue(onAccOn.contains("ServiceModeFeatureGate.isPaused(\"navigation\")"));
         int inFlight = onAccOn.indexOf("promptInFlight.compareAndSet(");
         assertTrue("the ACC-on offer asks about a hidden visit first", gate >= 0 && gate < inFlight);
         assertFalse("and keeps the target for an ACC-on after the visit",

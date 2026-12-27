@@ -14,7 +14,6 @@ import android.util.Log
 import com.overdrive.app.camera.DiLink100Platform
 import com.overdrive.app.config.UnifiedConfigManager
 import com.overdrive.app.launcher.AdbShellExecutor
-import com.overdrive.app.launcher.dilink5.enable.BydManualAdbModeAuthority
 import com.overdrive.app.util.DaemonHttpClient
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -446,15 +445,6 @@ class AdbRecoveryManager internal constructor(
     private class AndroidGateway(private val context: Context) : Gateway {
         private val store = DiLink5AdbRecoveryStateStore(context)
         private val shell = AdbShellExecutor(context, automaticRecoveryRequestsAllowed = false)
-        private val byd100fLog = AdbRestoreDiagnostics(
-            send = ::sendToDaemonLog,
-            schedule = { delay, task -> diagnosticsExecutor.schedule(task, delay, TimeUnit.MILLISECONDS) },
-            nowMs = { SystemClock.elapsedRealtime() },
-            stamp = {
-                SimpleDateFormat("HH:mm:ss", Locale.US).format(Date()) +
-                    " up ${SystemClock.elapsedRealtime() / 1_000}s"
-            },
-        )
         @Volatile private var lastAuthority: String? = null
         override fun modeAuthority(): String? = AdbRecoveryAuthority.current().also { lastAuthority = it }
         override fun automaticRestoreEnabled() = store.load().automaticRestore
@@ -488,7 +478,7 @@ class AdbRecoveryManager internal constructor(
             hasWriteSecureSettings()
         } catch (_: Exception) { false }
         override fun tlsRecoveryAvailable() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-            BydManualAdbModeAuthority.committedDiLink5RecoveryAvailable()
+            WirelessAdbHeadUnit.recoveryAvailable()
         override fun startHelpers() = com.overdrive.app.ui.daemon.DaemonStartupManager.startOnBoot(context)
         override fun report(result: Result) {
             val line = "local=${result.outcome}, flag=${result.settingEnabled}, " +
@@ -504,7 +494,7 @@ class AdbRecoveryManager internal constructor(
             // An attempt, or why none could run; a flag that was already on only resumes delivery.
             if (result.settingWriteAttempted || result.outcome == Outcome.MISSING_PERMISSION ||
                 result.outcome == Outcome.SETTING_FAILED
-            ) byd100fLog.add(line) else byd100fLog.kick()
+            ) restoreLog.add(line) else restoreLog.kick()
         }
 
         /** AOSP drops, without an error, an adb_enabled=1 write from a user with this restriction. */
@@ -513,23 +503,6 @@ class AdbRecoveryManager internal constructor(
                 ?.hasUserRestriction(UserManager.DISALLOW_DEBUGGING_FEATURES)?.toString() ?: "unknown"
         } catch (e: Exception) {
             e.javaClass.simpleName
-        }
-
-        private fun sendToDaemonLog(line: String): Boolean {
-            var connection: java.net.HttpURLConnection? = null
-            return try {
-                val conn = DaemonHttpClient.open(DAEMON_DIAGNOSTICS_PATH, "POST", 2_000, 3_000)
-                connection = conn
-                conn.doOutput = true
-                conn.setRequestProperty("Content-Type", "application/json")
-                val body = JSONObject().put("tag", "adb-restore").put("detail", line).toString()
-                conn.outputStream.use { it.write(body.toByteArray()) }
-                conn.responseCode in 200..299
-            } catch (_: Exception) {
-                false
-            } finally {
-                try { connection?.disconnect() } catch (_: Exception) {}
-            }
         }
     }
 
@@ -559,6 +532,33 @@ class AdbRecoveryManager internal constructor(
         // Daemon-log delivery waits on HTTP; it must never hold up a restore.
         private val diagnosticsExecutor = Executors.newSingleThreadScheduledExecutor { runnable ->
             Thread(runnable, "AdbRestoreLog").apply { isDaemon = true }
+        }
+        /** Outcomes for the daemon's log, which is what an owner can send: BYD100F's and the wireless restore's. */
+        internal val restoreLog = AdbRestoreDiagnostics(
+            send = ::sendToDaemonLog,
+            schedule = { delay, task -> diagnosticsExecutor.schedule(task, delay, TimeUnit.MILLISECONDS) },
+            nowMs = { SystemClock.elapsedRealtime() },
+            stamp = {
+                SimpleDateFormat("HH:mm:ss", Locale.US).format(Date()) +
+                    " up ${SystemClock.elapsedRealtime() / 1_000}s"
+            },
+        )
+
+        private fun sendToDaemonLog(line: String): Boolean {
+            var connection: java.net.HttpURLConnection? = null
+            return try {
+                val conn = DaemonHttpClient.open(DAEMON_DIAGNOSTICS_PATH, "POST", 2_000, 3_000)
+                connection = conn
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/json")
+                val body = JSONObject().put("tag", "adb-restore").put("detail", line).toString()
+                conn.outputStream.use { it.write(body.toByteArray()) }
+                conn.responseCode in 200..299
+            } catch (_: Exception) {
+                false
+            } finally {
+                try { connection?.disconnect() } catch (_: Exception) {}
+            }
         }
 
         @JvmStatic

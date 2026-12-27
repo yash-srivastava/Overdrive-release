@@ -106,6 +106,13 @@ public final class BydFeatureIds {
     // ==========================================================================
 
     // ==================== SETTING ====================
+    public static final int ADAS_HAS2_TJA = resolveOrFallback("ADAS_HAS2_TJA", UNRESOLVED_ID);
+    public static final int ADAS_HAS_TJA_ICA_BUTTON = resolveOrFallback("ADAS_HAS_TJA_ICA_BUTTON", UNRESOLVED_ID);
+    public static final int LIGHT_LF_ADB_CONFIG = resolveOrFallback("LIGHT_LF_ADB_CONFIG", UNRESOLVED_ID);
+    public static final int LIGHT_RF_ADB_CONFIG = resolveOrFallback("LIGHT_RF_ADB_CONFIG", UNRESOLVED_ID);
+    public static final int SETTING_SPEED_LIMIT_CHANGE_CONFIG = resolveOrFallback("Setting.SETTING_SPEED_LIMIT_CHANGE_CONFIG", UNRESOLVED_ID);
+    public static final int SETTING_SPEED_LIMIT_CHANGE_SWITCH = resolveOrFallback("Setting.SETTING_SPEED_LIMIT_CHANGE_SWITCH", UNRESOLVED_ID);
+    public static final int SETTING_SPEED_LIMIT_CHANGE_SWITCH_SET = resolveOrFallback("Setting.SETTING_SPEED_LIMIT_CHANGE_SWITCH_SET", UNRESOLVED_ID);
     public static final int SETTING_ITAC_CONFIG = resolveOrFallback("Setting.SET_ITAC_CONFIG", 656408614);
     public static final int SETTING_ITAC_STATE = resolveOrFallback("Setting.SET_ITAC_STATE", 656408615);
     public static final int SETTING_ITAC_STATE_SET = resolveOrFallback("Setting.SET_ITAC_STATE_SET", 1324376094);
@@ -423,6 +430,17 @@ public final class BydFeatureIds {
     public static final int SETTING_HUD_CONFIG = resolveOrFallback("Setting.SET_HUD_CONFIG", 951058453);
     public static final int SETTING_HUD_SWITCH_STATUS_FEEDBACK = resolveOrFallback("Setting.SET_HUD_SWITCH_STATUS_FEEDBACK", 951058460);
 
+    // ==================== AUTO POWER ====================
+    // 1 = on, 2 = off. The ids depend on the car's bus, so there is no literal to fall back to.
+    public static final int SETTING_AUTO_POWER_ON =
+            resolveOrFallback("Setting.SET_SMART_ELECTRIC_SWITCH_STATUS", UNRESOLVED_ID);
+    public static final int SETTING_AUTO_POWER_ON_SET =
+            resolveOrFallback("Setting.SET_SMART_ELECTRICITY_SET", UNRESOLVED_ID);
+    public static final int CHARGING_AUTO_POWER_OFF =
+            resolveOrFallback("Charging.CHARGING_SMART_POWER_DOWN_STATUS", UNRESOLVED_ID);
+    public static final int CHARGING_AUTO_POWER_OFF_SET =
+            resolveOrFallback("Charging.CHARGING_SMART_POWER_DOWN_STATUS_SET", UNRESOLVED_ID);
+
     // ==================== PM25 ====================
     public static final int PM25_ANION_STATE = resolveOrFallback("Pm25.ANION_STATE", 1033895958);
     public static final int PM25_ANION_STATE_SET = resolveOrFallback("Pm25.ANION_STATE_SET", 1337982994);
@@ -467,15 +485,18 @@ public final class BydFeatureIds {
     public static final int AC_WIND_LEVEL_SET = resolveAnyOrFallback(0x1DE0000C,
             "Ac.AC_WIND_LEVEL_SET", "Ac.WIND_LEVEL_SET");
 
-    // ── Rear HVAC writes (M6/eMax 7, DiLink 3.0, verified live with readback) ──
+    // ── Rear HVAC writes (M6/eMax 7, DiLink 3.0) ──
     // The SET slots read 0 on firmware that doesn't publish them, so a plain
     // resolveAnyOrFallback would accept 0 as "resolved" and send id 0. Skip 0
-    // and fall back to the verified 0x4FC000xx write ids instead.
-    // Semantics (M6): wind 1-4; power 0 = ON, 1 = OFF; other values rejected.
+    // and fall back to the 0x4FC000xx write ids instead.
+    // Values: wind 1-4 (1-7 on a seven-level fan); power 1 = on, 0 = off, as BYD's
+    // SDK starts and stops it; lock 1 = locked, 0 = free. See RearAc.
     public static final int AC_REAR_WIND_LEVEL_SET = resolveNonZeroOrFallback(0x4FC00008,
             "Ac.AC_REAR_WIND_LEVEL_SET");
     public static final int AC_REAR_POWER_STATE_SET = resolveNonZeroOrFallback(0x4FC0000C,
             "Ac.AC_REAR_POWER_STATE_SET");
+    public static final int AC_REAR_LOCK_STATE_SET = resolveNonZeroOrFallback(0x4FC0001E,
+            "Ac.AC_REAR_LOCK_STATE_SET");
 
     /**
      * Legacy single-id auto-mode axis. There is no safe literal fallback: DiLink 3.0 does not

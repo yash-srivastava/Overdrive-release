@@ -9,6 +9,7 @@ import com.overdrive.app.byd.BydDeviceHelper;
 import com.overdrive.app.byd.BydVehicleData;
 import com.overdrive.app.byd.dilink5.Dilink5SdkInjector;
 import com.overdrive.app.camera.dilink5.DiLink5Platform;
+import com.overdrive.app.config.ServiceModeFeatureGate;
 import com.overdrive.app.config.ServiceVisit;
 import com.overdrive.app.config.UnifiedConfigManager;
 import com.overdrive.app.logging.DaemonLogger;
@@ -129,9 +130,10 @@ public final class D50fDmsOffApplier {
 
     private static void schedule(Context context, long cycle, String trigger) {
         if (context == null || !available()) return;
-        // A hidden Service Mode visit changes nothing on the car by itself. Asked before the cycle is marked, so a
-        // visit doesn't use it up.
-        if (ServiceVisit.isHiddenInConfig()) return;
+        // A Service Mode pause changes nothing on the car by itself. Asked before the cycle is marked, so a
+        // pause doesn't use it up.
+        if (ServiceVisit.isHiddenInConfig()
+                || ServiceModeFeatureGate.isPausedInConfig("vehicle_assistance")) return;
         synchronized (LOCK) {
             if (evaluatedCycle == cycle) return;
             evaluatedCycle = cycle;
@@ -425,7 +427,8 @@ public final class D50fDmsOffApplier {
      * request (the automation action, the owner's dms-off) still runs.
      */
     private static boolean heldForServiceVisit() {
-        return MANUAL.get() != Boolean.TRUE && ServiceVisit.isHiddenInConfig();
+        return MANUAL.get() != Boolean.TRUE && (ServiceVisit.isHiddenInConfig()
+                || ServiceModeFeatureGate.isPausedInConfig("vehicle_assistance"));
     }
 
     /** Null when stationary (known speed at most 3 km/h, or gear P), otherwise the reason. */

@@ -13,6 +13,7 @@ import com.overdrive.app.monitor.GpsMonitor
 import com.overdrive.app.monitor.VehicleDataMonitor
 import com.overdrive.app.roadsense.store.RoadSenseStore
 import com.overdrive.app.storage.removable.RemovableStorageFs
+import com.overdrive.app.surveillance.SafeLocation
 import com.overdrive.app.surveillance.SafeLocationManager
 import com.overdrive.app.telenav.DeferredNavManager
 import com.overdrive.app.trips.TelemetryStore
@@ -124,7 +125,8 @@ internal object DaemonBriefingEnv : BriefingEnv {
     override fun safeZones(): List<NamedPlace> = try {
         SafeLocationManager.getInstance().geometrySnapshot.mapNotNull { z ->
             val name = BriefingJson.cleanLabel(z.name)
-            if (name == null || !z.geometryValid || !BriefingGeo.usable(z.latitude, z.longitude)) null
+            if (name == null || !z.geometryValid || !BriefingGeo.usable(z.latitude, z.longitude)
+                || z.radiusMeters > SafeLocation.PLACE_NAME_MAX_RADIUS_METERS) null
             else NamedPlace(name, z.latitude, z.longitude, PlaceSource.SAFE)
         }
     } catch (t: Throwable) {

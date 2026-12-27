@@ -2,6 +2,7 @@ package com.overdrive.app.mqtt;
 
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.HashSet;
@@ -32,6 +33,14 @@ public final class TelemetryFieldCatalog {
     /** Time / monotonic fields: never trigger a "change" and never get an HA entity. */
     public static final Set<String> EXCLUDED = Collections.unmodifiableSet(
             new HashSet<>(Arrays.asList("utc", "vd_timestamp", "gps_utc")));
+
+    /** Keys that only carry a control's state; the control is the entity, so no sensor is made. */
+    static final List<String> CONTROL_STATE_KEYS = Collections.unmodifiableList(Arrays.asList(
+            "esp_state", "itac", "lane_assist", "adas_bsd", "adas_tsr", "adas_rcta", "adas_fcta",
+            "adas_tla", "adas_dow", "adas_rcw", "adas_islc", "adas_elka", "adas_rctb", "adas_fctb",
+            "adas_aeb", "adas_fcw", "mirror_auto_follow_up", "regen_level", "steering_mode", "brake_feel",
+            "windows_position", "seat_heat_driver", "seat_heat_passenger", "seat_vent_driver",
+            "seat_vent_passenger"));
 
     /** Immutable metadata for a single telemetry key. */
     public static final class Field {
@@ -99,6 +108,7 @@ public final class TelemetryFieldCatalog {
         add("charging_pct",         "Charging Progress",   SENSOR, "battery",          MEAS, "%",  "mdi:battery-charging", false, 1);
         add("charging_eta_hours",   "Charging ETA (h)",    SENSOR, "duration",         null, "h",  "mdi:timer-sand",     false, 0);
         add("charging_eta_minutes", "Charging ETA (min)",  SENSOR, "duration",         null, "min","mdi:timer-sand",     false, 0);
+        add("charging_time_left",   "Charging Time Left",  SENSOR, "duration",         MEAS, "min","mdi:timer-sand",   false, 0);
         add("charging_capacity_kwh","Charging Capacity",   SENSOR, "energy",           TOTI, "kWh","mdi:battery-charging-high", false, 0.1);
         add("charging_capacity_incomplete", "Charging Energy Incomplete", BINARY, null, null, null, "mdi:alert-circle-outline", true, 0);
         add("charging_capacity_estimated",  "Charging Energy Estimated",  BINARY, null, null, null, "mdi:approximately-equal", true, 0);
@@ -118,9 +128,9 @@ public final class TelemetryFieldCatalog {
         add("wireless_charging_status","Wireless Charging Status",SENSOR, "enum", null, null, "mdi:battery-charging-wireless", true, 0);
 
         // ---------- Range / consumption / trip ----------
-        add("ev_range_km",        "EV Range",           SENSOR, "distance", null, "km", "mdi:map-marker-distance", false, 1);
-        add("fuel_range_km",      "Fuel Range",         SENSOR, "distance", null, "km", "mdi:gas-station",         true,  1);
-        add("bodywork_range_km",  "Bodywork Range",     SENSOR, "distance", null, "km", "mdi:map-marker-distance", true,  1);
+        add("ev_range_km",        "EV Range",           SENSOR, "distance", MEAS, "km", "mdi:map-marker-distance", false, 1);
+        add("fuel_range_km",      "Fuel Range",         SENSOR, "distance", MEAS, "km", "mdi:gas-station",         true,  1);
+        add("bodywork_range_km",  "Bodywork Range",     SENSOR, "distance", MEAS, "km", "mdi:map-marker-distance", true,  1);
         add("ev_mileage_km",      "EV Mileage",         SENSOR, "distance", TOTI, "km", "mdi:counter",             true,  1);
         add("fuel_pct",           "Fuel Level",         SENSOR, null,       MEAS, "%",  "mdi:gas-station",         false, 1);
         add("trip_km",            "Trip Distance",      SENSOR, "distance", null, "km", "mdi:map-marker-path",     false, 0.1);
@@ -148,7 +158,8 @@ public final class TelemetryFieldCatalog {
         // ---------- HV battery / cells / SOH ----------
         add("soh",        "Battery Health",       SENSOR, "battery", MEAS, "%",  "mdi:battery-heart",     false, 0.1);
         add("soh_oem",    "Battery Health (OEM)", SENSOR, "battery", MEAS, "%",  "mdi:battery-heart",     true,  0.1);
-        add("capacity",   "Usable Capacity",      SENSOR, "energy_storage", MEAS, "kWh", "mdi:battery",   false, 0.1);
+        // The energy left now (see MqttConnectionManager), not the size of the pack.
+        add("capacity",   "Battery Energy Remaining", SENSOR, "energy_storage", MEAS, "kWh", "mdi:battery",   false, 0.1);
         add("capacity_ah", "Capacity",            SENSOR, null,      MEAS, "Ah", "mdi:battery",           true,  0.1);
         add("hv_pack_v",  "HV Pack Voltage",      SENSOR, "voltage", MEAS, "V",  "mdi:flash",             true,  0.1);
         add("cell_v_max", "Cell Voltage Max",     SENSOR, "voltage", MEAS, "V",  "mdi:flash",             true,  0.001);
@@ -183,6 +194,13 @@ public final class TelemetryFieldCatalog {
         add("tyre_system_state", "TPMS System State", SENSOR, "enum", null, null, "mdi:car-tire-alert", true, 0);
         add("tyre_temp_state",   "TPMS Temp State",   SENSOR, "enum", null, null, "mdi:car-tire-alert", true, 0);
 
+        for (String wheel : new String[]{"fl", "fr", "rl", "rr"}) {
+            String at = " " + wheel.toUpperCase(java.util.Locale.ROOT);
+            add("tyre_p_state_" + wheel, "Tyre Pressure State" + at, SENSOR, "enum", null, null, "mdi:car-tire-alert", true, 0);
+            add("tyre_leak_" + wheel,    "Tyre Leak" + at,           SENSOR, "enum", null, null, "mdi:car-tire-alert", true, 0);
+            add("tyre_signal_" + wheel,  "Tyre Signal" + at,         SENSOR, "enum", null, null, "mdi:car-tire-alert", true, 0);
+        }
+
         // ---------- Lights (booleans) ----------
         add("light_low_beam",  "Low Beam",   BINARY, "light", null, null, "mdi:car-light-dimmed", true, 0);
         add("light_high_beam", "High Beam",  BINARY, "light", null, null, "mdi:car-light-high",   true, 0);
@@ -205,10 +223,15 @@ public final class TelemetryFieldCatalog {
         add("ac_cycle",  "A/C Cycle",    SENSOR, "enum", null, null, "mdi:air-conditioner", true, 0);
         add("ac_wind",   "A/C Wind Mode",SENSOR, "enum", null, null, "mdi:air-conditioner", true, 0);
         add("ac_fan",    "A/C Fan Level",SENSOR, null,   MEAS, null, "mdi:fan",             true, 0);
+        add("climate_setpoint",           "Climate Setpoint",           SENSOR, "temperature", MEAS, "°C", "mdi:thermostat", true, 0.5);
+        add("climate_setpoint_passenger", "Climate Setpoint Passenger", SENSOR, "temperature", MEAS, "°C", "mdi:thermostat", true, 0.5);
         add("temp_unit", "Temp Unit",    SENSOR, "enum", null, null, "mdi:temperature-celsius", true, 0);
         // Published (normalized 1/0) for the steering_heat control switch's state topic;
         // do not also create a duplicate read-only sensor entity.
         add("steering_wheel_heat", "Steering Wheel Heating State", NONE, null, null, null, null, true, 0);
+        // Likewise: states of controls in VehicleControlCatalog (BydDataCollector.putControlStates and
+        // MqttPublisherService.withArraySlots).
+        for (String key : CONTROL_STATE_KEYS) add(key, prettify(key), NONE, null, null, null, null, true, 0);
 
         // ---------- Bodywork ----------
         add("wiper_state",   "Wipers",        SENSOR, "enum", null, null, "mdi:wiper",          true, 0);
@@ -223,7 +246,8 @@ public final class TelemetryFieldCatalog {
         add("engine_code",          "Engine Code",          SENSOR, null,   null, null, "mdi:engine",    true, 0);
 
         // ---------- Safety / ADAS ----------
-        add("speed_limit_warning", "Speed Limit Warning", BINARY, "problem", null, null, "mdi:speedometer-slow", true, 0);
+        // The setting, so no "problem" device_class: on is not a fault.
+        add("speed_limit_warning", "Speed Limit Warning", BINARY, null, null, null, "mdi:speedometer-slow", true, 0);
         // Child Presence Detection setting state (on/off). Published as 1/0 so the adas_cpd
         // control switch's state_topic (child_presence_detection) reflects real state, matching
         // the speed_limit_warning pattern. No "problem" device_class — CPD-on is the desired state.
@@ -252,7 +276,15 @@ public final class TelemetryFieldCatalog {
         // door_open: any door, the hood or the trunk. locked: 1 = locked (payloads inverted for
         // HA's lock class in HomeAssistantDiscovery).
         add("door_open", "Doors", BINARY, "door", null, null, null, false, 0);
+        add("door_open_lf", "Door Front Left",  BINARY, "door", null, null, null, false, 0);
+        add("door_open_rf", "Door Front Right", BINARY, "door", null, null, null, false, 0);
+        add("door_open_lr", "Door Rear Left",   BINARY, "door", null, null, null, false, 0);
+        add("door_open_rr", "Door Rear Right",  BINARY, "door", null, null, null, false, 0);
+        add("hood_open",    "Hood",             BINARY, "door", null, null, null, false, 0);
+        add("trunk_open",   "Trunk",            BINARY, "door", null, null, null, false, 0);
         add("locked",    "Lock",  BINARY, "lock", null, null, null, false, 0);
+        add("sentry_enabled", "Sentry",       BINARY, null, null, null, "mdi:shield-car",  false, 0);
+        add("sentry_armed",   "Sentry Armed", BINARY, null, null, null, "mdi:shield-lock", false, 0);
 
         // ---------- Arrays / time: present but not mapped to entities ----------
         add("door_lock",            "Door Lock",            NONE, null, null, null, null, true, 0);

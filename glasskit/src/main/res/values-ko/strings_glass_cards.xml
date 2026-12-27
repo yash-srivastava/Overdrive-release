@@ -5,6 +5,7 @@
     <string name="glass_card_dc_charging">DC 충전</string>
     <string name="glass_card_ac_charging">AC 충전</string>
     <string name="glass_card_plugged_in">전원 연결됨</string>
+    <string name="glass_card_trip">주행 기록</string>
     <string name="glass_card_last_trip">지난 주행</string>
     <string name="glass_card_this_trip">이번 주행</string>
     <string name="glass_card_drive_live">라이브 드라이브</string>

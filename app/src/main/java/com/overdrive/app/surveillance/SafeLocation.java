@@ -10,6 +10,12 @@ import java.util.UUID;
  */
 public class SafeLocation {
 
+    public static final int MIN_RADIUS_METERS = 15;
+    public static final int MAX_RADIUS_METERS = 5000;
+    // Zones larger than this suppress/proximity-match but never name places:
+    // a whole-city zone would label every recording and parking spot after it.
+    public static final int PLACE_NAME_MAX_RADIUS_METERS = 500;
+
     private String id;
     private String name;
     private double latitude;
@@ -19,7 +25,7 @@ public class SafeLocation {
     private boolean latitudeExplicit, longitudeExplicit;
     private static final String LATITUDE_VALID = "proximityLatitudeValid";
     private static final String LONGITUDE_VALID = "proximityLongitudeValid";
-    private int radiusMeters;  // 15-500m
+    private int radiusMeters;  // MIN_RADIUS_METERS-MAX_RADIUS_METERS
     private boolean enabled;
     private long createdAt;
 
@@ -30,7 +36,7 @@ public class SafeLocation {
         this.longitude = longitude;
         this.latitudeExplicit = validCoordinate(latitude, -90, 90);
         this.longitudeExplicit = validCoordinate(longitude, -180, 180);
-        this.radiusMeters = Math.max(15, Math.min(500, radiusMeters));
+        this.radiusMeters = Math.max(MIN_RADIUS_METERS, Math.min(MAX_RADIUS_METERS, radiusMeters));
         this.enabled = true;
         this.createdAt = System.currentTimeMillis();
     }
@@ -46,7 +52,7 @@ public class SafeLocation {
         // Clamp on load too (not just the value ctor / setter): the config file is
         // world-writable, so an out-of-range radiusM (e.g. 1 = unreachable, or a huge
         // earth-covering value = permanent suppression) could otherwise be honored.
-        this.radiusMeters = Math.max(15, Math.min(500, json.optInt("radiusM", 150)));
+        this.radiusMeters = Math.max(MIN_RADIUS_METERS, Math.min(MAX_RADIUS_METERS, json.optInt("radiusM", 150)));
         this.enabled = json.optBoolean("enabled", true);
         this.createdAt = json.optLong("createdAt", System.currentTimeMillis());
     }
@@ -83,6 +89,8 @@ public class SafeLocation {
     public double getLatitude() { return latitude; }
     public double getLongitude() { return longitude; }
     public int getRadiusMeters() { return radiusMeters; }
+    /** Only small zones name the places inside them (see PLACE_NAME_MAX_RADIUS_METERS). */
+    public boolean namesPlaces() { return radiusMeters <= PLACE_NAME_MAX_RADIUS_METERS; }
     public boolean isEnabled() { return enabled; }
     public long getCreatedAt() { return createdAt; }
     public boolean hasValidProximityGeometry() {
@@ -101,7 +109,7 @@ public class SafeLocation {
         this.longitude = lng;
         this.longitudeExplicit = validCoordinate(lng, -180, 180);
     }
-    public void setRadiusMeters(int r) { this.radiusMeters = Math.max(15, Math.min(500, r)); }
+    public void setRadiusMeters(int r) { this.radiusMeters = Math.max(MIN_RADIUS_METERS, Math.min(MAX_RADIUS_METERS, r)); }
     public void setEnabled(boolean enabled) { this.enabled = enabled; }
 
     /** Preserve per-axis provenance on raw partial updates; unrelated edits cannot repair it. */

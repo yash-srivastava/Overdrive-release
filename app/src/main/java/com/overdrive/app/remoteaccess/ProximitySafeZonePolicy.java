@@ -1,5 +1,7 @@
 package com.overdrive.app.remoteaccess;
 
+import com.overdrive.app.surveillance.SafeLocation;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -211,7 +213,8 @@ public final class ProximitySafeZonePolicy {
                 return result(true, restrictLock, restrictUnlock, restrictBluetooth, "UNKNOWN", "safe_zone_missing",
                         fix, ids, selected, scope);
             if (!zone.geometryValid || !validCoordinate(zone.latitude, zone.longitude)
-                    || zone.radiusMeters < 15 || zone.radiusMeters > 500)
+                    || zone.radiusMeters < SafeLocation.MIN_RADIUS_METERS
+                    || zone.radiusMeters > SafeLocation.MAX_RADIUS_METERS)
                 return result(true, restrictLock, restrictUnlock, restrictBluetooth, "UNKNOWN", "safe_zone_invalid",
                         fix, ids, selected, scope);
         }

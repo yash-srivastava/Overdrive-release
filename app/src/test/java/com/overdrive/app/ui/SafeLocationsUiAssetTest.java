@@ -44,7 +44,11 @@ public class SafeLocationsUiAssetTest {
         assertTrue(styles.contains(".safe-zone-row"));
         assertTrue(styles.contains(".safe-zone-icon-btn"));
         assertTrue(styles.contains(".safe-zone-dialog"));
-        assertTrue(html.contains("safe-locations.js?v=8"));
+        assertTrue(html.contains("safe-locations.js?v=10"));
+        // Two-segment radius scale: most of the track stays 15-500 m.
+        assertTrue(html.contains("id=\"safeLocRadiusSlider\" min=\"0\" max=\"142\""));
+        assertTrue(script.contains("sliderPosToRadius(pos)"));
+        assertTrue(script.contains("radiusInput.max = '142'"));
         assertTrue(html.contains("styles.css?v=39"));
         assertTrue(html.contains("data-i18n=\"safe_loc.saved_zones\""));
 

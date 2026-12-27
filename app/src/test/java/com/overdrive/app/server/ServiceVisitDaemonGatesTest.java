@@ -12,8 +12,10 @@ import com.overdrive.app.byd.AudioPlaybackController;
 import com.overdrive.app.communication.RemoteCommunicationAvailability;
 import com.overdrive.app.communication.RemoteCommunicationForTest;
 import com.overdrive.app.communication.RemoteCommunicationSettings;
+import com.overdrive.app.config.ServiceModeFeatureGate;
 import com.overdrive.app.config.ServiceVisit;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.After;
 import org.junit.Before;
@@ -67,6 +69,8 @@ public class ServiceVisitDaemonGatesTest {
         String request = body(screen, "private int requestSession() {");
         int screenGate = request.indexOf("ServiceVisit.isHidden()");
         assertTrue("the screen deterrent asks about a hidden visit", screenGate >= 0);
+        assertTrue("the selectable deterrence pause also blocks screen sessions",
+                request.contains("ServiceModeFeatureGate.isPaused(\"deterrence\")"));
         assertTrue("after its own switch, so a disabled deterrent reads nothing more",
                 request.indexOf("if (!hotCacheEnabled)") < screenGate);
         for (String effect : new String[] {"session.request(", "cancelled.set(", "executor.execute("}) {
@@ -83,6 +87,8 @@ public class ServiceVisitDaemonGatesTest {
         String dispatch = body(cloud, "private boolean dispatch(String action, boolean impact) {");
         int cloudGate = dispatch.indexOf("ServiceVisit.isHidden()");
         assertTrue("the lights and horn ask about a hidden visit first", cloudGate >= 0);
+        assertTrue("the selectable deterrence pause also blocks cloud commands",
+                dispatch.contains("ServiceModeFeatureGate.isPaused(\"deterrence\")"));
         for (String effect : new String[] {"SystemClock.elapsedRealtime()", "commandInFlight.compareAndSet(",
                 "executor.execute("}) {
             assertTrue("before " + effect, cloudGate < dispatch.indexOf(effect));
@@ -136,7 +142,8 @@ public class ServiceVisitDaemonGatesTest {
                 "private void firePreview(Context ctx, String inputToken) {",
                 "private static boolean previewBlocked() {"}) {
             String method = body(screen, preview);
-            assertFalse(preview + " stays open to the owner during a visit", method.contains("ServiceVisit"));
+            assertFalse(preview + " stays open to the owner during a visit",
+                    method.contains("ServiceVisit") || method.contains("ServiceModeFeatureGate"));
             assertFalse(preview + " doesn't go through the motion gate", method.contains("requestSession()"));
         }
     }
@@ -317,6 +324,8 @@ public class ServiceVisitDaemonGatesTest {
         String execute = body(read(CLOUD_DETERRENT), "private void executeDeterrent(String action, boolean impact) {");
         int recheck = execute.indexOf("ServiceVisit.isHidden()");
         assertTrue("a command dispatched just before a visit starts is held on its worker", recheck >= 0);
+        assertTrue("a selectable pause is rechecked after dispatch",
+                execute.contains("ServiceModeFeatureGate.isPaused(\"deterrence\")"));
         for (String effect : new String[] {"lastCommandTimeMs.set(", "publishActuationWindow(", "hornBudget.record(",
                 "recordDeterrentFired(", "VehicleCommandRouter.getInstance().execute("}) {
             assertTrue("before " + effect, recheck < execute.indexOf(effect));
@@ -337,7 +346,15 @@ public class ServiceVisitDaemonGatesTest {
         assertEquals("the phone shows the Service Mode reason", paused,
                 Messages.withLocale("en", () -> RemoteCommunicationApiHandler.availabilityReason(talk)));
         ServiceVisit.apply(false, null);
-        assertTrue("no visit: talk is ready as before",
+        ServiceModeFeatureGate.apply(new JSONArray().put("remote_communication"));
+        RemoteCommunicationAvailability.Result selectedPause =
+                RemoteCommunicationAvailability.voice(false, on, false, true);
+        assertEquals(RemoteCommunicationAvailability.PAUSED_FEATURE, selectedPause.code);
+        assertEquals("the phone shows the reason in its language",
+                Messages.withLocale("en", () -> Messages.get("service_mode.paused_feature")),
+                Messages.withLocale("en", () -> RemoteCommunicationApiHandler.availabilityReason(selectedPause)));
+        ServiceModeFeatureGate.apply(null);
+        assertTrue("no visit or selected pause: talk is ready as before",
                 RemoteCommunicationAvailability.voice(false, on, false, true).ready);
         assertEquals("car_off", RemoteCommunicationAvailability.voice(true, on, false, true).code);
 
@@ -351,6 +368,8 @@ public class ServiceVisitDaemonGatesTest {
                 loop > live && gate > loop && gate < session.indexOf("bridge.sendPcm(", loop));
         assertTrue("and tells the phone why", session.substring(gate, session.indexOf("break;", gate))
                 .contains("stopReason = Messages.get(\"service_mode.paused_hidden\");"));
+        assertTrue("a selected remote-communication pause ends an existing talk session",
+                session.contains("ServiceModeFeatureGate.isPaused(\"remote_communication\")"));
         String api = withoutComments(read(TALK_API));
         int speakerTest = api.indexOf("\"/api/communicate/test-speaker\"");
         int testAsks = api.indexOf("RemoteCommunicationAvailability.voice(", speakerTest);
@@ -417,9 +436,12 @@ public class ServiceVisitDaemonGatesTest {
         int settings = reconcile.indexOf("VoiceAssistantConfig.isEnabled(root)");
         int gate = reconcile.indexOf("ServiceVisit.isHiddenInConfig()");
         assertTrue("the assistant asks about a hidden visit after its own switch", settings >= 0 && gate > settings);
-        assertEquals("a disabled assistant reads nothing more; a visit counts as off",
-                "if (enabled && ServiceVisit.isHiddenInConfig()) enabled = false",
-                reconcile.substring(reconcile.lastIndexOf("if (", gate), reconcile.indexOf(';', gate)));
+        assertTrue("the selectable voice-assistant pause is part of the same fail-closed gate",
+                reconcile.contains("ServiceModeFeatureGate.isPausedInConfig(\"voice_assistant\")"));
+        assertEquals("a disabled assistant reads nothing more; either Service Mode pause counts as off",
+                "if (enabled && (ServiceVisit.isHiddenInConfig() || ServiceModeFeatureGate.isPausedInConfig(\"voice_assistant\"))) enabled = false",
+                reconcile.substring(reconcile.lastIndexOf("if (", gate), reconcile.indexOf(';', gate))
+                        .replaceAll("\\s+", " "));
         // The engine is made and started in startLocked: reconcile's start, or what it held back for OverDrive's
         // step-back (the ACC-on start-up, BYD's camera view), comes after the visit gate.
         for (String effect : new String[] {"enabledSeen = enabled;", "stopLocked(\"off\");", "heldBack = cfg;",
@@ -446,10 +468,12 @@ public class ServiceVisitDaemonGatesTest {
         for (String entry : new String[] {"fun speak(text: String) {", "fun speakQueued(text: String) {"}) {
             String method = body(nav, entry);
             int gate = method.indexOf("ServiceVisit.isHiddenInConfig()");
-            assertTrue(entry + " is silent during a hidden visit",
+            assertTrue(entry + " is silent during a hidden visit or selected navigation pause",
                     gate >= 0 && gate < method.indexOf("tts?.speak("));
-            assertTrue(method.substring(method.lastIndexOf("if (", gate), method.indexOf('\n', gate)).trim()
-                    .endsWith("return"));
+            assertTrue(method.contains("ServiceModeFeatureGate.isPausedInConfig(\"navigation\")"));
+            int returnAt = method.indexOf("return", gate);
+            assertTrue(entry + " returns before speaking when navigation is paused",
+                    returnAt > gate && returnAt < method.indexOf("tts?.speak("));
         }
     }
 

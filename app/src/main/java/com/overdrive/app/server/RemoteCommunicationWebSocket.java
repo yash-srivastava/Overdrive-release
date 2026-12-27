@@ -7,6 +7,7 @@ import com.overdrive.app.communication.RemoteVoiceBridge;
 import com.overdrive.app.communication.RemoteVoiceController;
 import com.overdrive.app.communication.RemoteVoicePcmConverter;
 import com.overdrive.app.communication.VehicleCommunicationSafety;
+import com.overdrive.app.config.ServiceModeFeatureGate;
 import com.overdrive.app.config.ServiceVisit;
 import com.overdrive.app.logging.DaemonLogger;
 import com.overdrive.app.server.WebSocketFrames.Frame;
@@ -162,9 +163,13 @@ public final class RemoteCommunicationWebSocket {
                             RemoteCommunicationAvailability.voice(true, settings, false, null));
                     break;
                 }
-                // A hidden Service Mode visit that starts mid-talk ends it: nothing more plays in the cabin.
+                // A Service Mode pause that starts mid-talk ends it before another frame is played.
                 if (ServiceVisit.isHidden()) {
                     stopReason = Messages.get("service_mode.paused_hidden");
+                    break;
+                }
+                if (ServiceModeFeatureGate.isPaused("remote_communication")) {
+                    stopReason = Messages.get("service_mode.paused_feature");
                     break;
                 }
                 if (RemoteCommunicationPolicy.shouldStopForLimit(now - startedAt)) {

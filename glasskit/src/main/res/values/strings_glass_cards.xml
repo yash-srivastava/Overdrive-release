@@ -7,6 +7,7 @@
     <string name="glass_card_dc_charging">DC charging</string>
     <string name="glass_card_ac_charging">AC charging</string>
     <string name="glass_card_plugged_in">Plugged in</string>
+    <string name="glass_card_trip">Trip</string>
     <string name="glass_card_last_trip">Last trip</string>
     <string name="glass_card_this_trip">This trip</string>
     <string name="glass_card_drive_live">Live drive</string>

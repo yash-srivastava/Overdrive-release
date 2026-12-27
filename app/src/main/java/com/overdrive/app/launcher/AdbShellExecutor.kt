@@ -3,12 +3,15 @@ package com.overdrive.app.launcher
 import android.content.Context
 import com.overdrive.app.logging.LogManager
 import com.overdrive.app.launcher.adb.AdbIdentityProvider
+import com.overdrive.app.launcher.adb.AdbTlsShell
 import com.overdrive.app.launcher.adb.DiLink5AdbAutomaticRecoveryGate
 import com.overdrive.app.launcher.adb.AdbRecoveryManager
 import com.overdrive.app.launcher.adb.DiLink5AdbRecoveryStateStore
 import com.overdrive.app.launcher.adb.DiLink5ClassicAdbFallback
+import com.overdrive.app.launcher.adb.WirelessAdbHeadUnit
 import dadb.AdbKeyPair
 import dadb.Dadb
+import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -111,6 +114,9 @@ class AdbShellExecutor @JvmOverloads constructor(
          */
         private const val PROBE_SOCKET_TIMEOUT_MS = 5_000
 
+        /** For [isAdbPortClosedNow]. */
+        private const val PORT_CHECK_TIMEOUT_MS = 500
+
         /**
          * Single-flight gate for connection probes. While auth is pending,
          * BOTH the polling loop (every 3-30s) and every incoming command
@@ -139,9 +145,13 @@ class AdbShellExecutor @JvmOverloads constructor(
         /** DiLink 5 only: the ADB port was seen closed in this process. */
         fun wasDiLink5PortClosed(): Boolean = di5PortClosedSeen
 
-        /** Quick TCP check; blocks briefly, so never call it on the main thread. */
+        /**
+         * Quick TCP check; blocks briefly, so never call it on the main thread. A port on this device accepts at once, so
+         * one that says nothing is closed: firmware that drops connections would hold a plain connect for two minutes.
+         */
         fun isAdbPortClosedNow(): Boolean = try {
-            Socket("127.0.0.1", ADB_PORT).use { false }
+            Socket().use { it.connect(InetSocketAddress("127.0.0.1", ADB_PORT), PORT_CHECK_TIMEOUT_MS) }
+            false
         } catch (e: Exception) {
             true
         }
@@ -382,9 +392,11 @@ class AdbShellExecutor @JvmOverloads constructor(
             val t0 = System.currentTimeMillis()
             try {
                 logger.debug(TAG, "adb#$seq RUN [${Thread.currentThread().name}]")
-                val conn = acquireConnection()
+                val conn = if (useTlsShell()) null else acquireConnection()
                 val tConn = System.currentTimeMillis() - t0
-                val result = shellGuarded(conn, command, deadlineMs, seq)
+                // A command logged under another name carries secrets (see executeSensitive).
+                val result = if (conn == null) shellOverTls(command, deadlineMs, seq, commandForLog != command)
+                    else shellGuarded(conn, command, deadlineMs, seq)
                 logger.debug(TAG, "adb#$seq DONE conn=${tConn}ms total=${System.currentTimeMillis() - t0}ms exit=${result.exitCode}")
 
                 if (result.exitCode == 0) {
@@ -403,8 +415,7 @@ class AdbShellExecutor @JvmOverloads constructor(
     fun executeSync(command: String, deadlineMs: Long = DEFAULT_DEADLINE_MS): ShellResult {
         logger.debug(TAG, "Executing sync: $command")
         val seq = cmdSeq.incrementAndGet()
-        val conn = acquireConnection()
-        val result = shellGuarded(conn, command, deadlineMs, seq)
+        val result = runShell(command, deadlineMs) { seq }
         return ShellResult(result.exitCode, result.allOutput)
     }
 
@@ -455,7 +466,6 @@ class AdbShellExecutor @JvmOverloads constructor(
             val eofMarker = "__ADB_SCRIPT_EOF_${nonce}__"
             try {
                 logger.debug(TAG, "Executing script via $scriptPath (${scriptBody.length} bytes)")
-                val conn = acquireConnection()
 
                 // Write via a heredoc — the heredoc body comes from stdin
                 // not argv, so a `pkill -f cam_daemon` pattern inside the
@@ -466,7 +476,7 @@ class AdbShellExecutor @JvmOverloads constructor(
                 val writeCmd = "cat > $scriptPath <<'$eofMarker'\n" +
                         scriptBody +
                         "\n$eofMarker"
-                val writeResult = shellGuarded(conn, writeCmd, DEFAULT_DEADLINE_MS, seq)
+                val writeResult = runShell(writeCmd, DEFAULT_DEADLINE_MS) { seq }
                 if (writeResult.exitCode != 0) {
                     // Best-effort cleanup of any partial write
                     tryCleanupScript(scriptPath)
@@ -484,13 +494,10 @@ class AdbShellExecutor @JvmOverloads constructor(
                 // Re-acquire: the write above may have invalidated the shared
                 // connection on failure paths that still threw past us; the
                 // holder gives back either the same connection or a fresh one.
-                val runConn = acquireConnection()
-                val runResult = shellGuarded(
-                    runConn,
+                val runResult = runShell(
                     "trap 'rm -f $scriptPath' EXIT; sh $scriptPath",
                     runDeadlineMs,
-                    seq
-                )
+                ) { seq }
 
                 if (runResult.exitCode == 0) {
                     callback.onSuccess(runResult.allOutput)
@@ -509,8 +516,7 @@ class AdbShellExecutor @JvmOverloads constructor(
     /** Best-effort rm of a leftover script tmpfile; swallows every failure. */
     private fun tryCleanupScript(scriptPath: String) {
         try {
-            val conn = acquireConnection()
-            shellGuarded(conn, "rm -f $scriptPath 2>/dev/null", DEFAULT_DEADLINE_MS, cmdSeq.incrementAndGet())
+            runShell("rm -f $scriptPath 2>/dev/null", DEFAULT_DEADLINE_MS) { cmdSeq.incrementAndGet() }
         } catch (ignored: Exception) {
         }
     }
@@ -567,6 +573,17 @@ class AdbShellExecutor @JvmOverloads constructor(
                 // nothing (a mutating command must never start after its
                 // failure was already reported).
                 if (settled.get()) return@submit
+                if (useTlsShell()) {
+                    // Its own connection, bounded by the remaining budget: no watchdog needed.
+                    if (!setupWatchdog.cancel(false)) return@submit
+                    val result = shellOverTls(command, remainingMs().coerceAtLeast(1L), seq, sensitive = false)
+                    if (settled.compareAndSet(false, true)) {
+                        logger.debug(TAG, "adb#$seq DONE-BULK total=${System.currentTimeMillis() - t0}ms exit=${result.exitCode}")
+                        if (result.exitCode == 0) callback.onSuccess(result.allOutput)
+                        else callback.onError(ErrorCode.COMMAND_FAILED, "Exit code ${result.exitCode}: ${result.allOutput}")
+                    }
+                    return@submit
+                }
 
                 // Ensure the control lane is healthy first. Same ADB key, so
                 // the bulk connect below can't stall on an unauthorized-key
@@ -712,7 +729,6 @@ class AdbShellExecutor @JvmOverloads constructor(
 
     fun killProcess(processName: String): Boolean {
         return try {
-            val conn = acquireConnection()
             // ps+awk+kill instead of pkill -f. dadb.shell runs `shell:cmd`
             // over ADB which is equivalent to `sh -c "<cmd>"`. With
             // pkill -f, the wrapper sh's argv contains the literal
@@ -724,7 +740,7 @@ class AdbShellExecutor @JvmOverloads constructor(
                 "| awk '{print \$1}' | while read pid; do " +
                 "if [ \"\$pid\" != \"\$MY_PID\" ]; then kill -9 \$pid 2>/dev/null; fi; done; " +
                 "echo done"
-            val result = shellGuarded(conn, cmd, DEFAULT_DEADLINE_MS, cmdSeq.incrementAndGet())
+            val result = runShell(cmd, DEFAULT_DEADLINE_MS) { cmdSeq.incrementAndGet() }
             result.exitCode == 0
         } catch (e: Exception) {
             logger.error(TAG, "Failed to kill process: $processName", e)
@@ -799,6 +815,7 @@ class AdbShellExecutor @JvmOverloads constructor(
         val gen = connectionGeneration.incrementAndGet()
         val conn = SharedConn(dadb, gen, System.currentTimeMillis())
         sharedConn = conn
+        AdbTlsShell.noteClassicConnected(context)
         isAuthPending.set(false)
         wasAuthGranted.set(true)
         pollingStarted.set(false)
@@ -925,9 +942,32 @@ class AdbShellExecutor @JvmOverloads constructor(
         }
     }
 
+    /**
+     * Firmware that kept 5555 closed after the TLS restore this boot: commands go over wireless
+     * debugging. Recovery probes (automatic requests off) always test the classic port.
+     */
+    private fun useTlsShell(): Boolean =
+        sharedConn == null && automaticRecoveryRequestsAllowed &&
+            AdbTlsShell.classicRefusedThisBoot(context) && isAdbPortClosedNow()
+
+    /** [command] over wireless debugging, in dadb's shape so callers stay unchanged. */
+    private fun shellOverTls(command: String, deadlineMs: Long, seq: Int, sensitive: Boolean): dadb.AdbShellResponse {
+        logger.debug(TAG, "adb#$seq over wireless debugging: port $ADB_PORT closed after the TLS restore")
+        val response = AdbTlsShell.get(context).run(
+            com.overdrive.app.util.ScratchRoot.prepare(command), deadlineMs, sensitive,
+        )
+        return dadb.AdbShellResponse(response.output, "", response.exitCode)
+    }
+
+    /** One command on the shared classic connection, or over wireless debugging (see [useTlsShell]). */
+    private inline fun runShell(command: String, deadlineMs: Long, seq: () -> Int): dadb.AdbShellResponse =
+        if (useTlsShell()) shellOverTls(command, deadlineMs, seq(), sensitive = false)
+        else acquireConnection().let { shellGuarded(it, command, deadlineMs, seq()) }
+
+    /** DiLink 5 mode, or the D50F in any mode (see [WirelessAdbHeadUnit]). */
     private fun isDiLink5AutomaticRestoreEnabled(): Boolean {
         val isDiLink5 = try {
-            com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()
+            WirelessAdbHeadUnit.isCurrent()
         } catch (_: Exception) {
             false
         }
@@ -995,11 +1035,14 @@ class AdbShellExecutor @JvmOverloads constructor(
             while (true) {
                 Thread.sleep(nextSleepMs)
                 if (!isDiLink5AutomaticRestoreEnabled()) return
-                val fast = android.os.SystemClock.elapsedRealtime() < fastUntil
+                // Commands already run over wireless debugging: nothing waits for the port.
+                val overTls = AdbTlsShell.classicRefusedThisBoot(appContext)
+                val fast = !overTls && android.os.SystemClock.elapsedRealtime() < fastUntil
                 nextSleepMs = if (fast) DI5_PORT_WATCH_POLL_MS else DI5_PORT_WATCH_SLOW_POLL_MS
                 if (!fast && !slowLogged) {
                     slowLogged = true
-                    logger.warn(TAG, "DI5: no ADB connection after ${DI5_PORT_WATCH_FAST_MS / 60_000} min " +
+                    logger.warn(TAG, (if (overTls) "DI5: ADB port $ADB_PORT stays closed, wireless debugging is used "
+                        else "DI5: no ADB connection after ${DI5_PORT_WATCH_FAST_MS / 60_000} min ") +
                         "— checking every ${DI5_PORT_WATCH_SLOW_POLL_MS / 1000}s")
                 }
                 sharedConn?.let { DiLink5AdbRecoveryEscalator.onConnectionObserved(it.generation); return }
@@ -1048,13 +1091,7 @@ class AdbShellExecutor @JvmOverloads constructor(
     /**
      * Check if ADB port is open (quick TCP check).
      */
-    private fun isAdbPortOpen(): Boolean {
-        return try {
-            Socket("127.0.0.1", ADB_PORT).use { true }
-        } catch (e: Exception) {
-            false
-        }
-    }
+    private fun isAdbPortOpen(): Boolean = !isAdbPortClosedNow()
 
     /**
      * Try to connect with a timeout. Returns null when the attempt is still

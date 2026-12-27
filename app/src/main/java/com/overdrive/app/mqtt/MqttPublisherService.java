@@ -587,7 +587,7 @@ public class MqttPublisherService implements MqttCallback {
                 Object v = snapshot.opt(k);
                 if (v == null || v instanceof JSONArray) continue;
                 if (!publishString(HomeAssistantDiscovery.stateTopic(config.topic, k),
-                        v == JSONObject.NULL ? "" : String.valueOf(v), true, config.qos)) {
+                        HomeAssistantDiscovery.statePayload(v), true, config.qos)) {
                     ok = false;
                     break;
                 }
@@ -641,6 +641,19 @@ public class MqttPublisherService implements MqttCallback {
             full = config.topic + "/" + topic;
         }
         return publishString(full, payload, retain, config.qos);
+    }
+
+    /** Never retained: Home Assistant must not see an old event as new after a restart. */
+    synchronized void publishEvent(com.overdrive.app.notifications.NotificationEvent event) {
+        HomeAssistantEvents.Group group = HomeAssistantEvents.groupOf(event);
+        if (group == null) return;
+        try {
+            if (!publishString(group.topic(config.topic), HomeAssistantEvents.payload(event), false, config.qos)) {
+                logger.warn("Event not sent, no connection: " + event.category);
+            }
+        } catch (org.json.JSONException e) {
+            logger.warn("Event not sent: " + e.getMessage());
+        }
     }
 
     /** Low-level single-message publish with reconnect + stats handling. */
@@ -823,20 +836,26 @@ public class MqttPublisherService implements MqttCallback {
                 // Like door_open: 1 once any window reads open, null until all four side windows read.
                 boolean anyOpen = false;
                 boolean sideUnknown = windows.length() < 4;
+                int sideSum = 0;
                 for (int i = 0; i < WINDOW_SLOTS.length && i < windows.length(); i++) {
                     int v = slotInt(windows, i);
                     if (v >= 0 && v <= 100) {
                         out.put("window_open_" + WINDOW_SLOTS[i], v);
-                        if (v > 0) anyOpen = true;
+                        // The sunshade is a blind: open, it leaves the car just as closed.
+                        if (v > 0 && !"sunshade".equals(WINDOW_SLOTS[i])) anyOpen = true;
+                        if (i < 4) sideSum += v;
                     } else if (i < 4) {
                         sideUnknown = true;
                     }
                 }
                 out.put("window_open_any", anyOpen ? (Object) 1 : sideUnknown ? JSONObject.NULL : (Object) 0);
+                if (!sideUnknown) out.put("windows_position", windowsPosition(sideSum));
             }
             putSeatSlots(out, belts, "seatbelt_", 1);
             putSeatSlots(out, heat, "seat_heat_level_", 9);
             putSeatSlots(out, cool, "seat_cool_level_", 9);
+            putSeatOptions(out, "seat_heat_level_", "seat_heat_");
+            putSeatOptions(out, "seat_cool_level_", "seat_vent_");
             if (occupancy != null && occupancy.length() > 0) {
                 int v = slotInt(occupancy, 0);
                 if (v == 0 || v == 1) out.put("passenger_occupied", v);
@@ -853,6 +872,20 @@ public class MqttPublisherService implements MqttCallback {
         for (int i = 0; i < SEAT_SLOTS.length && i < values.length(); i++) {
             int v = slotInt(values, i);
             if (v >= 0 && v <= maxValue) out.put(prefix + SEAT_SLOTS[i], v);
+        }
+    }
+
+    /** Average of the four side windows; 0 and 100 only when all of them are closed or open. */
+    private static int windowsPosition(int sum) {
+        return sum == 0 ? 0 : sum == 400 ? 100 : Math.max(1, Math.min(99, Math.round(sum / 4f)));
+    }
+
+    /** The seat controls' own word for the level the car reports. */
+    private static void putSeatOptions(JSONObject out, String levelPrefix, String controlPrefix)
+            throws Exception {
+        for (String seat : SEAT_SLOTS) {
+            int level = out.optInt(levelPrefix + seat, -1);
+            if (level >= 0) out.put(controlPrefix + seat, VehicleControlCatalog.seatOption(level));
         }
     }
 
@@ -985,7 +1018,8 @@ public class MqttPublisherService implements MqttCallback {
             // (e.g. the derived hv_pack_v) isn't dropped from the bundle on a re-announce — that
             // drop is what left fields Unavailable in HA after a restart.
             String bundle = HomeAssistantDiscovery.buildBundle(deviceId, haVin, haModel, haSwVersion,
-                    config.topic, snapshot, announcedKeys, config.isControlEnabled());
+                    config.topic, snapshot, announcedKeys, config.isControlEnabled(),
+                    config.isEventsEnabled());
             if (publishString(topic, bundle, true, 1)) {
                 discoveryAnnounced = true;
                 chargeCapControlsAnnounced = config.isControlEnabled()

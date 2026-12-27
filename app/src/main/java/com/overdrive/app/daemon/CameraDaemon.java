@@ -10875,6 +10875,9 @@ public class CameraDaemon {
         // directly via TelegramNotifier) so there is no double-send.
         com.overdrive.app.notifications.NotificationBus.get()
                 .subscribe(new com.overdrive.app.notifications.sinks.TelegramSink());
+        // To Home Assistant, for MQTT connections that have "Send alerts as events" on.
+        com.overdrive.app.notifications.NotificationBus.get()
+                .subscribe(new com.overdrive.app.notifications.sinks.MqttSink());
 
         // All sinks are now wired. Seal the bus: flush the buffered
         // boot-window events to every subscribed sink (once each) and switch to

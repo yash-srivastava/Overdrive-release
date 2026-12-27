@@ -333,6 +333,16 @@
                                     <span class="toggle-slider"></span>
                                 </label>
                             </div>
+                            <div id="formHaEventsRow" style="display:none;align-items:center;justify-content:space-between;">
+                                <div>
+                                    <div style="font-size:14px;color:var(--text-primary);font-weight:500;" data-i18n="mqtt.ha_events">Send alerts as events</div>
+                                    <div style="font-size:12px;color:var(--text-muted);margin-top:2px;" data-i18n="mqtt.ha_events_desc">Send Sentry, charging, door, tyre and other alerts to Home Assistant, so they can start an automation. Only the type, severity, title and time are sent. Off by default.</div>
+                                </div>
+                                <label class="toggle-switch">
+                                    <input type="checkbox" id="formHaEvents">
+                                    <span class="toggle-slider"></span>
+                                </label>
+                            </div>
                             <div id="formAllowControlRow" style="display:none;align-items:center;justify-content:space-between;">
                                 <div>
                                     <div style="font-size:14px;color:var(--text-primary);font-weight:500;" data-i18n="mqtt.allow_control">Allow vehicle control</div>
@@ -398,7 +408,7 @@
     <script src="../shared/auth.js?v=20"></script>
     <script src="../shared/core.js?v=34"></script>
     <script src="../shared/update-flow.js?v=8"></script>
-    <script src="../shared/mqtt.js?v=9"></script>
+    <script src="../shared/mqtt.js?v=10"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');

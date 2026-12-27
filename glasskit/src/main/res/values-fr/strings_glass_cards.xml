@@ -5,6 +5,7 @@
     <string name="glass_card_dc_charging">Recharge DC</string>
     <string name="glass_card_ac_charging">Recharge AC</string>
     <string name="glass_card_plugged_in">Branché</string>
+    <string name="glass_card_trip">Trajet</string>
     <string name="glass_card_last_trip">Dernier trajet</string>
     <string name="glass_card_this_trip">Ce trajet</string>
     <string name="glass_card_drive_live">Conduite en direct</string>

@@ -580,6 +580,45 @@ Developers can still send pull requests on the language files: `app/src/main/ass
 The latest releases in full, then earlier highlights. APKs and per-release notes are on
 [GitHub Releases](https://github.com/yash-srivastava/Overdrive-release/releases).
 
+### v74.2: Maintenance Reminders, Safe Zones up to 5 km & Your Car's Real States in Home Assistant
+
+#### 🎛️ Custom Layouts
+
+- **Find edges automatically** — Cutting off the black bars around a map app works again. It could stop the map before, and it gave up after a few App DPI changes.
+- **Several apps on the cluster (DiLink 3)** — On some cars with Android 10, no layout with several apps could start. They start now, and "Stop Cluster Cast" takes a layout off too.
+
+#### 🚗 OverDrive Core
+
+- **Maintenance reminders** — Add engine oil, tyre rotation, the yearly inspection or anything else with a distance, a number of months, or both. OverDrive shows what is due and tells you once when it is time. Open Maintenance from the menu, in the car or in the browser.
+- **Safe zones up to 5 km** — A safe zone can now cover a whole town. Where zones overlap, the smallest one counts, so Home still works inside it.
+- **Failing SD card found sooner** — If the SD card or USB drive stops taking data in the middle of a Sentry or Proximity Guard clip, OverDrive notices right away and saves the next clips to internal storage.
+- **Watched clips stay watched** — Clips on an SD card or USB drive no longer turn unwatched after the head unit restarts.
+- **More to pause in Service Mode** — For a dealer visit you can now also pause the dashcam while driving, deterrence, the voice assistant, cabin audio, navigation, app updates, hotspot auto-start and more. Nothing extra is paused unless you pick it.
+- **When ADB is closed** — Some head units, such as the 2026 Seal's, close the ADB port OverDrive needs. It now tries to bring its services back over Android's wireless debugging. While automatic restore is on, Android also stops forgetting allowed ADB keys after a week.
+- **Installing by hand (DiLink 3)** — After you install an update yourself, the old version's background services could keep running until the head unit restarted. Opening OverDrive now restarts them once, while the car is parked.
+- **Charging times over a day** — A slow charge that takes more than 23 hours now shows its time left too. It was blank before.
+- **Newer Tailscale** — The built-in Tailscale is now 1.106.7, with its latest security fixes.
+- **Telegram in your language** — Some alerts never arrived when the app was set to Norwegian, German, Japanese or Arabic, and some messages showed codes like ":Warnung:" or named commands that don't exist. The bot's texts are repaired, in Italian too. If Telegram still refuses a message because of its formatting, OverDrive sends it again as plain text.
+- **Telegram /events** — With "Split large videos" on, the list no longer warns about clips over 50 MB.
+- **Automations** — The action for cluster layouts, dashboards and Sound is now called "OverDrive Feature (Layout & Sound)", so it is easier to find.
+
+##### 🏡 Home Assistant
+
+- **Real states** — Emergency braking, blind spot, lane assist, ESP, regen, steering feel and 17 more driver-assist and comfort settings now show what the car reports, instead of "unknown". So do the windows, sunroof, sunshade, and seat heating and ventilation. The driver-assist and comfort settings aren't read on DiLink 5 yet.
+- **25 more car settings** — Set the AC charging current limit, for example to charge slower while the house needs the power. Also intelligent high beam, lane alert mode, what key fob and door button holds do with the windows, auto lock, the charging port's anti-theft lock, headlight delay, auto wiper, mirror tilt, tailgate height, the head-up display and more. Only those your car has appear. Not on DiLink 5 yet.
+- **Clearer sensors** — One sensor for each door, the hood and the trunk, and "Charging Time Left" in minutes. A value the car no longer reports becomes "unknown" instead of staying at the last one. "Usable Capacity" is now called "Battery Energy Remaining", because that is what it shows.
+- **Rear A/C** — On and Off of "Rear AC" were swapped. They are right now, so check your automations.
+
+#### 🏠 OverDrive Launcher
+
+- **Your layout after a restart** — While OverDrive starts, the home shows your Park layout, not the Drive one from the last trip. A layout you just changed is still there after a power cut, and large Widget Builder widgets stay in place.
+- **Rear A/C** — On cars with a rear air conditioner, such as the BYD M6, the climate panel now has a row for it: on and off, the fan speed and Rear Lock.
+- **Trip widget** — The home's "Last trip" widget is now called "Trip". It says how the consumption compares with your car's usual one, for example "Heavy", and what the trip cost. Make it at least 3×2 to see everything.
+
+#### 🙏 Thanks
+
+Thanks to [shauneccles](https://github.com/shauneccles) for all the Home Assistant work, the charging times and finding the leftover services after a manual install, [centavodev](https://github.com/centavodev) for the maintenance reminders and the larger safe zones, [paalkr](https://github.com/paalkr) for the cluster layout fixes, [Obegg](https://github.com/Obegg) for the SD card check, the watched clips fix and the new Service Mode pauses, and [urfankhaliq](https://github.com/urfankhaliq) for the tidier /events list.
+
 ### v74.1: Cluster Layouts That Switch by Themselves, Range at Your Driving & Calls That Stay on Your Phone
 
 #### 🎛️ Custom Layouts

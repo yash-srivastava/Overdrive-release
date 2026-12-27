@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.util.Log
 import android.view.Display
+import com.overdrive.app.config.ServiceModeFeatureGate
 import com.overdrive.app.config.ServiceVisit
 import com.overdrive.app.navmap.NavTripStore
 import com.overdrive.app.navmap.RoadSenseMapActivity
@@ -42,8 +43,9 @@ object TripBriefingLauncher {
      */
     @JvmStatic
     fun start(ctx: Context, app: String, label: String, lat: Double, lng: Double): Boolean {
-        if (ServiceVisit.isHiddenInConfig()) {
-            Log.i(TAG, "directions not started: OverDrive is hidden by Service Mode")
+        if (ServiceVisit.isHiddenInConfig()
+            || ServiceModeFeatureGate.isPausedInConfig("navigation")) {
+            Log.i(TAG, "directions paused by Service Mode")
             return true
         }
         val c = ctx.applicationContext ?: ctx
