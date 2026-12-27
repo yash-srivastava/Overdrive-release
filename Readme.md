@@ -580,6 +580,32 @@ Developers can still send pull requests on the language files: `app/src/main/ass
 The latest releases in full, then earlier highlights. APKs and per-release notes are on
 [GitHub Releases](https://github.com/yash-srivastava/Overdrive-release/releases).
 
+### v74.3: Alerts & Buttons for Home Assistant, Recordings Back on the Card & a Freeze Fix for DiLink 4
+
+#### 🚗 OverDrive Core
+
+- **Recordings go back to the card** — When the SD card isn't available, OverDrive saves to internal storage. Those recordings, replays and Proximity Guard clips now move to the card by themselves once it works again and nothing is being recorded, as Sentry clips already did.
+- **ABRP: more accurate consumption** — ABRP now also gets the energy your car recovers while braking. Until now it counted as zero, so consumption looked too high.
+
+##### 🏡 Home Assistant
+
+- **Alerts as events** — OverDrive's alerts can now start Home Assistant automations: Sentry, charging, doors, tyres and more, as five event entities. Turn on "Send alerts as events" in MQTT. Off by default.
+- **Remote buttons** — Lock the car, find it, flash the lights or turn Sentry on from Home Assistant. There is no unlock and no Sentry off, because those have to ask for your Face ID or fingerprint. Needs "Allow vehicle control".
+- **Sentry sensors** — Home Assistant now shows whether Sentry is switched on and whether it is armed right now.
+- **Steady charging sensors** — "Charging" and "Charge Power" no longer drop out for a few seconds in the middle of a charge, which could start a "charging finished" automation by mistake. The same goes for ABRP.
+- **Charging Progress** — It now follows the charge. It used to stay at the first value.
+- **Controls that go away** — When you turn off "Allow vehicle control", the switches and buttons now also disappear from Home Assistant. They come back when you turn it on again.
+
+#### 🏠 OverDrive Launcher
+
+- **Apps in panes no longer freeze the head unit** — On some DiLink 4 head units in China, the whole screen froze as soon as an app opened in a pane or in the floating window. OverDrive now draws those apps in another way there, by itself. The home and cluster layouts are covered too.
+- **An app that stayed a still picture** — On Android 12 head units, an app in a pane could stop moving after another app had covered the home for a moment. It moves again now.
+- **Sound: Tune on more cars** — Tune now also works on cars whose BYD amplifier has five sliders, such as some Dolphins. Before, it stopped with "This car doesn't let OverDrive hear what its speakers play".
+
+#### 🙏 Thanks
+
+Thanks to [shauneccles](https://github.com/shauneccles) for the Home Assistant and ABRP work and [Obegg](https://github.com/Obegg) for moving recordings back to the card.
+
 ### v74.2: Maintenance Reminders, Safe Zones up to 5 km & Your Car's Real States in Home Assistant
 
 #### 🎛️ Custom Layouts
