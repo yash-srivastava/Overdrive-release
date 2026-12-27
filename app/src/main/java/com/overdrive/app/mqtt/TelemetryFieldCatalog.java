@@ -2,6 +2,7 @@ package com.overdrive.app.mqtt;
 
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.HashSet;
@@ -32,6 +33,12 @@ public final class TelemetryFieldCatalog {
     /** Time / monotonic fields: never trigger a "change" and never get an HA entity. */
     public static final Set<String> EXCLUDED = Collections.unmodifiableSet(
             new HashSet<>(Arrays.asList("utc", "vd_timestamp", "gps_utc")));
+
+    /** Keys that only carry a control's state; the control is the entity, so no sensor is made. */
+    static final List<String> CONTROL_STATE_KEYS = Collections.unmodifiableList(Arrays.asList(
+            "esp_state", "itac", "lane_assist", "adas_bsd", "adas_tsr", "adas_rcta", "adas_fcta",
+            "adas_tla", "adas_dow", "adas_rcw", "adas_islc", "adas_elka", "adas_rctb", "adas_fctb",
+            "adas_aeb", "adas_fcw", "mirror_auto_follow_up", "regen_level", "steering_mode", "brake_feel"));
 
     /** Immutable metadata for a single telemetry key. */
     public static final class Field {
@@ -209,6 +216,8 @@ public final class TelemetryFieldCatalog {
         // Published (normalized 1/0) for the steering_heat control switch's state topic;
         // do not also create a duplicate read-only sensor entity.
         add("steering_wheel_heat", "Steering Wheel Heating State", NONE, null, null, null, null, true, 0);
+        // Likewise: states of controls in VehicleControlCatalog (BydDataCollector.putControlStates).
+        for (String key : CONTROL_STATE_KEYS) add(key, prettify(key), NONE, null, null, null, null, true, 0);
 
         // ---------- Bodywork ----------
         add("wiper_state",   "Wipers",        SENSOR, "enum", null, null, "mdi:wiper",          true, 0);
