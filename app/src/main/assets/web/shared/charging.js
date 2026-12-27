@@ -1138,6 +1138,8 @@ var CHARGING = {
         var mins = Number(live.timeToFullMin);
         if (!live.charging || !isFinite(mins) || mins <= 0) return null;
         mins = Math.max(1, Math.round(mins));
+        // A clock time says nothing when it is another day.
+        if (mins >= 1440) return { primary: this._fmtDuration(mins), secondary: '' };
         var completedAt = Date.now() + mins * 60000;
         var clock = '';
         try {
