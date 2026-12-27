@@ -1,7 +1,6 @@
 package com.overdrive.app.byd;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -39,7 +38,9 @@ public class VehicleSettingsTest {
         assertNull(get("fob_open_windows").decodeIfPresent(0, -1, false));
         assertEquals(0, get("fob_open_windows").decodeIfPresent(0, -1, true));
         for (VehicleSettings.Setting s : VehicleSettings.all()) {
-            if (s.decode(0) != null) assertNotNull(s.key + " accepts 0 without a fitted check", s.fitted);
+            if (s.decode(0) != null) {
+                assertTrue(s.key + " accepts 0 without a fitted check", s.fitted != null || s.shown != null);
+            }
         }
     }
 
@@ -65,6 +66,15 @@ public class VehicleSettingsTest {
         assertEquals("off", get("handle_auto_fold").decode(1));
         assertEquals("5 min", get("handle_auto_fold").decode(3));
         assertNull(get("handle_auto_fold").decode(0));
+        assertEquals("whole", get("ambient_area").decode(3));
+        assertEquals("16 A", get("ac_charge_current").decode(4));
+        assertEquals("max", get("ac_charge_current").decode(5));
+    }
+
+    @Test
+    public void thePortLocksThirdModeIsNotShownAsOnOrOff() {
+        assertEquals(1, get("charging_port_lock").decode(1));
+        assertNull(get("charging_port_lock").decode(2));
     }
 
     @Test
