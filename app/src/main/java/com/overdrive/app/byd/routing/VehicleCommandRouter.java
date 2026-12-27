@@ -2275,6 +2275,9 @@ public final class VehicleCommandRouter {
         public String name() { return "vehicle-setting:" + setting.key; }
         public Capability sdkCapability() { return Capability.REQUIRED; }
         public RoutePreference defaultPreference() { return RoutePreference.SDK_ONLY; }
+        public MotionSafety motionSafety() {
+            return setting.driving ? MotionSafety.BLOCK_WHILE_MOVING : MotionSafety.UNRESTRICTED;
+        }
         public boolean executeViaSdk(BydDataCollector c) { return c.writeVehicleSetting(setting, raw); }
     }
 

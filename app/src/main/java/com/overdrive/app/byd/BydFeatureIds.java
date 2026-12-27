@@ -106,6 +106,10 @@ public final class BydFeatureIds {
     // ==========================================================================
 
     // ==================== SETTING ====================
+    public static final int ADAS_HAS_TJA_ICA_BUTTON = resolveOrFallback("ADAS_HAS_TJA_ICA_BUTTON", UNRESOLVED_ID);
+    public static final int SETTING_SPEED_LIMIT_CHANGE_CONFIG = resolveOrFallback("Setting.SETTING_SPEED_LIMIT_CHANGE_CONFIG", UNRESOLVED_ID);
+    public static final int SETTING_SPEED_LIMIT_CHANGE_SWITCH = resolveOrFallback("Setting.SETTING_SPEED_LIMIT_CHANGE_SWITCH", UNRESOLVED_ID);
+    public static final int SETTING_SPEED_LIMIT_CHANGE_SWITCH_SET = resolveOrFallback("Setting.SETTING_SPEED_LIMIT_CHANGE_SWITCH_SET", UNRESOLVED_ID);
     public static final int SETTING_ITAC_CONFIG = resolveOrFallback("Setting.SET_ITAC_CONFIG", 656408614);
     public static final int SETTING_ITAC_STATE = resolveOrFallback("Setting.SET_ITAC_STATE", 656408615);
     public static final int SETTING_ITAC_STATE_SET = resolveOrFallback("Setting.SET_ITAC_STATE_SET", 1324376094);

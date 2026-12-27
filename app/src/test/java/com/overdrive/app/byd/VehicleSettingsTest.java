@@ -39,7 +39,8 @@ public class VehicleSettingsTest {
         assertEquals(0, get("fob_open_windows").decodeIfPresent(0, -1, true));
         for (VehicleSettings.Setting s : VehicleSettings.all()) {
             if (s.decode(0) != null) {
-                assertTrue(s.key + " accepts 0 without a fitted check", s.fitted != null || s.shown != null);
+                assertTrue(s.key + " accepts 0 without a fitted check", s.fitted != null || s.shown != null
+                        || s.fittedId != 0 || s.adas && s.feature != null);
             }
         }
     }
@@ -75,6 +76,27 @@ public class VehicleSettingsTest {
     public void thePortLocksThirdModeIsNotShownAsOnOrOff() {
         assertEquals(1, get("charging_port_lock").decode(1));
         assertNull(get("charging_port_lock").decode(2));
+    }
+
+    @Test
+    public void theSpeedLimitToneIsReadAndWrittenWithDifferentValues() {
+        VehicleSettings.Setting tone = get("speed_limit_tone");
+        assertEquals(1, tone.decode(0));
+        assertEquals(0, tone.decode(1));
+        assertEquals(Integer.valueOf(2), tone.encode(1));
+        assertEquals(Integer.valueOf(1), tone.encode(0));
+        assertEquals(0, tone.readBack(2));
+        assertEquals(1, tone.readBack(1));
+        assertEquals(30, get("headlights_after_exit").readBack(30));
+    }
+
+    @Test
+    public void everythingOnTheAdasDeviceIsADrivingSetting() {
+        for (VehicleSettings.Setting s : VehicleSettings.all()) {
+            if (s.adas) assertTrue(s.key, s.driving);
+        }
+        assertEquals("vibration", get("lane_alert").decode(0));
+        assertEquals("sound", get("lane_alert").decode(1));
     }
 
     @Test

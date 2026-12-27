@@ -30,6 +30,8 @@ public final class VehicleSettings {
 
         /** The car's value for each option; for a switch, off then on. Null for a NUMBER. */
         private final int[] raw;
+        /** The value to write for each option, on the few settings where it isn't what the car returns. */
+        private int[] written;
         String feature;
         /** Setting-device getter that returns 1 when the car has the setting. */
         String fitted;
@@ -37,7 +39,16 @@ public final class VehicleSettings {
         String shown;
         String getter, setter;
         int readId, writeId;
+        /** Feature id that reads fittedValue when the car has the setting; 0 for none. */
+        int fittedId, fittedValue;
         boolean charging;
+        /** On the ADAS device. */
+        boolean adas;
+        /**
+         * Part of how the car drives. While the car is off these can read "off" when they are on, so they are
+         * only read with the car on, and they can only be changed while it isn't moving.
+         */
+        public boolean driving;
 
         private Setting(String key, Kind kind, String name, String icon, List<String> options, int[] raw,
                         int min, int max, int step, String unit) {
@@ -52,6 +63,10 @@ public final class VehicleSettings {
         private Setting feature(String name) { feature = name; return this; }
         private Setting fittedIf(String getter) { fitted = getter; return this; }
         private Setting shownIf(String row) { shown = row; return this; }
+        private Setting fittedIf(int id, int value) { fittedId = id; fittedValue = value; return this; }
+        private Setting writes(int... values) { written = values; return this; }
+        private Setting driving() { driving = true; return this; }
+        private Setting onAdasDevice() { adas = true; return driving(); }
         private Setting onChargingDevice() { charging = true; return this; }
 
         public String stateKey() { return "setting_" + key; }
@@ -72,9 +87,19 @@ public final class VehicleSettings {
 
         /** The value to send for an option index (switch: 0 off, 1 on) or a number; null if out of range. */
         public Integer encode(int choice) {
-            if (kind != Kind.NUMBER) return choice >= 0 && choice < raw.length ? raw[choice] : null;
+            if (kind != Kind.NUMBER) {
+                return choice >= 0 && choice < raw.length ? (written != null ? written : raw)[choice] : null;
+            }
             if (choice < min || choice > max) return null;
             return Math.min(max, min + Math.round((choice - min) / (float) step) * step);
+        }
+
+        /** What the car returns once it has taken a value from {@link #encode}. */
+        int readBack(int value) {
+            for (int i = 0; written != null && i < written.length; i++) {
+                if (written[i] == value) return raw[i];
+            }
+            return value;
         }
     }
 
@@ -131,6 +156,21 @@ public final class VehicleSettings {
                 new String[]{"6 A", "8 A", "10 A", "16 A", "max"}, 1, 2, 3, 4, 5)
                 .ids(BydFeatureIds.SETTING_AC_CHARGING_CURRENT_LIMIT_STATUS,
                         BydFeatureIds.SETTING_AC_CHARGING_CURRENT_LIMIT_STATUS_SET));
+        r.add(onOff("high_beam", "Intelligent High Beam", "mdi:car-light-high", 0)
+                .methods("HMAState").feature("IntelligentFarAndNearLight").onAdasDevice());
+        r.add(onOff("comfort_parking", "Comfort Parking", "mdi:car-brake-parking", 0)
+                .methods("CSTState").feature("CST").onAdasDevice());
+        r.add(select("lane_alert", "Lane Alert Mode", "mdi:road-variant",
+                new String[]{"sound", "vibration", "both"}, 1, 0, 2)
+                .methods("LDSWType").feature("LaneDepartureWarning").onAdasDevice());
+        r.add(onOff("cruise_assist", "Intelligent Cruise Control", "mdi:car-cruise-control", 0)
+                .methods("TJAState").fittedIf(BydFeatureIds.ADAS_HAS_TJA_ICA_BUTTON, 1).onAdasDevice());
+        // Reads 0 for on and 1 for off, but takes 2 for on and 1 for off.
+        r.add(new Setting("speed_limit_tone", Kind.SWITCH, "Speed Limit Change Tone", "mdi:volume-high", null,
+                new int[]{1, 0}, 0, 0, 0, null).writes(1, 2)
+                .ids(BydFeatureIds.SETTING_SPEED_LIMIT_CHANGE_SWITCH,
+                        BydFeatureIds.SETTING_SPEED_LIMIT_CHANGE_SWITCH_SET)
+                .fittedIf(BydFeatureIds.SETTING_SPEED_LIMIT_CHANGE_CONFIG, 2).driving());
         // Written through HudPowerCommand, which won't turn it off while driving.
         r.add(onOff("hud", "Head-Up Display", "mdi:car-windshield-outline", 2)
                 .ids(BydFeatureIds.SETTING_HUD_SWITCH_STATUS_FEEDBACK, BydFeatureIds.SETTING_HUD_SWITCH_SET));
