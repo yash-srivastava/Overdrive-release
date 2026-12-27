@@ -2015,7 +2015,8 @@ public class SurveillanceApiHandler {
                 // This park's holds were already given up or taken at switch-off. Turning it on now
                 // would start Sentry just before the clean-up kills the camera service.
                 if (parkedKeepAlive && configJson.optBoolean("applyCurrentAccState", false)
-                        && !com.overdrive.app.monitor.AccMonitor.isAccOn()) {
+                        && !com.overdrive.app.monitor.AccMonitor.isAccOn()
+                        && !com.overdrive.app.config.UnifiedConfigManager.isDi5ParkedKeepAliveEnabled()) {
                     HttpResponse.sendJsonError(out,
                             Messages.get("errors.surveillance_di5_keep_alive_car_off"));
                     return;
