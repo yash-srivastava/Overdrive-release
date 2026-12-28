@@ -235,7 +235,8 @@ object ProjectionAppTools {
                 addView(ProjectionToolsUi.text(ctx, ctx.getString(R.string.projection_tools_setup), true))
                 ProjectionToolsUi.addSection(this, ProjectionToolsUi.text(ctx,
                     ctx.getString(if (!status.optBoolean("windshieldHudSupported", false) &&
-                    status.optBoolean("di5StripExperimental", false)) {
+                    (status.optBoolean("di5StripExperimental", false) ||
+                    status.optBoolean("di5HudSupported", false))) {
                     R.string.projection_guidance_setup_di5
                 } else R.string.projection_guidance_setup)), 8)
             }
