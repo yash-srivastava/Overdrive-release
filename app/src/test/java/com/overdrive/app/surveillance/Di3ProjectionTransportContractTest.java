@@ -121,6 +121,40 @@ public class Di3ProjectionTransportContractTest {
                 "UnifiedConfigManager.updateValues(");
     }
 
+    /** #2813: a picked cluster size came one close late, because the close restored the one from the open. */
+    @Test
+    public void aPickedClusterSizeAppliesAtOnce() throws IOException {
+        String source = readRepositoryFile(
+                "app/src/main/java/com/overdrive/app/surveillance/ClusterProjectionController.java");
+        // BYD's gauges first, without waiting for a config read; then the size that is saved now.
+        assertOrdered(section(source, "private void doCloseSequence(int epoch) {", "private int nativeProfile()"),
+                "sendInfoResult(OP_CLOSE)",
+                "sendInfoResult(OP_REFRESH)",
+                "loadTuning();",
+                "restoreProfile = nativeProfile();",
+                "sendInfoResult(restoreProfile)");
+        // Nothing projected: BYD's own view changes now. Never on a hosted cluster, nor during an open, close or restore.
+        assertOrdered(section(source, "public static void onSizeSaved() {", "private boolean isCurrentCloseEpoch("),
+                "usesHostedProjectionService()) return;",
+                "c.loadTuning();",
+                "c.projHandler.post(",
+                "c.shuttingDown || c.projState != ST_CLOSED || isLegacyProjectionAdmissionBlocked()) return;",
+                "c.sendInfoResult(size)");
+
+        // Custom Layouts comes back by itself after this close, wherever the blind-spot card is.
+        assertOrdered(section(readRepositoryFile(
+                        "app/src/main/java/com/overdrive/app/surveillance/GpuSurveillancePipeline.java"),
+                        "public void relayoutCluster() {", "relayoutCluster failed"),
+                "if (!card && !com.overdrive.app.customlayouts.daemon.CustomLayoutsController.ownsCluster()) return;",
+                "if (card) setBlindSpotVisible(false);",
+                "forceClose(\"relayout\")");
+        assertOrdered(section(readRepositoryFile(
+                        "app/src/main/java/com/overdrive/app/server/QualitySettingsApiHandler.java"),
+                        "data.has(\"clusterSizeProfile\")", "blindspot relayout dispatch failed"),
+                "p.relayoutCluster();",
+                "ClusterProjectionController.onSizeSaved();");
+    }
+
     @Test
     public void crossModeRecoveryPreservesSameBootFailureCause()
             throws IOException {

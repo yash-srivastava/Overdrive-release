@@ -8353,11 +8353,13 @@ public class GpuSurveillancePipeline {
      *  profile from config on the next projection open, so to make a UI change take
      *  effect now we force-close any open projection + hide the card; the next turn
      *  signal reopens with the new profile (and onClusterProjectionReady re-resolves
-     *  the stack/geometry). No-op when not on the cluster target. */
+     *  the stack/geometry), and Custom Layouts comes back by itself. No-op for a map
+     *  or cast while the card is on the head unit: those would not come back. */
     public void relayoutCluster() {
         try {
-            if (!isClusterTarget()) return;
-            setBlindSpotVisible(false);
+            boolean card = isClusterTarget();
+            if (!card && !com.overdrive.app.customlayouts.daemon.CustomLayoutsController.ownsCluster()) return;
+            if (card) setBlindSpotVisible(false);
             com.overdrive.app.surveillance.ClusterProjectionController.getInstance().forceClose("relayout");
         } catch (Throwable t) {
             logger.warn("relayoutCluster failed: " + t.getMessage());
