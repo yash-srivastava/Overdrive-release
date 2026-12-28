@@ -1254,9 +1254,7 @@ public class MqttConnectionManager {
                 if (vd.chargingMode != BydVehicleData.UNAVAILABLE) payload.put("charging_mode", vd.chargingMode);
                 if (vd.chargingGunState != BydVehicleData.UNAVAILABLE) payload.put("charging_gun", vd.chargingGunState);
                 putChargingTypeTelemetry(payload, vd, diLink5);
-                if (vd.chargingPercent != BydVehicleData.UNAVAILABLE
-                        && vd.chargingPercent >= 0 && vd.chargingPercent <= 100)
-                    payload.put("charging_pct", vd.chargingPercent);
+                putChargingPercent(payload, vd.chargingPercent);
                 if (vd.wirelessChargingLeftState != BydVehicleData.UNAVAILABLE) payload.put("wireless_charging_left", vd.wirelessChargingLeftState);
                 if (vd.wirelessChargingRightState != BydVehicleData.UNAVAILABLE) payload.put("wireless_charging_right", vd.wirelessChargingRightState);
                 if (vd.wirelessChargingStatus != BydVehicleData.UNAVAILABLE) payload.put("wireless_charging_status", vd.wirelessChargingStatus);
@@ -1479,6 +1477,14 @@ public class MqttConnectionManager {
         lastCachedCabinExpiresAtMs = cabinExpiresAtMs;
 
         return new CollectedTelemetry(payload, cabinExpiresAtMs);
+    }
+
+    /**
+     * Null when the car reports none, so the last charge's doesn't stay. Sent after a restart too: the head unit can
+     * restart right after a charge, before the end of it was read.
+     */
+    static void putChargingPercent(JSONObject payload, int percent) throws org.json.JSONException {
+        payload.put("charging_pct", percent >= 0 && percent <= 100 ? percent : JSONObject.NULL);
     }
 
     /** The car reports whole hours and the minutes past them. Null once it stops, so the last one doesn't stay. */

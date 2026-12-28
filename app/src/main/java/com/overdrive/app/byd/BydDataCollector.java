@@ -10831,8 +10831,10 @@ public class BydDataCollector {
             // creates the same circular dependency we removed from the power
             // reads above; the safe-clear in collectCharging() wipes stale
             // values when the vehicle is genuinely idle (BMS not charging AND
-            // gun disconnected).
+            // gun disconnected). A Seal answers 255 once the charge ends with the
+            // cable still in, so an earlier percent must not outlive this read.
             if (!chargingDeviceGavePercent) {
+                b.chargingPercent(BydVehicleData.UNAVAILABLE);
                 try {
                     Object val = BydDeviceHelper.callGet(instrumentDevice,
                             BydFeatureIds.INSTRUMENT_CHARGING_CHARGE_PERCENT_DD, Integer.class);

@@ -34,4 +34,13 @@ public class UnknownStateTest {
         assertEquals(JSONObject.NULL, payload.get("charging_eta_hours"));
         assertEquals(JSONObject.NULL, payload.get("charging_eta_minutes"));
     }
+
+    @Test
+    public void chargingProgressIsClearedWhenTheCarStopsReportingIt() throws Exception {
+        JSONObject payload = new JSONObject();
+        MqttConnectionManager.putChargingPercent(payload, 99);
+        assertEquals(99, payload.get("charging_pct"));
+        MqttConnectionManager.putChargingPercent(payload, BydVehicleData.UNAVAILABLE);
+        assertEquals(JSONObject.NULL, payload.get("charging_pct"));
+    }
 }
