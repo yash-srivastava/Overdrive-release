@@ -34,7 +34,7 @@ public final class HomeAssistantEvents {
                     "surveillance.motion.critical", "surveillance.proximity", "surveillance.impact"),
             new Group("charging", "Charging Event", "mdi:ev-station",
                     "vehicle.charging.started", "vehicle.charging.stopped", "vehicle.charging.full",
-                    "vehicle.charging.fault"),
+                    "vehicle.charging.fault", "vehicle.camp.battery_low"),
             new Group("security", "Security Event", "mdi:shield-lock",
                     "vehicle.security.door.opened", "vehicle.security.door.closed",
                     "vehicle.security.login.success", "vehicle.security.login.failed",
