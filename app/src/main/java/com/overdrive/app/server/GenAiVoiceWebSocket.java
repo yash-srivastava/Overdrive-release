@@ -750,6 +750,9 @@ public final class GenAiVoiceWebSocket {
         // search_web calls in flight by provider call id, for Gemini's toolCallCancellation.
         private final Map<String, GenAiRuntime.Cancellation> searchCalls =
                 new java.util.concurrent.ConcurrentHashMap<>();
+        // Command calls Gemini withdrew: one still waiting its turn must not run.
+        private final java.util.Set<String> withdrawnCommands =
+                java.util.concurrent.ConcurrentHashMap.newKeySet();
         // That refusal, kept until an attempt without the tool shows whether the tool caused it.
         private String searchRefusal;
         private int preLiveAudioFrames;
@@ -1318,8 +1321,9 @@ public final class GenAiVoiceWebSocket {
             }
             Future<JSONObject> result;
             try {
-                result = commands.submit(() -> StepUpGate.callWithExemption(
-                        stepUpExempt, () -> VoiceIntentExecutor.execute(request)));
+                result = commands.submit(() -> withdrawnCommands.remove(callId) ? null
+                        : StepUpGate.callWithExemption(
+                                stepUpExempt, () -> VoiceIntentExecutor.execute(request)));
             } catch (RejectedExecutionException closed) {
                 return;
             }
@@ -1330,6 +1334,10 @@ public final class GenAiVoiceWebSocket {
                 String missing = "";
                 try {
                     JSONObject response = result.get(COMMAND_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+                    if (response == null) {
+                        logger.info("Realtime tool call withdrawn before it ran: intent=" + intent);
+                        return;
+                    }
                     code = response.optString("code", VoiceIntentExecutor.FAILED);
                     detail = response.optString("message", "");
                     token = response.optString("confirmToken", "");
@@ -2386,8 +2394,11 @@ public final class GenAiVoiceWebSocket {
                 JSONObject cancellation = event.optJSONObject("toolCallCancellation");
                 if (cancellation != null) {
                     toolCancellations++;
-                    logger.info("Realtime event: toolCallCancellation ids="
-                            + idsForLog(cancellation.optJSONArray("ids")));
+                    JSONArray ids = cancellation.optJSONArray("ids");
+                    logger.info("Realtime event: toolCallCancellation ids=" + idsForLog(ids));
+                    for (int i = 0; ids != null && i < ids.length(); i++) {
+                        withdrawnCommands.add(ids.optString(i, ""));
+                    }
                 }
                 if (cancelSearchCalls(cancellation)) return;
                 JSONObject content = event.optJSONObject(

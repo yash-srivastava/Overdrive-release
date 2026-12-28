@@ -219,6 +219,8 @@ public class GenAiVoiceWebSocketTest {
                 several < source.indexOf("Request one tool at a time.", handler));
         assertTrue("one thread keeps the driver's order", source.contains(
                 "private final ExecutorService commands = Executors.newSingleThreadExecutor("));
+        assertTrue("one the driver spoke over does not run once its turn comes", source.contains(
+                "commands.submit(() -> withdrawnCommands.remove(callId) ? null"));
     }
 
     private static JSONArray calls(int count) throws Exception {
