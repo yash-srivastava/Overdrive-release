@@ -403,18 +403,9 @@ public class QualitySettingsApiHandler {
         HttpResponse.sendJson(out, response.toString());
     }
 
-    /**
-     * Decode storage-type string from the API. Anything that isn't a known
-     * external-volume label falls back to INTERNAL — that includes empty
-     * strings and legacy "SDCARD" without the underscore.
-     */
+    /** Decode API storage values with the same compatibility rules as persisted config. */
     private static StorageManager.StorageType parseStorageType(String s) {
-        if (s == null) return StorageManager.StorageType.INTERNAL;
-        switch (s.toUpperCase(Locale.ROOT)) {
-            case "SD_CARD": return StorageManager.StorageType.SD_CARD;
-            case "USB":     return StorageManager.StorageType.USB;
-            default:        return StorageManager.StorageType.INTERNAL;
-        }
+        return StorageManager.parseStorageType(s);
     }
     
     /** The request sets key below the current limit; 0 means no limit. */

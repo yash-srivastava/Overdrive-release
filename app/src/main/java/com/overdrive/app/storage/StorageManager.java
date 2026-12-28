@@ -970,14 +970,21 @@ public class StorageManager {
     private static final long SM_RAW_DUMP_INTERVAL_MS = 5 * 60_000;
     
     /**
-     * Parse a storage-type string from persisted config. Anything that
-     * doesn't match SD_CARD/USB falls back to INTERNAL — that includes
-     * legacy configs and accidentally-truncated writes.
+     * Parse persisted and API storage values. Accept the legacy "SDCARD"
+     * spelling so an existing SD selection survives upgrades.
+     * Unknown values safely fall back to INTERNAL.
      */
-    private static StorageType parseStorageType(String s) {
-        if ("SD_CARD".equals(s)) return StorageType.SD_CARD;
-        if ("USB".equals(s))     return StorageType.USB;
-        return StorageType.INTERNAL;
+    public static StorageType parseStorageType(String s) {
+        if (s == null) return StorageType.INTERNAL;
+        switch (s.trim().toUpperCase(java.util.Locale.ROOT)) {
+            case "SD_CARD":
+            case "SDCARD":
+                return StorageType.SD_CARD;
+            case "USB":
+                return StorageType.USB;
+            default:
+                return StorageType.INTERNAL;
+        }
     }
 
     /**

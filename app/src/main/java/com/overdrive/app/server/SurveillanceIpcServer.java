@@ -1511,15 +1511,11 @@ public class SurveillanceIpcServer implements Runnable {
             
             // Handle surveillance storage type change (INTERNAL, SD_CARD, USB)
             if (config.has("surveillanceStorageType")) {
-                String typeStr = config.getString("surveillanceStorageType").toUpperCase(java.util.Locale.ROOT);
+                String typeStr = config.getString("surveillanceStorageType");
                 com.overdrive.app.storage.StorageManager storageManager =
                     com.overdrive.app.storage.StorageManager.getInstance();
-                com.overdrive.app.storage.StorageManager.StorageType type;
-                switch (typeStr) {
-                    case "SD_CARD": type = com.overdrive.app.storage.StorageManager.StorageType.SD_CARD; break;
-                    case "USB":     type = com.overdrive.app.storage.StorageManager.StorageType.USB;     break;
-                    default:        type = com.overdrive.app.storage.StorageManager.StorageType.INTERNAL;
-                }
+                com.overdrive.app.storage.StorageManager.StorageType type =
+                    com.overdrive.app.storage.StorageManager.parseStorageType(typeStr);
                 boolean success = storageManager.setSurveillanceStorageType(type);
                 if (success) {
                     logger.info("Surveillance storage type set to " + type + " via IPC");
