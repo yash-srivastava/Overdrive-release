@@ -2012,6 +2012,15 @@ public class SurveillanceApiHandler {
             if (configJson.has("di5ParkedKeepAlive")) {
                 boolean parkedKeepAlive =
                         configJson.optBoolean("di5ParkedKeepAlive", false);
+                // This park's holds were already given up or taken at switch-off. Turning it on now
+                // would start Sentry just before the clean-up kills the camera service.
+                if (parkedKeepAlive && configJson.optBoolean("applyCurrentAccState", false)
+                        && !com.overdrive.app.monitor.AccMonitor.isAccOn()
+                        && !com.overdrive.app.config.UnifiedConfigManager.isDi5ParkedKeepAliveEnabled()) {
+                    HttpResponse.sendJsonError(out,
+                            Messages.get("errors.surveillance_di5_keep_alive_car_off"));
+                    return;
+                }
                 boolean persisted =
                         com.overdrive.app.config.UnifiedConfigManager
                                 .updateValues(
@@ -2030,6 +2039,14 @@ public class SurveillanceApiHandler {
                 CameraDaemon.log("DI5 parked keep-alive (Experimental) set to: "
                         + parkedKeepAlive
                         + " (acc_sentry_daemon applies it on its next parked tick)");
+                // An automation turning it off while parked must end this park's sentry holds too:
+                // holding without the lease gets the head unit power-cut (#1588). On needs the
+                // next switch-off, because the parked holds are decided there.
+                if (!parkedKeepAlive && configJson.optBoolean("applyCurrentAccState", false)
+                        && com.overdrive.app.config.UnifiedConfigManager
+                                .isDi5SentryWithoutKeepAlive()) {
+                    reconcileOperatingMode = true;
+                }
             }
 
             // HV-battery SoC surveillance cutoff (%). Routed to the "power"
