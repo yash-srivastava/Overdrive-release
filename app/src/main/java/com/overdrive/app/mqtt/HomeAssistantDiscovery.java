@@ -95,8 +95,8 @@ public final class HomeAssistantDiscovery {
             bundle.put("o", origin);
 
             // ----- link availability (the LWT) -----
-            // Controls only: read-only sensors keep their last retained value while the car is
-            // offline, and the Connection sensor below reports the link itself.
+            // Controls and Sentry Armed: the other sensors keep their last retained value while the
+            // car is offline, and the Connection sensor below reports the link itself.
             JSONArray avail = new JSONArray();
             JSONObject a = new JSONObject();
             a.put("topic", availabilityTopic);
@@ -134,6 +134,10 @@ public final class HomeAssistantDiscovery {
                     cmps.put(key, component(node, baseTopic, TelemetryFieldCatalog.get(key)));
                 }
             }
+
+            // "Armed" is about now: kept from before the car went offline, it would vouch for a
+            // Sentry that may not be watching.
+            if (cmps.has("sentry_armed")) cmps.getJSONObject("sentry_armed").put("availability", avail);
 
             // device_tracker for GPS (attributes carry lat/lon; map dot in HA)
             if (hasLat && hasLon) {

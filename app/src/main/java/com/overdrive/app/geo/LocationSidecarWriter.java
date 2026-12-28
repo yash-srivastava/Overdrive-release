@@ -40,10 +40,8 @@ import java.util.concurrent.Executors;
  *
  * <h3>Gating</h3>
  * Gated on {@code geocoding.<flow>.enabled} via {@link GeocodingResolver}'s
- * own per-call gate (no-op when disabled — does not write the sidecar at
- * all). The .mp4 still finalizes with whatever moov-atom geotag was
- * embedded by {@code MediaMuxer.setLocation} (which itself is gated on
- * the same flag at recorder-trigger time).
+ * own per-call gate (no geo block when disabled). Embedded MP4 location
+ * metadata is controlled separately by {@code geocoding.<flow>.embedLocation}.
  */
 public final class LocationSidecarWriter {
 

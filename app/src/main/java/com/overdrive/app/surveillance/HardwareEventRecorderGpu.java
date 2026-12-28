@@ -1859,7 +1859,7 @@ public class HardwareEventRecorderGpu {
         }
     }
 
-    // ---- Geo-tagging snapshot (for v3 sidecar geo block) -----------------
+    // ---- GPS snapshot (for MP4 metadata and optional v3 sidecar geo) ------
     // Captured at triggerEventRecording start, before MediaMuxer.start().
     // Re-read on every rotation so each segment carries its own startLocation
     // matching the time it actually began. Sentinel values (Double.NaN) mean
@@ -4386,12 +4386,15 @@ public class HardwareEventRecorderGpu {
                 try {
                     muxer = RemovableStorageFs.newMuxer(new java.io.File(tempFile.getAbsolutePath()), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
 
-                    // ISO 6709 location box in the moov atom. Apple Photos,
-                    // GoPro Quik, VLC and most map-aware libraries surface
-                    // it as the recording's geotag. Wrapped: a malformed
-                    // (NaN/0) coordinate must not break the recording.
+                    // ISO 6709 location box in the moov atom. This is
+                    // independent of the JSON place-name sidecar setting.
+                    // Wrapped: a malformed (NaN/0) coordinate must not
+                    // break the recording.
                     try {
-                        if (!Double.isNaN(startGeoLat) && !Double.isNaN(startGeoLng)) {
+                        String geoFlow = inferGeocodingFlow(outputPath);
+                        if (com.overdrive.app.config.UnifiedConfigManager
+                                    .isClipLocationMetadataEnabledForFlow(geoFlow)
+                                && !Double.isNaN(startGeoLat) && !Double.isNaN(startGeoLng)) {
                             // MediaMuxer requires |lat| <= 90 and |lng| <= 180.
                             float lat = (float) Math.max(-90.0, Math.min(90.0, startGeoLat));
                             float lng = (float) Math.max(-180.0, Math.min(180.0, startGeoLng));
@@ -4690,8 +4693,9 @@ public class HardwareEventRecorderGpu {
      * once per recording (and once per rotated segment via the rotation
      * path). Wrapped in a wide catch — GPS lookup must never break recording.
      *
-     * <p>Skipped entirely when geocoding is disabled for the relevant flow
-     * (recording vs surveillance — derived from the output filename prefix).
+     * <p>Skipped entirely when both place-name tagging and embedded clip
+     * location metadata are disabled for the relevant flow (recording vs
+     * surveillance — derived from the output filename prefix).
      * The unified config check is cheap (cached map lookup) so we read it
      * on every start, which means a mid-recording toggle takes effect at
      * the next rotation boundary without any explicit invalidation.
@@ -4705,7 +4709,9 @@ public class HardwareEventRecorderGpu {
         try {
             String flow = inferGeocodingFlow(outputPath);
             if (!com.overdrive.app.config.UnifiedConfigManager
-                    .isGeocodingEnabledForFlow(flow)) {
+                        .isGeocodingEnabledForFlow(flow)
+                    && !com.overdrive.app.config.UnifiedConfigManager
+                        .isClipLocationMetadataEnabledForFlow(flow)) {
                 return;
             }
             com.overdrive.app.monitor.GpsMonitor gps =
@@ -7932,10 +7938,13 @@ public class HardwareEventRecorderGpu {
                 : null;
 
             // ISO 6709 geotag for the new segment (must precede start()).
-            // Same coordinate-clamping discipline as the trigger path —
-            // never let a malformed coord break rotation.
+            // The explicit per-flow preference controls MP4 metadata;
+            // JSON place tagging may be enabled independently.
             try {
-                if (!Double.isNaN(startGeoLat) && !Double.isNaN(startGeoLng)) {
+                String geoFlow = inferGeocodingFlow(outputPath);
+                if (com.overdrive.app.config.UnifiedConfigManager
+                            .isClipLocationMetadataEnabledForFlow(geoFlow)
+                        && !Double.isNaN(startGeoLat) && !Double.isNaN(startGeoLng)) {
                     float lat = (float) Math.max(-90.0, Math.min(90.0, startGeoLat));
                     float lng = (float) Math.max(-180.0, Math.min(180.0, startGeoLng));
                     newMuxer.setLocation(lat, lng);

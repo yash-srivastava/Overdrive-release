@@ -247,6 +247,7 @@ public final class ProximityEvaluator {
     private long connectedAwaySinceMs = -1;
     private int connectedAwaySamples;
     private boolean continuingRssiDeparture;
+    private long weakSinceMs = -1, lastWeakMs = -1;
     private long edgeSinceMs = -1;
     private int edgeSamples;
     private long nextEpisodeId, episodeId;
@@ -278,19 +279,28 @@ public final class ProximityEvaluator {
      */
     public synchronized Snapshot observe(String selectedAddress, Integer rssi,
             long nowMs, boolean connected, boolean vehicleEligible) {
-        return observeInternal(selectedAddress, rssi, nowMs, connected, vehicleEligible, null, true);
+        return observeInternal(selectedAddress, rssi, nowMs, connected, vehicleEligible, null, true, false);
     }
 
     /** Explicit native connection proof adds an absence channel without inventing RSSI. */
     public synchronized Snapshot observe(String selectedAddress, Integer rssi,
             long nowMs, boolean connected, boolean vehicleEligible,
             BluetoothConnectionEvidence proof) {
-        return observeInternal(selectedAddress, rssi, nowMs, connected, vehicleEligible, proof, false);
+        return observeInternal(selectedAddress, rssi, nowMs, connected, vehicleEligible, proof, false, false);
+    }
+
+    boolean requiresAwayBeforeDisconnect() { return requireAwayBeforeDisconnect; }
+
+    synchronized Snapshot observeWithVisit(String selectedAddress, Integer rssi, long nowMs,
+            boolean connected, boolean vehicleEligible, BluetoothConnectionEvidence proof, boolean visit) {
+        if (carriedNearVisit && !visit) clearConnectedAwayRun();
+        carriedNearVisit = false;
+        return observeInternal(selectedAddress, rssi, nowMs, connected, vehicleEligible, proof, false, visit);
     }
 
     private Snapshot observeInternal(String selectedAddress, Integer rssi,
             long nowMs, boolean connected, boolean vehicleEligible,
-            BluetoothConnectionEvidence proof, boolean legacy) {
+            BluetoothConnectionEvidence proof, boolean legacy, boolean switchOffVisit) {
         if (nowMs < 0 || (lastNowMs >= 0 && nowMs < lastNowMs)) {
             return result(Math.max(0, lastNowMs), Event.NONE, "out_of_order");
         }
@@ -347,6 +357,8 @@ public final class ProximityEvaluator {
             clearSignal("stale_signal");
         }
 
+        // Reconnect, stale-sample and address resets above must precede adoption.
+        if (switchOffVisit && stableState == State.UNKNOWN) carriedNearVisit = true;
         rawRssi = rssi;
         lastSampleMs = nowMs;
         lastEvidenceMs = nowMs;
@@ -473,7 +485,7 @@ public final class ProximityEvaluator {
     }
 
     private void observeConnectedAway(int rssi, long nowMs, boolean freshProof) {
-        if ((!confirmedNearVisit && !lockEpisodeEligible)
+        if ((!confirmedNearVisit && !carriedNearVisit && !lockEpisodeEligible)
                 || rssi > config.awayThreshold || medianRssi > config.awayThreshold) {
             clearConnectedAwayRun();
         } else if (freshProof) {
@@ -487,6 +499,14 @@ public final class ProximityEvaluator {
             clearRetreat();
             return;
         }
+        // A brief rebound well below Near may finish on confirmed absence only.
+        if (rssi > config.awayThreshold + 4 || rssi > config.nearThreshold - 5) {
+            weakSinceMs = lastWeakMs = -1;
+        } else if (freshProof && connectedAwaySamples >= MIN_CONFIRMING_SAMPLES
+                && nowMs - connectedAwaySinceMs >= 2_000) {
+            weakSinceMs = connectedAwaySinceMs;
+            lastWeakMs = nowMs;
+        }
         if (rssi > config.awayThreshold + 4 || rssi > config.nearThreshold - 5) {
             edgeSinceMs = -1;
             edgeSamples = 0;
@@ -498,6 +518,7 @@ public final class ProximityEvaluator {
 
     private long corroboratedDeparture(BluetoothConnectionEvidence proof) {
         long at = proof.observedAtElapsedMs;
+        if (lastWeakMs >= 0 && at >= lastWeakMs && at - lastWeakMs <= 10_000) return weakSinceMs;
         // A phone can drop just short of Away. Require sustained connected decline
         // and a recent, separate advertisement retreat for this same phone.
         if (edgeSamples >= 3 && lastSampleMs - edgeSinceMs >= 3_000
@@ -509,7 +530,7 @@ public final class ProximityEvaluator {
     }
 
     private void clearRetreat() {
-        edgeSinceMs = -1;
+        weakSinceMs = lastWeakMs = edgeSinceMs = -1;
         edgeSamples = 0;
     }
 

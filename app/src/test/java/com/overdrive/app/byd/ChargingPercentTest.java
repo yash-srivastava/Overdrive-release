@@ -60,6 +60,15 @@ public class ChargingPercentTest {
     }
 
     @Test
+    public void thePercentEndsWithTheCharge() throws Exception {
+        instrument.percent = 99;
+        BydVehicleData charging = poll(null);
+        assertEquals(99, charging.chargingPercent);
+        instrument.percent = 255; // what a Seal answers after a full charge, cable still in
+        assertEquals(BydVehicleData.UNAVAILABLE, poll(charging).chargingPercent);
+    }
+
+    @Test
     public void theChargingDeviceStillComesFirst() throws Exception {
         set("chargingDevice", new Charging());
         assertEquals(50, poll(poll(null)).chargingPercent);

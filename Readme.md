@@ -78,7 +78,9 @@ Enable your preferred tunnel (Zrok, Cloudflared or Tailscale).
 - **Advanced Sentry Mode** — 24/7 surveillance with motion detection and AI object recognition
 - **Parked Impact Detection** — Confirmed accelerometer impacts can start or extend a sentry event recording (or be captured in continuous mode), with optional BYD Cloud flash-lights or horn-and-lights deterrence.
 - **Real-time Performance Monitor** — CPU, GPU, memory usage, and battery voltage dashboard
+- **DiLink 5 walk-away after switch-off** — If the car restarts Bluetooth, a recently nearby phone can still qualify for locking when it reconnects farther away.
 - **Bluetooth departure confirmation** can require repeated weak phone signals before a disconnect counts toward locking. Available on all cars that report connected phone signal strength. Enable it in Remote Access after calibrating Near and Away.
+  On DiLink 5, a brief signal rebound can still count after repeated weak readings. A strong return cancels this evidence.
   With automatic locking and departure confirmation enabled on DiLink 5, a phone moving out of Near can start a Bluetooth LE scan for up to 45 seconds. A weakening signal from that phone can help confirm a disconnect just short of Away.
 - **Manual Wi-Fi connection** — With Wi-Fi on, join an existing saved network visible in cached Wi-Fi scan results from the WebUI dashboard (except in DiLink 5 mode). The network stays saved and can auto-join; switching can interrupt remote access and, on some firmware, BYD cloud services.
 - **Tyre telemetry** — Dashboard shows each wheel's pressure in the selected unit and temperature in °C when available.
@@ -96,7 +98,8 @@ Enable your preferred tunnel (Zrok, Cloudflared or Tailscale).
 ### SafeKeep backups
 
 SafeKeep can upload fresh, resumable queued clips during healthy Sentry recording, subject to the
-existing upload rules and limits. Media waits about 10 seconds after event start; pre-record
+existing upload rules and limits. Unconfirmed motion candidates alone do not pause media uploads.
+Media waits up to about 10 seconds after event start, while the event remains active; pre-record
 flushes, recorder close/finalization, lag, muxer backlog or dropped entries pause uploads until
 recovery. While queued work waits on the recorder or an active event, SafeKeep rechecks about
 every 5 seconds for the first 2 minutes, then at its normal pace. Short recorder holds keep an
@@ -580,6 +583,32 @@ Developers can still send pull requests on the language files: `app/src/main/ass
 
 The latest releases in full, then earlier highlights. APKs and per-release notes are on
 [GitHub Releases](https://github.com/yash-srivastava/Overdrive-release/releases).
+
+### v74.3: Alerts & Buttons for Home Assistant, Recordings Back on the Card & a Freeze Fix for DiLink 4
+
+#### 🚗 OverDrive Core
+
+- **Recordings go back to the card** — When the SD card isn't available, OverDrive saves to internal storage. Those recordings, replays and Proximity Guard clips now move to the card by themselves once it works again and nothing is being recorded, as Sentry clips already did.
+- **ABRP: more accurate consumption** — ABRP now also gets the energy your car recovers while braking. Until now it counted as zero, so consumption looked too high.
+
+##### 🏡 Home Assistant
+
+- **Alerts as events** — OverDrive's alerts can now start Home Assistant automations: Sentry, charging, doors, tyres and more, as five event entities. Turn on "Send alerts as events" in MQTT. Off by default.
+- **Remote buttons** — Lock the car, find it, flash the lights or turn Sentry on from Home Assistant. There is no unlock and no Sentry off, because those have to ask for your Face ID or fingerprint. Needs "Allow vehicle control".
+- **Sentry sensors** — Home Assistant now shows whether Sentry is switched on and whether it is armed right now.
+- **Steady charging sensors** — "Charging" and "Charge Power" no longer drop out for a few seconds in the middle of a charge, which could start a "charging finished" automation by mistake. The same goes for ABRP.
+- **Charging Progress** — It now follows the charge. It used to stay at the first value.
+- **Controls that go away** — When you turn off "Allow vehicle control", the switches and buttons now also disappear from Home Assistant. They come back when you turn it on again.
+
+#### 🏠 OverDrive Launcher
+
+- **Apps in panes no longer freeze the head unit** — On some DiLink 4 head units in China, the whole screen froze as soon as an app opened in a pane or in the floating window. OverDrive now draws those apps in another way there, by itself. The home and cluster layouts are covered too.
+- **An app that stayed a still picture** — On Android 12 head units, an app in a pane could stop moving after another app had covered the home for a moment. It moves again now.
+- **Sound: Tune on more cars** — Tune now also works on cars whose BYD amplifier has five sliders, such as some Dolphins. Before, it stopped with "This car doesn't let OverDrive hear what its speakers play".
+
+#### 🙏 Thanks
+
+Thanks to [shauneccles](https://github.com/shauneccles) for the Home Assistant and ABRP work and [Obegg](https://github.com/Obegg) for moving recordings back to the card.
 
 ### v74.2: Maintenance Reminders, Safe Zones up to 5 km & Your Car's Real States in Home Assistant
 

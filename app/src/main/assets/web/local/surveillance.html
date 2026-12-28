@@ -1635,7 +1635,7 @@
                     </div>
                 </div>
 
-                <!-- Place Tagging (reverse geocoding) — General tab.
+                <!-- Place Tagging and clip metadata — General tab.
                      This card controls the "surveillance" flow only — sentry
                      and proximity-while-parked event clips. Dashcam tagging
                      lives on recording.html. The custom Nominatim URL is
@@ -1677,13 +1677,25 @@
                                 </label>
                             </div>
                         </div>
-                        <div class="setting-row" style="border-bottom:none;">
+                        <div class="setting-row">
                             <div class="setting-info" style="flex:1 1 auto;">
                                 <div class="setting-name" data-i18n="surveillance.geocoding_custom_url_name">Custom Nominatim URL</div>
                                 <div class="setting-desc" data-i18n="surveillance.geocoding_custom_url_desc">Optional. Point to a self-hosted instance to skip the public OSM endpoint entirely. Shared with dashcam settings.</div>
                             </div>
                             <div class="setting-control">
                                 <input type="url" id="survGeocodingCustomUrl" class="text-input" inputmode="url" placeholder="https://nominatim.example.com" disabled onchange="SurvSettings.saveGeocodingCustomUrl()" />
+                            </div>
+                        </div>
+                        <div class="setting-row" style="border-bottom:none;">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="surveillance.geocoding_embed_location_name">Save the GPS position in the video file</div>
+                                <div class="setting-desc" data-i18n="surveillance.geocoding_embed_location_desc">Writes where each event starts into the video itself, so photo and map apps can show it. Anyone you send the video to can see it too. Off by default.</div>
+                            </div>
+                            <div class="setting-control">
+                                <label class="toggle-switch">
+                                    <input type="checkbox" id="survGeocodingEmbedLocation" onchange="SurvSettings.toggleGeocodingEmbedLocation()">
+                                    <span class="toggle-slider"></span>
+                                </label>
                             </div>
                         </div>
                     </div>
@@ -2152,7 +2164,7 @@
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/settings-hydration.js?v=1"></script>
     <script src="../shared/oem-dashcam-settings.js?v=3"></script>
-    <script src="../shared/surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1-assistdrive1-byd100fsentry1-custom3-flat1-recapply1-sentryname1-sentrycap1-criticaldwell1-carpower1-sentryacc1-screenfilter2-parkedslw2-parkedassist2-plainassist1-simplepage1-di5assist2"></script>
+    <script src="../shared/surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1-assistdrive1-byd100fsentry1-custom3-flat1-recapply1-sentryname1-sentrycap1-criticaldwell1-carpower1-sentryacc1-screenfilter2-parkedslw2-parkedassist2-plainassist1-simplepage1-di5assist2-clipmeta1"></script>
     <script src="../shared/safe-locations.js?v=10"></script>
     <script src="../shared/roi-schedule.js?v=7"></script>
     <script src="../shared/parking-settings.js?v=8"></script>

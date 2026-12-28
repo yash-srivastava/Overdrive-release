@@ -147,6 +147,8 @@ public final class RemoteAccessApiHandler {
     // that the app-process collector is alive; ProximityCollectorWatchdog restarts it when silent.
     private static volatile long lastObservationRelayElapsedMs = -1;
     private static volatile int lastObservedPower = BydVehicleData.UNAVAILABLE;
+    /** Last confirmed OFF reading, -1 once the car was seen on. Guarded by STATE. */
+    private static long lastConfirmedOffElapsed = -1;
     // The camera daemon alone owns this latch: it is set only after a phone walk-away
     // lock is confirmed and is cleared by power-on, a door edge, or a settings reset.
     private static volatile boolean parkedBluetoothLockConfirmed;
@@ -301,6 +303,8 @@ public final class RemoteAccessApiHandler {
     private static final class PhoneState {
         final JSONObject profile;
         final ProximityEvaluator evaluator;
+        final com.overdrive.app.remoteaccess.DiLink5SwitchOffVisit switchOffVisit =
+                new com.overdrive.app.remoteaccess.DiLink5SwitchOffVisit();
         final com.overdrive.app.remoteaccess.WalkTrace walk = new com.overdrive.app.remoteaccess.WalkTrace();
         final ArrayDeque<long[]> calibration = new ArrayDeque<>();
         JSONObject signal;
@@ -718,15 +722,29 @@ public final class RemoteAccessApiHandler {
             // Only a fresh, confirmed OFF observation can arm either platform.
             int power = observedPower == null ? readVehiclePowerNow() : observedPower;
             AutomationMotion motion = new AutomationMotion(motionObserved, power, movementBlockReason);
-            boolean eligible = power == 0
-                    && !UnifiedConfigManager.isVehicleOnOnlyMode()
-                    && UnifiedConfigManager.isBluetoothKeepAliveEnabled();
+            boolean vehicleOnOnly = UnifiedConfigManager.isVehicleOnOnlyMode();
+            boolean bluetoothKeepAlive = UnifiedConfigManager.isBluetoothKeepAliveEnabled();
+            boolean eligible = com.overdrive.app.remoteaccess.ProximityPowerPolicy
+                    .vehicleEligible(power, vehicleOnOnly, bluetoothKeepAlive);
             // A router-confirmed remote preconditioning session turns the car
             // on: the actuator evaluator may still accept an arrival, unlock
             // only, and only while that session runs on a parked, empty car
             // with no door opened since it started (see AcParkedProximity).
             // Switch-off carries below keep the strict value.
-            boolean unlockEligible = eligible || com.overdrive.app.remoteaccess.AcParkedProximity.allowsUnlock(power);
+            boolean preconditioningUnlock =
+                    com.overdrive.app.remoteaccess.AcParkedProximity.allowsUnlock(power);
+            // #2099: a brief unknown power reading after a confirmed OFF pauses
+            // the decision instead of clearing the phone's proximity evidence;
+            // the next fresh confirmed OFF reading revalidates it. No action is
+            // attempted while the reading is unknown, and the dispatch guard
+            // below re-reads power before any command.
+            if (power == 0) lastConfirmedOffElapsed = now;
+            else if (power != com.overdrive.app.remoteaccess.ProximityPowerPolicy.UNKNOWN_POWER)
+                lastConfirmedOffElapsed = -1;
+            boolean trackingEligible = com.overdrive.app.remoteaccess.ProximityPowerPolicy
+                    .tracksEvidence(power, vehicleOnOnly, bluetoothKeepAlive,
+                            preconditioningUnlock,
+                            lastConfirmedOffElapsed < 0 ? -1 : now - lastConfirmedOffElapsed);
             com.overdrive.app.remoteaccess.SwitchOffRadioDropCarry switchOff =
                     nativeProof && !DiLink5Platform.isSelected() ? SWITCH_OFF_CARRY.computeIfAbsent(phone,
                             ignored -> new com.overdrive.app.remoteaccess.SwitchOffRadioDropCarry()) : null;
@@ -751,10 +769,15 @@ public final class RemoteAccessApiHandler {
             if (switchOffNear != null && switchOffNear.observe(observed, power, eligible, connected, raw,
                     phone.evaluator.nearThreshold(), settings.optLong("revision")))
                 phone.evaluator.adoptNearVisit(phone.profile.getString("address"));
-            evaluated = nativeProof
+            if (nativeProof && DiLink5Platform.isSelected()) {
+                evaluated = phone.switchOffVisit.observe(phone.evaluator, phone.profile.getString("address"),
+                        raw, observed, power, eligible, trackingEligible, connected,
+                        healthyNativeProof ? proof : null, modeGeneration, settings.optLong("revision"));
+            } else evaluated = nativeProof
                     ? phone.evaluator.observe(phone.profile.getString("address"), raw, observed,
-                            connected, unlockEligible, healthyNativeProof ? proof : null)
-                    : phone.evaluator.observe(phone.profile.getString("address"), raw, observed, connected, unlockEligible);
+                            connected, trackingEligible, healthyNativeProof ? proof : null)
+                    : phone.evaluator.observe(phone.profile.getString("address"), raw, observed,
+                            connected, trackingEligible);
             AutomationPhoneEvidence automation = automationPhoneLocked(phone);
             if (automation.lastAcceptedElapsedMs >= 0 && !BluetoothProximityDecisionGuard.fresh(
                     automation.lastAcceptedElapsedMs, now, settings.optLong("staleMs"))) {
@@ -871,7 +894,8 @@ public final class RemoteAccessApiHandler {
         else HttpResponse.sendJson(out, new JSONObject().put("success", true)
                 .put("safeZoneBluetoothDisable", safeZoneBluetoothDisable)
                 .put("safeZoneBluetoothDirectiveAtElapsedMs", safeZoneBluetoothDirectiveAtElapsedMs).toString());
-        if (!actionSatisfied && (evaluated.arrivalCandidate || evaluated.lockCandidate
+        if (com.overdrive.app.remoteaccess.ProximityPowerPolicy.permitsActionAttempt(relayPower)
+                && !actionSatisfied && (evaluated.arrivalCandidate || evaluated.lockCandidate
                 || evaluated.event != ProximityEvaluator.Event.NONE)) {
             try {
                 perform(evaluated, settings, actionObserved, sample.getString("instanceId"),
@@ -3352,6 +3376,7 @@ public final class RemoteAccessApiHandler {
         if (phoneDeparture) {
             for (PhoneState phone : PHONES.values()) {
                 if (!phone.profile.optBoolean("enabled")) continue;
+                if (phone.switchOffVisit.awaitingDeparture()) return false;
                 com.overdrive.app.remoteaccess.SwitchOffRadioDropCarry carry = SWITCH_OFF_CARRY.get(phone);
                 if (carry != null && carry.requiresLockGuard()
                         && !carry.lockEvidenceValid(now, lastDoorActivityElapsed)) return false;

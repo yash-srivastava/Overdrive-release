@@ -54,6 +54,17 @@ public class HomeAssistantEventsTest {
     }
 
     @Test
+    public void onlyTheEndOfAChargeAlsoSaysWhy() throws Exception {
+        JSONObject data = new JSONObject().put("reason", "finished").put("stateName", "Fertig").put("socPercent", 80);
+        JSONObject stopped = new JSONObject(HomeAssistantEvents.payload(event("vehicle.charging.stopped", data)));
+        assertEquals("finished", stopped.getString("reason"));
+        assertEquals(5, stopped.length());
+        assertEquals(4, new JSONObject(HomeAssistantEvents.payload(event("vehicle.charging.fault", data))).length());
+        assertEquals("unknown", new JSONObject(HomeAssistantEvents.payload(
+                event("vehicle.charging.stopped", null))).getString("reason"));
+    }
+
+    @Test
     public void suppressedTestAndProximityUnlockEventsStayHere() throws Exception {
         assertEquals("sentry", HomeAssistantEvents.groupOf(event("surveillance.impact", null)).key);
         assertNull(HomeAssistantEvents.groupOf(event("surveillance.impact", null).suppressPush()));

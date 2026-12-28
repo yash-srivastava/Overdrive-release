@@ -295,6 +295,11 @@ public final class SafeKeep {
         return retention.isLocked(f);
     }
 
+    /** StorageManager's move to the card: this path is still to be uploaded, and a file that is gone never is. */
+    public static boolean isWaitingToUpload(File f) {
+        return armed && retention.isPinned(f);
+    }
+
     /** Automation action entry (non-blocking). */
     public static boolean command(String cmd, int minutes) {
         Engine e = engine;
