@@ -624,6 +624,7 @@ public class StorageManager {
     private final java.util.concurrent.ConcurrentHashMap<String, RetainedSurveillanceSource>
             retainedSurveillanceSources = new java.util.concurrent.ConcurrentHashMap<>();
     private long lastSurveillanceRetainedScanMs;
+    private long lastExistingInternalClipScanMs;
     // Touched only on the single-threaded scheduled worker; rotate after failures.
     private String lastSurveillanceFallbackAttempt = "";
     private final AtomicBoolean surveillanceFallbackWorkerStarted = new AtomicBoolean(false);
@@ -7281,6 +7282,12 @@ public class StorageManager {
         return category != null && category.equals(rehomeCategoryForClipName(name));
     }
 
+    static boolean isSettledInternalSdFallbackClip(String category, String name,
+                                                   long modifiedAt, long now) {
+        return isMigratableClipName(category, name)
+                && modifiedAt > 0L && now - modifiedAt >= CLIP_REHOME_SETTLE_MS;
+    }
+
     static long rehomeMaxWaitMs(String category) {
         return "surveillance".equals(category)
                 ? SURV_REHOME_MAX_WAIT_MS : CLIP_REHOME_MAX_WAIT_MS;
@@ -7518,6 +7525,31 @@ public class StorageManager {
 
     private enum RehomeOutcome { COMPLETE, RETRY, DROP }
 
+    /** Queue settled internal clips only when their saved category already selects SD. */
+    private void queueExistingInternalSdClips(long now) {
+        if (now - lastExistingInternalClipScanMs < 60_000L) return;
+        lastExistingInternalClipScanMs = now;
+        if (recordingsStorageType != StorageType.SD_CARD
+                && surveillanceStorageType != StorageType.SD_CARD) return;
+        boolean writerBusy = recordingsStorageType == StorageType.SD_CARD
+                && isAnyClipEncoderWriting();
+        for (String category : new String[]{"surveillance", "recordings", "proximity"}) {
+            if (storageTypeForCategory(category) != StorageType.SD_CARD
+                    || (writerBusy && shouldWaitForClipWriter(category))) continue;
+            File dir = internalDirForCategory(category);
+            if (dir == null || !dir.isDirectory()) continue;
+            File[] files = dir.listFiles();
+            if (files == null) continue;
+            for (File file : files) {
+                if (pendingSurveillanceFallbacks.size() >= SURV_REHOME_MAX_QUEUE) return;
+                if (file.isFile() && isSettledInternalSdFallbackClip(
+                        category, file.getName(), file.lastModified(), now)) {
+                    queueFinalizedSdFallback(file, category);
+                }
+            }
+        }
+    }
+
     /** Rebuild only from persistent marker files, NOT every internal MP4.
      * A pending marker denotes a crash during publish; only a matching twin
      * can promote it. An unmarked same-named SD file is never a twin. */
@@ -7699,6 +7731,7 @@ public class StorageManager {
     private void retrySurveillanceFallbacks() {
         try {
             long wallNow = System.currentTimeMillis();
+            queueExistingInternalSdClips(wallNow);
             recoverRetainedSurveillanceSources(wallNow);
             reapRetainedSurveillanceSources(wallNow);
             long now = android.os.SystemClock.elapsedRealtime();
