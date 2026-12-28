@@ -3620,7 +3620,7 @@ public class VehicleControlApiHandler {
             JSONObject esp = new JSONObject();
             esp.put("raw", espRaw);
             // ESP uses the OEM SDK's INVERTED convention on adasDevice: raw 0 = ON, 1 = OFF
-            // (matches setEspState / readEspOn). Reporting it the old 1=on way would show
+            // (matches setEspState / ControlStates.espOnOff). Reporting it the old 1=on way would show
             // stability control backwards on the verification endpoint.
             if (espRaw == 0) esp.put("on", true);
             else if (espRaw == 1) esp.put("on", false);

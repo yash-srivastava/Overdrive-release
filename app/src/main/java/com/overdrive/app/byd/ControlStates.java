@@ -2,6 +2,7 @@ package com.overdrive.app.byd;
 
 import org.json.JSONObject;
 
+import java.util.function.IntSupplier;
 import java.util.function.IntUnaryOperator;
 import java.util.function.ToIntFunction;
 
@@ -13,7 +14,30 @@ final class ControlStates {
 
     static final int UNKNOWN = -1;
 
+    private static final int SETTLE_READS = 20;
+
     private ControlStates() {}
+
+    /**
+     * Reads a state after a write until it is {@code wanted}, for up to {@value #SETTLE_READS} reads.
+     *
+     * @param pause waits before each read; false when interrupted
+     * @return the last reading, or {@link #UNKNOWN} when the car doesn't say or the wait was cut short
+     */
+    static int settle(int wanted, IntSupplier read, java.util.function.BooleanSupplier pause) {
+        int now = UNKNOWN;
+        for (int i = 0; i < SETTLE_READS; i++) {
+            if (!pause.getAsBoolean()) return UNKNOWN;
+            now = read.getAsInt();
+            if (now == wanted || now == UNKNOWN) break;
+        }
+        return now;
+    }
+
+    /** Whether a write may be reported as done: only a car that still reports something else says no. */
+    static boolean took(int wanted, int reading) {
+        return reading == wanted || reading == UNKNOWN;
+    }
 
     /** 0 off, 1 on. */
     static int onOff(int raw) {
