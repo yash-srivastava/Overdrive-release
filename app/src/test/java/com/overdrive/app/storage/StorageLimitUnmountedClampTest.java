@@ -26,6 +26,23 @@ public class StorageLimitUnmountedClampTest {
         }
     }
 
+    /** Nor may a mounted one that reads as 0 bytes for a moment. */
+    @Test
+    public void loadAndSetterCeilingKeepsLargeLimitWhileAMountedExternalReadsAsEmpty() throws Exception {
+        StorageManager manager = allocateWithoutConstructor();  // no paths, so every size reads as 0
+        for (String mounted : new String[] {"sdCardAvailable", "usbAvailable"}) {
+            Field field = StorageManager.class.getDeclaredField(mounted);
+            field.setAccessible(true);
+            field.setBoolean(manager, true);
+        }
+
+        for (StorageManager.StorageType type : externalTypes()) {
+            long ceiling = (Long) method("loadTimeCeilingMb", StorageManager.StorageType.class)
+                    .invoke(manager, type);
+            assertTrue(type + " ceiling must not cut a 483,100 MB limit", ceiling >= LIMIT_ABOVE_100_GB_MB);
+        }
+    }
+
     @Test
     public void reclampHoldsLimitWhileExternalIsUnmounted() throws Exception {
         StorageManager manager = allocateWithoutConstructor();
