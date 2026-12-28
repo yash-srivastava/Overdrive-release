@@ -53,6 +53,14 @@ assert.strictEqual(text('Consumption'), '25.0%');
 assert.strictEqual(text('Efficiency2'), '--');
 page._applySummaryPayload({ period: { ...period, totalDistanceKm: 0.5 } });
 assert.strictEqual(text('Consumption'), '--');
+// a daemon that says which distance has an energy figure: the average covers only that
+page._applySummaryPayload({ period: { ...period, consumptionKm: 60, consumptionKwh: 9 } });
+assert.deepStrictEqual(['Energy', 'Consumption', 'Efficiency2'].map(text), ['20.0', '15.0', '6.7']);
+// none known, or the battery ended fuller: no average, and no battery-% stand-in
+for (const known of [{ consumptionKm: 0, consumptionKwh: 0 }, { consumptionKm: 60, consumptionKwh: -1 }]) {
+    page._applySummaryPayload({ period: { ...period, ...known } });
+    assert.deepStrictEqual(['Consumption', 'Efficiency2'].map(text), ['--', '--']);
+}
 page._periodTotals = null;
 page.trips = [];
 page.updatePeriodSummary();

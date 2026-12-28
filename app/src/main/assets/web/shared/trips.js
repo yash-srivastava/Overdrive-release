@@ -2623,20 +2623,25 @@ const TRIPS = {
             p.avgScore != null ? p.avgScore : '--');
         this._renderSummaryMetrics(dist, Number(p.totalEnergyKwh) || 0,
             Number(p.totalSocDelta) || 0, Number(p.totalCost) || 0,
-            Number(p.totalLitres) || 0, p.anyPhev);
+            Number(p.totalLitres) || 0, p.anyPhev,
+            // absent on an older daemon
+            p.consumptionKm != null ? { km: Number(p.consumptionKm) || 0, kwh: Number(p.consumptionKwh) || 0 } : null);
     },
 
     // Shared formatting for both daemon and client totals.
-    _renderSummaryMetrics(dist, energy, socDelta, cost, litres, anyPhev) {
+    _renderSummaryMetrics(dist, energy, socDelta, cost, litres, anyPhev, known) {
         this.setEl('summaryEnergy', energy > 0 ? BYD.units.num(energy, 1) : '--');
-        if (dist > 0.5 && energy > 0) {
-            this.setEl('summaryConsumption', BYD.units.num(BYD.units.per100Val((energy / dist) * 100), 1));
-        } else if (dist > 0.5 && socDelta > 0) {
+        // The total distance includes trips with no energy figure, so average over the daemon's known part.
+        const avgKm = known ? known.km : dist;
+        const avgKwh = known ? known.kwh : energy;
+        if (avgKm > 0.5 && avgKwh > 0) {
+            this.setEl('summaryConsumption', BYD.units.num(BYD.units.per100Val((avgKwh / avgKm) * 100), 1));
+        } else if (!known && dist > 0.5 && socDelta > 0) {
             this.setEl('summaryConsumption', BYD.units.num(BYD.units.per100Val((socDelta / dist) * 100), 1) + '%');
         } else {
             this.setEl('summaryConsumption', '--');
         }
-        this.setEl('summaryEfficiency2', dist > 0.5 && energy > 0 ? BYD.units.num(BYD.units.effVal(dist / energy), 1) : '--');
+        this.setEl('summaryEfficiency2', avgKm > 0.5 && avgKwh > 0 ? BYD.units.num(BYD.units.effVal(avgKm / avgKwh), 1) : '--');
         if (cost > 0) {
             this.setEl('summaryCost', BYD.units.money(cost, this.currency || '$', 1));
         } else if (energy > 0 && this.electricityRate > 0) {
