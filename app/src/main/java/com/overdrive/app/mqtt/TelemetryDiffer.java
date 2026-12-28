@@ -25,8 +25,13 @@ import java.util.Set;
  */
 public class TelemetryDiffer {
 
+    /** Longer than the 30 s a control's reading can be old, so an echo isn't overwritten by the state before it. */
+    static final long ECHO_CHECK_MS = 45_000L;
+
     /** key -> stable quantized representation of the last sent value. */
     private final Map<String, String> lastSent = new HashMap<>();
+    /** key -> when a command's echo was sent to its topic. */
+    private final Map<String, Long> echoed = new HashMap<>();
     private long lastSendTimeMs = 0;
     // Time of the last FULL resync (every discoverable key sent), tracked separately from
     // lastSendTimeMs so the heartbeat can fire on its own fixed cadence without being reset
@@ -53,6 +58,24 @@ public class TelemetryDiffer {
 
     /** Record that a full resync (every discoverable key) was just transmitted. */
     public void markFullSync(long nowMs) { lastFullSyncMs = nowMs; }
+
+    /** Record that a command's echo was sent to this key's topic; the car's reading may not show it yet. */
+    public void markEchoed(String key, long nowMs) { echoed.put(key, nowMs); }
+
+    /**
+     * Makes the car's reading count as changed once an echo is {@link #ECHO_CHECK_MS} old. A change
+     * the car ignored, or undid before the next reading, never differs from the last value sent, so
+     * the echo would stay. Without a reading the echo is all there is, and is kept.
+     */
+    public void recheckEchoes(JSONObject snapshot, long nowMs) {
+        Iterator<Map.Entry<String, Long>> it = echoed.entrySet().iterator();
+        while (it.hasNext()) {
+            Map.Entry<String, Long> echo = it.next();
+            if (nowMs - echo.getValue() < ECHO_CHECK_MS) continue;
+            if (!snapshot.isNull(echo.getKey())) lastSent.remove(echo.getKey());
+            it.remove();
+        }
+    }
 
     /** Keys whose quantized value differs from what we last sent (excludes time keys). */
     public Set<String> changedKeys(JSONObject snapshot) {

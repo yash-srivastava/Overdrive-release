@@ -514,6 +514,7 @@ public class MqttPublisherService implements MqttCallback {
         long maxMs = config.effectiveMaxIntervalSeconds(carOn, charging) * 1000L;
 
         boolean first = differ.lastSendTimeMs() == 0;
+        differ.recheckEchoes(snapshot, now);
         Set<String> changed = differ.changedKeys(snapshot);
         boolean cabinTombstone = isChangedNull(snapshot, changed, CABIN_TEMP_KEY)
                 || isChangedNull(snapshot, changed, INSIDE_TEMP_KEY);
@@ -1158,6 +1159,7 @@ public class MqttPublisherService implements MqttCallback {
     private synchronized void publishVerifiedControlState(String key, String value) {
         if (publishString(config.topic + "/" + key, value, true, config.qos)) {
             recordChargeCapStatePublished(key);
+            if (config.isHomeAssistant()) differ.markEchoed(key, System.currentTimeMillis());
         }
     }
 
