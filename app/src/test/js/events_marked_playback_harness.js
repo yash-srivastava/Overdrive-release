@@ -11,11 +11,14 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
 function setup(saved, parking = false) {
     const requests = [], timers = new Map();
     let timerId = 0;
-    const control = () => ({
-        type: 'checkbox', dataset: { playlistOption: 'markedOnly' },
+    const control = key => ({
+        type: 'checkbox', dataset: { playlistOption: key },
         addEventListener(type, fn) { this[type] = fn; }
     });
-    const controls = [control(), control()];
+    const controls = [
+        control('markedOnly'), control('markedOnly'),
+        control('markAllWatchedOnEnd'), control('markAllWatchedOnEnd')
+    ];
     const node = () => ({
         style: {}, querySelectorAll: () => [], classList: { contains: () => true, remove() {} }
     });
@@ -41,6 +44,7 @@ function setup(saved, parking = false) {
     };
     let stored = saved;
     const sandbox = {
+        BYD: { core: { toast() {} }, i18n: { t: key => key } },
         document, console,
         localStorage: { getItem: () => stored, setItem: (key, value) => { stored = value; } },
         fetch(url) { return new Promise((resolve, reject) => requests.push({ url, resolve, reject })); },
@@ -61,7 +65,7 @@ function setup(saved, parking = false) {
     events.initPlaylist(player);
     const load = type => events.loadTimeline({ type, filename: type + '.mp4' }, player);
     const reply = (request, data, ok = true) => request.resolve({ ok, json: async () => data });
-    return { events, player, controls, stored: () => JSON.parse(stored), requests, timers, load, reply };
+    return { events, player, controls, ids, stored: () => JSON.parse(stored), requests, timers, load, reply };
 }
 
 const data = {
@@ -84,12 +88,44 @@ async function run() {
     const f = setup(null);
     const { events, player, controls, requests, load, reply } = f;
     assert.strictEqual(events._playlist.markedOnly, false);
+    assert.strictEqual(events._playlist.markAllWatchedOnEnd, false);
+    controls[2].checked = true;
+    controls[2].change();
+    assert.strictEqual(controls[3].checked, true);
+    assert.strictEqual(f.stored().markAllWatchedOnEnd, true);
+    assert.strictEqual(setup(JSON.stringify(f.stored())).controls[2].checked, true);
+    assert.strictEqual(setup('{"markAllWatchedOnEnd":"true"}').controls[2].checked, false);
     controls[0].checked = true;
     controls[0].change();
     assert.strictEqual(controls[1].checked, true);
     assert.strictEqual(f.stored().markedOnly, true);
     assert.strictEqual(setup(JSON.stringify(f.stored())).controls[0].checked, true);
     assert.strictEqual(setup('{"markedOnly":"true"}').controls[0].checked, false);
+
+    // Opted-in auto-marking runs only after an auto-advancing playlist reaches its end.
+    {
+        const end = setup('{"markAllWatchedOnEnd":true}');
+        end.events._playlist.direction = 1;
+        end.player.ended = true;
+        let skipConfirmation = false;
+        end.events.markAllWatched = async skip => { skipConfirmation = skip; };
+        const pending = end.events.seekPlaylist(false);
+        assert.strictEqual(end.requests.length, 1);
+        end.reply(end.requests[0], { success: true, status: 'end' });
+        await pending;
+        assert.strictEqual(skipConfirmation, true);
+    }
+    {
+        const end = setup(null);
+        end.events._playlist.direction = 1;
+        end.player.ended = true;
+        let called = false;
+        end.events.markAllWatched = async () => { called = true; };
+        const pending = end.events.seekPlaylist(false);
+        end.reply(end.requests[0], { success: true, status: 'end' });
+        await pending;
+        assert.strictEqual(called, false);
+    }
 
     assert.deepStrictEqual(JSON.parse(JSON.stringify(events._markedRanges(data, 40))),
         [[1, 3], [6, 14], [19, 21], [30, 34]]);

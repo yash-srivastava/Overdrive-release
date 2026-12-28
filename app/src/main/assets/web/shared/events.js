@@ -128,7 +128,7 @@ BYD.events = {
     _recordingNavBoundary: { '-1': false, '1': false },
     _timelineSeq: 0,
     // Off by default: continuing to the next clip is an opt-in (it streams over tunnels too).
-    _playlist: { direction: 0, skipDvr: false, skipDvrOn: false, skipEvent: false, skipCam: false, unwatchedOnly: false, markedOnly: false },
+    _playlist: { direction: 0, skipDvr: false, skipDvrOn: false, skipEvent: false, skipCam: false, unwatchedOnly: false, markedOnly: false, markAllWatchedOnEnd: false },
     _playlistRequest: null,
     _PLAYLIST_LS_KEY: 'byd.events.playlist',
 
@@ -139,7 +139,7 @@ BYD.events = {
             const saved = JSON.parse(localStorage.getItem(this._PLAYLIST_LS_KEY));
             if (saved) {
                 if ([-1, 0, 1].includes(saved.direction)) this._playlist.direction = saved.direction;
-                for (const key of ['skipDvr', 'skipDvrOn', 'skipEvent', 'skipCam', 'unwatchedOnly', 'markedOnly']) {
+                for (const key of ['skipDvr', 'skipDvrOn', 'skipEvent', 'skipCam', 'unwatchedOnly', 'markedOnly', 'markAllWatchedOnEnd']) {
                     if (typeof saved[key] === 'boolean') this._playlist[key] = saved[key];
                 }
             }
@@ -343,6 +343,7 @@ BYD.events = {
             if (!response.ok || !data.success) throw new Error(data.status || response.status);
             if (data.status === 'end') {
                 BYD.core.toast(BYD.i18n.t(resume ? 'events.playlist_no_unwatched' : 'events.playlist_end'));
+                if (!resume && this._playlist.markAllWatchedOnEnd) await this.markAllWatched(true);
                 return;
             }
             if (data.status !== 'found' || !data.recording || !Number.isInteger(data.page) || data.page < 1) {
@@ -2963,20 +2964,22 @@ BYD.events = {
         return false;
     },
 
-    async markAllWatched() {
+    async markAllWatched(skipConfirmation) {
         const button = document.getElementById('eventsMarkAllWatched');
         if (!button || this._markAllWatchedBusy) return;
         this._markAllWatchedBusy = true;
-        // It covers every recording and can't be undone, so ask first.
-        const ok = await BYD.utils.confirmDialog({
-            title: BYD.i18n.t('events.mark_all_watched_confirm_title'),
-            body: BYD.i18n.t('events.mark_all_watched_confirm_body'),
-            confirmLabel: BYD.i18n.t('events.mark_all_watched'),
-            cancelLabel: BYD.i18n.t('common.cancel')
-        });
-        if (!ok) {
-            this._markAllWatchedBusy = false;
-            return;
+        if (!skipConfirmation) {
+            // It covers every recording and can't be undone, so ask first.
+            const ok = await BYD.utils.confirmDialog({
+                title: BYD.i18n.t('events.mark_all_watched_confirm_title'),
+                body: BYD.i18n.t('events.mark_all_watched_confirm_body'),
+                confirmLabel: BYD.i18n.t('events.mark_all_watched'),
+                cancelLabel: BYD.i18n.t('common.cancel')
+            });
+            if (!ok) {
+                this._markAllWatchedBusy = false;
+                return;
+            }
         }
         button.disabled = true;
         button.setAttribute('aria-busy', 'true');
