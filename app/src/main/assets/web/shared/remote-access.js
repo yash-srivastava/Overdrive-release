@@ -2502,60 +2502,68 @@ var RemoteAccess = (function () {
         return api('/status').then(function (data) { acceptStatus(data, false); }).then(function () { done(); return next(); },
             function (err) { done(); return simpleFailed(err); });
     }
-    function askThenWrite(title, words, label, patch) {
-        return simpleAsk(title, words.join(' '), label).then(function (yes) { return yes ? simpleWrite(patch) : null; });
+    /**
+     * One tap that may ask first. decide(ask) runs on a fresh read, and again after a yes: the question can stand for a
+     * while, so the answer counts only for what it said. write: a patch, or a function that saves.
+     */
+    function simpleTap(decide) {
+        var agreed = '';
+        function ask(title, words, label, write) {
+            var question = title + ' ' + words.join(' ');
+            if (question === agreed || (!agreed && !words.length)) return typeof write === 'function' ? write() : simpleWrite(write);
+            if (agreed) { error(tr('simple_changed', 'The settings changed meanwhile, so nothing was sent. Please try again.')); return null; }
+            return simpleAsk(title, words.join(' '), label).then(function (yes) {
+                agreed = question;
+                return yes ? simpleFresh(run) : null;
+            });
+        }
+        function run() { return decide(ask); }
+        return simpleFresh(run);
     }
     function simpleMaster(on) {
         if (!on) return simpleWrite({ enabled: false });
-        return simpleFresh(function () {
+        return simpleTap(function (ask) {
             var patch = { enabled: true }, f = simpleFacts();
             if (f.phone && !state.savedConfig.deviceAddress) patch.deviceAddress = f.phones[0].address;
             if (state.config.dryRun !== false || !f.acts || f.unavailable) return simpleWrite(patch);
-            return askThenWrite(tr('simple_ask_on', 'Turn on automatic unlock and lock?'), warnings(f.lock, f.unlock, f.phone), tr('simple_turn_on', 'Turn on'), patch);
+            return ask(tr('simple_ask_on', 'Turn on automatic unlock and lock?'), warnings(f.lock, f.unlock, f.phone), tr('simple_turn_on', 'Turn on'), patch);
         });
     }
     function simpleStart() {
-        return simpleFresh(function () {
+        return simpleTap(function (ask) {
             var f = simpleFacts();
-            return askThenWrite(tr('simple_ask_start', 'Start for real?'), warnings(f.lock, f.unlock, f.phone), tr('simple_start_yes', 'Start'), { dryRun: false });
+            return ask(tr('simple_ask_start', 'Start for real?'), warnings(f.lock, f.unlock, f.phone), tr('simple_start_yes', 'Start'), { dryRun: false });
         });
     }
     function simpleUnlock(on) {
         if (!on) return simpleWrite({ unlockEnabled: false });
-        return simpleFresh(function () {
+        return simpleTap(function (ask) {
             if (!simpleFacts().live) return simpleWrite({ unlockEnabled: true });
-            return askThenWrite(tr('simple_ask_unlock', 'Unlock as you walk up?'), warnings(false, true), tr('simple_turn_on', 'Turn on'), { unlockEnabled: true });
+            return ask(tr('simple_ask_unlock', 'Unlock as you walk up?'), warnings(false, true), tr('simple_turn_on', 'Turn on'), { unlockEnabled: true });
         });
     }
     function simpleLock(on) {
         if (!on) return simpleWrite({ lockEnabled: false });
-        return simpleFresh(function () {
+        return simpleTap(function (ask) {
             var f = simpleFacts(), patch = { lockEnabled: true }, words = warnings(true, false, !f.keyOnly);
             if (f.keyOnly) patch.keyFobLockEnabled = true;
             if (f.live) words.push(tr('simple_warn_away', 'If you are already away, it can lock now.'));
-            return askThenWrite(tr('simple_ask_lock', 'Lock as you walk away?'), words, tr('simple_turn_on', 'Turn on'), patch);
+            return ask(tr('simple_ask_lock', 'Lock as you walk away?'), words, tr('simple_turn_on', 'Turn on'), patch);
         });
     }
     /** The radio can be the last thing that holds the phones back: turning it on arms them. */
     function simpleKeepOn() {
-        return simpleFresh(function () {
+        return simpleTap(function (ask) {
             if (state.config.keepBluetoothOn === true) return null;
             var f = simpleFacts(), patch = { keepBluetoothOn: true };
             var words = f.live && f.phone && !f.unavailable ? warnings(f.lock, f.unlock, true) : [];
             if (!words.length) return simpleWrite(patch);
             if (f.lock) words.push(tr('simple_warn_away', 'If you are already away, it can lock now.'));
-            return askThenWrite(tr('simple_ask_keep_on', 'Keep Bluetooth on while parked?'), words, tr('simple_keep_on', 'Keep it on'), patch);
+            return ask(tr('simple_ask_keep_on', 'Keep Bluetooth on while parked?'), words, tr('simple_keep_on', 'Keep it on'), patch);
         });
     }
     /** Sentry's own setting. OverDrive then stays up while parked, so it arms the car like the other buttons. */
     function simpleKeepAwake() {
-        // What the driver is asked, empty once it is on.
-        function question() {
-            if (state.status.blockedBy !== 'di5_keep_alive_off') return '';
-            var f = simpleFacts(), words = [tr('simple_di5_battery', 'This uses more 12V battery while parked and stops if it runs low. If Sentry is on, it records too. Check that it works on your car.')];
-            // Refused once the car is off, so nothing can unlock right now.
-            return (f.live ? warnings(f.lock, false, f.phone).concat(words) : words).join(' ');
-        }
         function save() {
             var failure = null;
             error(''); state.mutation++; setBusy(true);
@@ -2568,41 +2576,35 @@ var RemoteAccess = (function () {
                     if (failure) error(failure.message);
                 });
         }
-        return simpleFresh(function () {
-            var asked = question();
-            if (!asked) return null;
-            return simpleAsk(tr('simple_ask_di5', 'Turn on DiLink 5 parked keep-alive?'), asked, tr('simple_turn_on', 'Turn on')).then(function (yes) {
-                // The question may have stood for a while: the answer counts only for what it said.
-                return yes ? simpleFresh(function () {
-                    var now = question();
-                    if (now === asked) return save();
-                    if (now) error(tr('simple_changed', 'The settings changed meanwhile, so nothing was sent. Please try again.'));
-                    return null;
-                }) : null;
-            });
+        return simpleTap(function (ask) {
+            if (state.status.blockedBy !== 'di5_keep_alive_off') return null;
+            var f = simpleFacts(), words = [tr('simple_di5_battery', 'This uses more 12V battery while parked and stops if it runs low. If Sentry is on, it records too. Check that it works on your car.')];
+            // Refused once the car is off, so nothing can unlock right now.
+            if (f.live) words = warnings(f.lock, false, f.phone).concat(words);
+            return ask(tr('simple_ask_di5', 'Turn on DiLink 5 parked keep-alive?'), words, tr('simple_turn_on', 'Turn on'), save);
         });
     }
     function simpleKey(on) {
-        return simpleFresh(function () {
+        return simpleTap(function (ask) {
             var f = simpleFacts(), patch = { keyFobEnabled: on };
             if (on) {
                 // Lock was already chosen, and the key is the only thing that can do it.
                 if (!f.phone && state.config.lockEnabled === true && f.keyCanLock) patch.keyFobLockEnabled = true;
                 var words = f.live ? warnings(patch.keyFobLockEnabled, f.unlock, false) : [];
-                return words.length ? askThenWrite(tr('simple_ask_key', 'Use your car key?'), words, tr('simple_turn_on', 'Turn on'), patch) : simpleWrite(patch);
+                return words.length ? ask(tr('simple_ask_key', 'Use your car key?'), words, tr('simple_turn_on', 'Turn on'), patch) : simpleWrite(patch);
             }
             // Same as the classic switch: the settings that need the key go off with it.
             patch.keyFobLockEnabled = patch.lockWithKeyInside = patch.phonePriority = false;
             // A key left in the car holds the lock by phone back: without it the car can lock at once.
-            if (f.phone && f.live && f.lock) return askThenWrite(tr('simple_ask_key_off', 'Stop using your car key?'),
+            if (f.phone && f.live && f.lock) return ask(tr('simple_ask_key_off', 'Stop using your car key?'),
                 warnings(true, false, false).concat(tr('simple_warn_away', 'If you are already away, it can lock now.')), tr('simple_turn_off', 'Turn off'), patch);
-            if (!f.on || f.phone) return simpleWrite(patch);
+            if (!f.on || f.phone) return ask(tr('simple_ask_key_off', 'Stop using your car key?'), [], tr('simple_turn_off', 'Turn off'), patch);
             patch.enabled = false;
-            return askThenWrite(tr('simple_ask_key_off', 'Stop using your car key?'), [tr('simple_warn_last', 'This also turns automatic unlock and lock off.')], tr('simple_turn_off', 'Turn off'), patch);
+            return ask(tr('simple_ask_key_off', 'Stop using your car key?'), [tr('simple_warn_last', 'This also turns automatic unlock and lock off.')], tr('simple_turn_off', 'Turn off'), patch);
         });
     }
     function simplePhone(phone, on) {
-        return simpleFresh(function () {
+        return simpleTap(function (ask) {
             var f = simpleFacts(), name = phoneLabel(phone, savedPhones()), others = f.phones.filter(function (item) { return !sameAddress(item.address, phone.address); });
             var last = !on && f.on && !others.length, stops = last && state.config.keyFobEnabled !== true, words = [];
             if (on) {
@@ -2631,10 +2633,10 @@ var RemoteAccess = (function () {
                 simple.adding = false;
                 return simpleWrite(patch, phone.address);
             }
-            if (!words.length) return write();
-            return simpleAsk(on ? tr('simple_ask_phone', 'Use {name} for your car?', { name: name }) : tr('simple_ask_phone_off', 'Stop using {name}?', { name: name }),
-                words.join(' '), on ? tr('simple_turn_on', 'Turn on') : tr('simple_turn_off', 'Turn off'))
-                .then(function (yes) { return yes ? simpleFresh(write) : null; });
+            // Turning off: a yes to "this turns everything off" must not end with less than that.
+            if (on && !words.length) return write();
+            return ask(on ? tr('simple_ask_phone', 'Use {name} for your car?', { name: name }) : tr('simple_ask_phone_off', 'Stop using {name}?', { name: name }),
+                words, on ? tr('simple_turn_on', 'Turn on') : tr('simple_turn_off', 'Turn off'), write);
         });
     }
     function simpleAdd() {

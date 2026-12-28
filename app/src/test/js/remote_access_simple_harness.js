@@ -123,44 +123,67 @@ async function ownKeysOnly() {
     // With only the key, Lock stands for both engine settings.
     f = await loaded({ keyFobEnabled: true, phones: [], lockEnabled: false });
     await f.tap('raSimpleLock', true, status({ keyFobEnabled: true, phones: [], lockEnabled: false }));
+    await f.respond('status', status({ keyFobEnabled: true, phones: [], lockEnabled: false }));
     same(f.posts(), [{ lockEnabled: true, keyFobLockEnabled: true }]);
 }
 
-// Cancel must send nothing, whichever tap can lock or open the car.
+// Cancel must send nothing, whichever tap can lock or open the car. After a yes the car is read again: with the same
+// question one write goes out, and with another one (the last config of each row) none.
 async function dialogs() {
     const people = /people or pets/, dies = /battery dies/, near = /may unlock now/, away = /can lock now/;
     const keyOnly = { keyFobEnabled: true, phones: [phone(A, false)], keyFobLockEnabled: false };
-    for (const [name, config, act, expected, never] of [
-        ['lock', { lockEnabled: false }, (f, now) => f.tap('raSimpleLock', true, now), [people, dies, away]],
-        ['key-only lock', Object.assign({}, keyOnly, { lockEnabled: false }), (f, now) => f.tap('raSimpleLock', true, now), [people], dies],
+    for (const [name, config, act, expected, changed, never] of [
+        ['lock', { lockEnabled: false }, (f, now) => f.tap('raSimpleLock', true, now), [people, dies, away], { dryRun: true }],
+        ['key-only lock', Object.assign({}, keyOnly, { lockEnabled: false }), (f, now) => f.tap('raSimpleLock', true, now), [people], { dryRun: true }, dies],
         ['unlock', { unlockEnabled: false }, (f, now) => f.tap('raSimpleUnlock', true, now), [near]],
-        ['main switch', { enabled: false }, (f, now) => f.tap('raSimpleOn', true, now), [people, dies, near]],
-        ['start for real', { dryRun: true }, (f, now) => f.press('raSimpleFixBtn', now), [people, dies, near]],
-        ['key', {}, (f, now) => f.tap('raSimpleKey', true, now), [near]],
-        ['key off beside a phone', { keyFobEnabled: true }, (f, now) => f.tap('raSimpleKey', false, now), [people, away]],
+        ['main switch', { enabled: false }, (f, now) => f.tap('raSimpleOn', true, now), [people, dies, near], { unlockEnabled: false }],
+        ['start for real', { dryRun: true }, (f, now) => f.press('raSimpleFixBtn', now), [people, dies, near], { unlockEnabled: false }],
+        ['key', {}, (f, now) => f.tap('raSimpleKey', true, now), [near], { phones: [phone(A, false)] }],
+        ['key off beside a phone', { keyFobEnabled: true }, (f, now) => f.tap('raSimpleKey', false, now), [people, away], { phones: [phone(A, false)] }],
         ['last phone off, it held the key back', { keyFobEnabled: true, keyFobLockEnabled: true, phonePriority: true },
-            (f, now) => f.tap(f.phone(0), false, now), [people, away], dies],
-        ['last phone off', {}, (f, now) => f.tap(f.phone(0), false, now), [/also turns automatic/]],
+            (f, now) => f.tap(f.phone(0), false, now), [people, away], { keyFobEnabled: false }, dies],
+        ['last phone off', {}, (f, now) => f.tap(f.phone(0), false, now), [/also turns automatic/], { keyFobEnabled: true }],
+        // Something else can unlock by now, and no question is left: the yes was for turning it all off.
+        ['last phone off, lock off', { lockEnabled: false }, (f, now) => f.tap(f.phone(0), false, now), [/also turns automatic/], { keyFobEnabled: true }],
+        ['last phone off, another came', { lockEnabled: false }, (f, now) => f.tap(f.phone(0), false, now), [/also turns automatic/], { phones: [phone(A, true), phone(B, true)] }],
+        ['key off, last one', Object.assign({}, keyOnly, { lockEnabled: false }), (f, now) => f.tap('raSimpleKey', false, now), [/also turns automatic/], { phones: [phone(A, true)] }],
         // With proximity live, the parked radio is all that holds the phones back.
-        ['keep Bluetooth on', { keepBluetoothOn: false }, (f, now) => f.press('raSimpleFixBtn', now), [people, dies, near, away]],
-        ['keep Bluetooth on, lock only', { keepBluetoothOn: false, unlockEnabled: false }, (f, now) => f.press('raSimpleFixBtn', now), [people, dies, away], near],
+        ['keep Bluetooth on', { keepBluetoothOn: false }, (f, now) => f.press('raSimpleFixBtn', now), [people, dies, near, away], { unlockEnabled: false }],
+        ['keep Bluetooth on, lock only', { keepBluetoothOn: false, unlockEnabled: false }, (f, now) => f.press('raSimpleFixBtn', now), [people, dies, away], { unlockEnabled: true }, near],
         // The first phone arms the lock by phone, even where the Lock switch showed off.
-        ['first phone on', keyOnly, (f, now) => f.tap(f.phone(0), true, now), [people, dies, near, away]],
+        ['first phone on', keyOnly, (f, now) => f.tap(f.phone(0), true, now), [people, dies, near, away], { unlockEnabled: false }],
         ['first phone on, no unlock', Object.assign({}, keyOnly, { unlockEnabled: false, keyFobLockEnabled: true }),
-            (f, now) => f.tap(f.phone(0), true, now), [people, dies, away], near]
+            (f, now) => f.tap(f.phone(0), true, now), [people, dies, away], { unlockEnabled: true }, near]
     ]) {
-        const f = await loaded(config);
+        let f = await loaded(config);
         f.answer = false;
         await act(f, status(config));
         assert.strictEqual(f.asked.length, 1, name + ' asks');
         for (const words of expected) assert.ok(words.test(f.asked[0].body), name + ': ' + f.asked[0].body);
         if (never) assert.ok(!never.test(f.asked[0].body), name + ': ' + f.asked[0].body);
         assert.strictEqual(f.posts().length, 0, name + ': Cancel sends nothing');
+
+        for (const other of [null, changed]) {
+            if (other === undefined) continue;
+            f = await loaded(config);
+            await act(f, status(config));
+            assert.strictEqual(f.posts().length, 0, name + ': read again after the answer');
+            await f.respond('status', status(Object.assign({}, config, other)));
+            assert.strictEqual(f.asked.length, 1, name + ' asks once');
+            assert.strictEqual(f.posts().length, other ? 0 : 1, name + (other ? ': changed meanwhile' : ': sent'));
+            assert.strictEqual(f.get('raError').textContent, other ? 'The settings changed meanwhile, so nothing was sent. Please try again.' : '', name);
+        }
     }
     const f = await loaded({ lockEnabled: false });
     f.answer = false;
     await f.tap('raSimpleLock', true, status({ lockEnabled: false }));
     assert.strictEqual(f.get('raSimpleLock').checked, false, 'Cancel puts the switch back');
+
+    // Practice only by now: nothing left to ask, so the tap goes through.
+    const g = await loaded({ unlockEnabled: false });
+    await g.tap('raSimpleUnlock', true, status({ unlockEnabled: false }));
+    await g.respond('status', status({ unlockEnabled: false, dryRun: true }));
+    same(g.posts(), [{ unlockEnabled: true }]);
 }
 
 // No dialog while it cannot act yet, but the car is read first: it may have been turned on since.
@@ -179,6 +202,7 @@ async function keepBluetoothOn() {
 
     f = await loaded({ keepBluetoothOn: false });
     await f.press('raSimpleFixBtn', status({ keepBluetoothOn: false }));
+    await f.respond('status', status({ keepBluetoothOn: false }));
     same(f.posts(), [{ keepBluetoothOn: true }]);
 }
 
@@ -279,6 +303,7 @@ async function graceStartsAgain() {
     await f.respond('config', status({ enabled: false }));
     f.clock(Date.now() + 3600000);
     await f.tap('raSimpleOn', true, status({ enabled: false }));
+    await f.respond('status', status({ enabled: false }));
     await f.respond('config', status({}, stale));
     assert.strictEqual(f.state(), 'Checking…');
 }
@@ -354,6 +379,7 @@ async function unsavedEditsAreKept() {
     const h = await loaded({ dryRun: true });
     h.get('raNotifyPush').on.change();
     await h.press('raSimpleFixBtn', status({ dryRun: true }));
+    await h.respond('status', status({ dryRun: true }));
     await h.respond('config', { success: false, error: 'link lost' });
     await h.respond('status', { success: false, error: 'link lost' });
     assert.strictEqual(h.get('raLearningMode').checked, true);
