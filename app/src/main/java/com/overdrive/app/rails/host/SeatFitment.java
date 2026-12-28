@@ -53,12 +53,12 @@ final class SeatFitment {
     }
 
     /**
-     * BYD's getter's raw answer for [seat] ([raw]: 1 off, 2 low, 3 high, 4 max cooling, 65535 not available,
+     * BYD's getter's raw answer for [seat] ([raw]: 1 off, 2 low, 3 high, 4 a third level, 65535 not available,
      * {@link BydVehicleData#UNAVAILABLE} for none), read at [nowMs] while the car is on.
      */
     void read(int seat, boolean heat, int raw, long nowMs) {
         int c = channel(seat, heat);
-        if (raw >= 1 && raw <= (heat ? 3 : 4)) {
+        if (raw >= 1 && raw <= 4) {
             answered[c] = true;
             if (raw > 1) present[c] = true;
             runReads[c] = 0;

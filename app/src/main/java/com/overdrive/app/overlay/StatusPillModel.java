@@ -58,6 +58,8 @@ public final class StatusPillModel {
         @NonNull public String replay = "idle";
         public boolean tripEnabled;
         public boolean tripActive;
+        /** The voice assistant as the launcher's talk buttons show it ({@link com.overdrive.rails.bar.VoiceTalk}). */
+        public int voiceTalk = com.overdrive.rails.bar.VoiceTalk.NONE;
 
         /** A copy with every field. */
         @NonNull
@@ -85,6 +87,7 @@ public final class StatusPillModel {
             c.replay = replay;
             c.tripEnabled = tripEnabled;
             c.tripActive = tripActive;
+            c.voiceTalk = voiceTalk;
             return c;
         }
     }
@@ -106,12 +109,14 @@ public final class StatusPillModel {
     public final boolean tripShown;
     public final boolean tripIconActive;
     @NonNull public final Tone tripTone;
+    /** The launcher's talk buttons' state ({@link com.overdrive.rails.bar.VoiceTalk}), which the home's chips carry. */
+    public final int talk;
 
     private StatusPillModel(boolean recShown, boolean recIconActive, RecLabel recLabel, Tone recTone,
                             boolean micShown, boolean micIconActive, boolean micOpen, Tone micTone,
                             String micTarget,
                             boolean clipShown, ClipIcon clipIcon, Tone clipTone,
-                            boolean tripShown, boolean tripIconActive, Tone tripTone) {
+                            boolean tripShown, boolean tripIconActive, Tone tripTone, int talk) {
         this.recShown = recShown;
         this.recIconActive = recIconActive;
         this.recLabel = recLabel;
@@ -127,6 +132,7 @@ public final class StatusPillModel {
         this.tripShown = tripShown;
         this.tripIconActive = tripIconActive;
         this.tripTone = tripTone;
+        this.talk = talk;
     }
 
     /** A recording mode is set (not off, and known). */
@@ -247,7 +253,7 @@ public final class StatusPillModel {
         return new StatusPillModel(recShown, recIconActive, recLabel, recTone,
                 micShown, micIconActive, micOpen, micTone, micTarget,
                 clipShown, clipIcon, clipTone,
-                tripShown, in.tripActive, in.tripActive ? Tone.LIVE : Tone.FAULT);
+                tripShown, in.tripActive, in.tripActive ? Tone.LIVE : Tone.FAULT, in.voiceTalk);
     }
 
     /**
@@ -300,7 +306,8 @@ public final class StatusPillModel {
 
     /**
      * The OverDrive home's chips: the segments that show, in the pill's order (REC, MIC, CLIP, TRIP); the MIC chip names
-     * the page a tap opens ({@link #micTarget}), the others leave it to the home.
+     * the page a tap opens ({@link #micTarget}), the others leave it to the home. The talk state ({@link #talk}) goes
+     * with them, chip or not.
      */
     @NonNull
     public HomeStatus homeStatus(@NonNull Labels labels) {
@@ -331,7 +338,7 @@ public final class StatusPillModel {
             text[n++] = labels.trip;
         }
         return HomeStatus.of(java.util.Arrays.copyOf(kinds, n), java.util.Arrays.copyOf(tones, n),
-                java.util.Arrays.copyOf(text, n), java.util.Arrays.copyOf(targets, n));
+                java.util.Arrays.copyOf(text, n), java.util.Arrays.copyOf(targets, n), talk);
     }
 
     private static int tone(@NonNull Tone t) {

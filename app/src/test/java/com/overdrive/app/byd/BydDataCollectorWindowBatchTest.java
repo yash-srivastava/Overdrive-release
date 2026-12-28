@@ -85,7 +85,7 @@ public class BydDataCollectorWindowBatchTest {
             throws Exception {
         BydDataCollector collector = newCollector();
         SimulatedBodyworkDevice bodywork =
-                new SimulatedBodyworkDevice(70.0, true);
+                new SimulatedBodyworkDevice(40.0, true);
         setBodyworkDevice(collector, bodywork);
 
         try {
@@ -190,11 +190,12 @@ public class BydDataCollectorWindowBatchTest {
             this.percentPerSecond = percentPerSecond;
             this.rejectFirstSparseStop = rejectFirstSparseStop;
             if (rejectFirstSparseStop) {
-                // Ensure the panes cross the target on different poll cycles,
-                // forcing a sparse STOP vector before the final grouped STOP.
-                positions[1] = 1.0;
-                positions[2] = 2.0;
-                positions[3] = 3.0;
+                // Far enough apart that the panes cross the target on different
+                // poll cycles, also when a 75 ms wait takes twice as long. That
+                // forces a sparse STOP vector before the final grouped STOP.
+                positions[1] = 3.0;
+                positions[2] = 6.0;
+                positions[3] = 9.0;
             }
         }
 

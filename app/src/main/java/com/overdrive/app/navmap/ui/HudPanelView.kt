@@ -101,9 +101,12 @@ abstract class HudPanelView @JvmOverloads constructor(context: Context, attrs: A
         return true
     }
 
-    fun setNight(night: Boolean) {
-        if (theme.night == night) return
-        theme = GlassTheme.of(night)
+    fun setNight(night: Boolean) = setTheme(GlassTheme.of(night))
+
+    /** The glass it draws in: the map's day/night and, on the head unit, the launcher's look and accent. */
+    fun setTheme(t: GlassTheme) {
+        if (theme === t) return
+        theme = t
         shell.invalidate()
         onThemeChanged()
         invalidate()

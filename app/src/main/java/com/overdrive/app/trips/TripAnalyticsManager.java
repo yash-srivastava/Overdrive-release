@@ -997,6 +997,11 @@ public class TripAnalyticsManager {
             double measuredSeconds = trip.durationSeconds - (odometerDistance ? 0
                     : recorder.getUnmeasuredGapMs(trip.startTime, trip.endTime) / 1000.0);
             if (measuredSeconds <= 0) measuredSeconds = trip.durationSeconds;
+            // The car's own trip counter measured the whole trip.
+            if (diLink5 && trip.diLink5CarCounters) {
+                measuredKm = trip.distanceKm;
+                measuredSeconds = trip.durationSeconds;
+            }
             // Nothing measured at all (no live fix, no speed): the trip's own estimate, not a 0 average.
             if (diLink5 && measuredKm <= 0 && trip.distanceKm > 0) {
                 measuredKm = trip.distanceKm;

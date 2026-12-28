@@ -70,6 +70,18 @@ public class ChargingStateData {
     public boolean isTaperCharging;
     public final long timestamp;
     
+    private static final long KEEP_MS = 30_000L;
+
+    /**
+     * The charging state to report when none could be read because it was being updated at that moment: the last one,
+     * if it is recent and the cable is still in. Reporting "not charging" would look like the end of the charge.
+     */
+    public static ChargingStateData keepRecent(
+            ChargingStateData last, long ageMs, com.overdrive.app.byd.BydVehicleData vd) {
+        if (vd == null || vd.chargingGunState == 1) return null;
+        return ageMs >= 0 && ageMs <= KEEP_MS ? last : null;
+    }
+
     /**
      * Create charging state data from BYD API state code.
      * 

@@ -28,7 +28,7 @@
 (function () {
     'use strict';
 
-    var SCHEMA_VERSION = 4;
+    var SCHEMA_VERSION = 5;
     var CACHE_KEY = 'overdrive.searchIndex.v1';
     var MAX_RESULTS = 30;
     // Cross-navigation handoff for a setting deep-link. We can't put the target
@@ -119,6 +119,13 @@
         } catch (e) { return false; }
     }
 
+    function currentInterface() {
+        try {
+            var shell = window.OverdriveAppShell;
+            return shell && typeof shell.uiMode === 'function' && shell.uiMode() ? 'new' : 'classic';
+        } catch (e) { return 'classic'; }
+    }
+
     function hiddenPages() {
         var hide = {};
         if (!simpleMode()) return hide;
@@ -182,6 +189,15 @@
         return false;
     }
 
+    // recording.html has two sets of rows, .rec-new and .rec-classic; only the
+    // set of the current interface is on screen.
+    function markInterface(el, entry) {
+        for (var n = el; n && n.getAttribute; n = n.parentNode) {
+            var m = /(?:^|\s)rec-(new|classic)(?:\s|$)/.exec(n.getAttribute('class') || '');
+            if (m) { entry.ui = m[1]; return; }
+        }
+    }
+
     function extractFromDoc(page, html, doc) {
         var entries = [];
         var tabKeys = extractTabLabels(html);
@@ -220,6 +236,7 @@
             });
             // The row or its card is hidden in Simple mode.
             if (isAdvanced(el)) entries[entries.length - 1].adv = 1;
+            markInterface(el, entries[entries.length - 1]);
         }
         return entries;
     }
@@ -440,6 +457,7 @@
                 tabLabel: tabId ? humanize(tabId) : null
             });
             if (isAdvanced(el)) entries[entries.length - 1].adv = 1;
+            markInterface(el, entries[entries.length - 1]);
         }
         return { href: href, entries: entries };
     }
@@ -723,7 +741,7 @@
             // The input may have changed while the index was being built.
             if (!openRequested || request !== openRequest || q !== norm(trim(dom.input.value))) return;
             var list, i;
-            var hide = hiddenPages(), simple = simpleMode();
+            var hide = hiddenPages(), simple = simpleMode(), ui = currentInterface();
             if (!q) {
                 list = [];
                 for (i = 0; i < entries.length; i++) {
@@ -733,7 +751,8 @@
                 var scored = [];
                 var match = queryScorer(q);
                 for (i = 0; i < entries.length; i++) {
-                    if (hide[pageId(entries[i].href)] || (simple && entries[i].adv)) continue;
+                    if (hide[pageId(entries[i].href)] || (simple && entries[i].adv) ||
+                            (entries[i].ui && entries[i].ui !== ui)) continue;
                     var label = resolveLabel(entries[i]);
                     var sc = scoreEntry(match, entries[i], label);
                     // Stash the resolved-label length now so the comparator
@@ -883,6 +902,16 @@
     }
 
     function scrollFlash(nameEl) {
+        // A folded card hides its rows: open it first, as a tap on its title would.
+        var folded = nameEl.closest && nameEl.closest('.card.is-collapsed');
+        var header = folded && folded.querySelector('.card-header');
+        if (header) {
+            header.click();
+            if (!folded.classList.contains('is-collapsed')) {
+                setTimeout(function () { scrollFlash(nameEl); }, 340);
+                return;
+            }
+        }
         var row = nameEl, n = nameEl;
         while (n && n !== document.body) {
             if (n.className && ('' + n.className).indexOf('setting-row') >= 0) { row = n; break; }

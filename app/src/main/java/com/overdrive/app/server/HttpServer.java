@@ -1,10 +1,13 @@
 package com.overdrive.app.server;
 
+import com.overdrive.app.diagnostics.WorkTrace;
 import android.content.res.AssetManager;
 import android.util.Base64;
 
 import com.overdrive.app.auth.AuthManager;
 import com.overdrive.app.daemon.CameraDaemon;
+import com.overdrive.app.diagnostics.DebugTrace;
+import com.overdrive.app.logging.DaemonLogger;
 import com.overdrive.app.genai.GenAiConfig;
 import com.overdrive.app.monitor.AccMonitor;
 import com.overdrive.app.monitor.BatteryMonitor;
@@ -337,11 +340,25 @@ public class HttpServer {
         // Initialize auth system
         AuthManager.initialize();
         CameraDaemon.log("Auth system initialized");
+        // Listening before the persisted gates below are applied, a hidden Service Mode visit also stops a sound an
+        // earlier daemon run left playing.
+        try {
+            com.overdrive.app.byd.AudioPlaybackController.installServiceVisitStop();
+        } catch (Throwable error) {
+            CameraDaemon.log("Service Mode sound stop not installed: " + error.getMessage());
+        }
         // Apply persisted pause gates before the first HTTP request can dispatch actions.
         try {
             ServiceModeManager.start();
         } catch (Throwable error) {
             CameraDaemon.log("Service Mode startup failed: " + error.getMessage());
+        }
+        // The owner's phone during a visit, once its gates are in: the visit's car alerts and Telegram /service.
+        try {
+            ServiceVisitAlerts.install();
+            ServiceModeTelegram.register();
+        } catch (Throwable error) {
+            CameraDaemon.log("Service Mode phone controls failed: " + error.getMessage());
         }
         HeadUnitClock.setting(); // start the 12/24-hour read before the first page asks
 
@@ -390,6 +407,7 @@ public class HttpServer {
                         // /api/stream/turn poll, flooding the daemon log. The
                         // per-request line below already records real requests and
                         // now skips the high-frequency polling endpoints.)
+                        WorkTrace.Handoff queued = WorkTrace.submit();
                         boolean accepted = false;
                         synchronized (clientLock) {
                             if (running) {
@@ -397,8 +415,10 @@ public class HttpServer {
                                 try {
                                     threadPool.execute(() -> {
                                         try {
+                                            if (queued != null) WorkTrace.enter(queued);
                                             handleClient(client);
                                         } finally {
+                                            if (queued != null) WorkTrace.leave(queued);
                                             synchronized (clientLock) {
                                                 clientSockets.remove(client);
                                             }
@@ -406,6 +426,7 @@ public class HttpServer {
                                     });
                                     accepted = true;
                                 } catch (RejectedExecutionException rejected) {
+                                    WorkTrace.rejected(queued);
                                     clientSockets.remove(client);
                                 }
                             }
@@ -586,6 +607,12 @@ public class HttpServer {
                 String method = parts[0];
                 String path = parts[1];
                 String pathOnly = path.contains("?") ? path.substring(0, path.indexOf("?")) : path;
+                // An agent's /mcp is served before any body is admitted (serveMcp): its body is at most 64 KB,
+                // and no session tier speaks for an agent.
+                if (McpHttpHandler.PATH.equals(pathOnly)) {
+                    HttpResponse.sendError(out, 413, "Payload too large");
+                    return REFUSED;
+                }
                 if (isWebSocketUpgrade(pathOnly, websocketKey, upgradeHeader)) {
                     String wsAuthHeader;
                     try {
@@ -653,6 +680,7 @@ public class HttpServer {
         RemoteCommunicationWebSocket.stopActive("Communication server stopped");
         CabinAudioWebSocket.stopActive("Communication server stopped");
         GenAiVoiceWebSocket.stopActive("GenAI server stopped");
+        CloudVoiceWebSocket.stopActive("GenAI server stopped");
         synchronized (clientLock) {
             for (Socket client : clientSockets) {
                 try { client.close(); } catch (Exception ignored) {}
@@ -681,6 +709,10 @@ public class HttpServer {
         // The one-time listen ticket on /ws/cabin-audio.
         if (out.indexOf("ticket=") >= 0) {
             out = out.replaceAll("([?&]ticket=)[^& ]*", "$1<redacted>");
+        }
+        // An agent token belongs in the Authorization header only; one put in a URL anyway is not logged.
+        if (out.indexOf("odm_") >= 0) {
+            out = out.replaceAll("odm_[A-Za-z0-9_-]{16,}", "odm_<redacted>");
         }
         return out;
     }
@@ -781,6 +813,8 @@ public class HttpServer {
     }
 
     private void handleClient(Socket client) {
+        Object trace = DebugTrace.httpStart();
+        Throwable traceError = null;
         OutputStream out = null;
         MarkerHeaderOutputStream marked = null;
         GrowingBufferedOutputStream responseBuffer = null;
@@ -846,7 +880,8 @@ public class HttpServer {
             // state as /api/vehicle/media?poll=… (1 Hz while armed); its pause/resume calls use
             // the plain path and still log. The proximity signal relay and the automations list
             // are 0.5-1 Hz background polls; a refused non-local relay call logs below. The Trip Briefing card
-            // reads /api/briefing/gear at 4 Hz while it is up. The Custom Layouts cluster's heartbeat and
+            // reads /api/briefing/gear at 4 Hz while it is up, and companion apps poll /api/vehicle/steering
+            // for guide lines. The Custom Layouts cluster's heartbeat and
             // config polls log the first of a run, a count a minute and every non-200 (RoutinePollLog).
             // All other requests still log.
             routinePoll = RoutinePollLog.kind(requestLine);
@@ -865,6 +900,7 @@ public class HttpServer {
                     || requestLine.startsWith("GET /api/widgets/mqtt?")
                     || requestLine.startsWith("POST /api/vehicle/media?poll=")
                     || requestLine.startsWith("GET /api/briefing/gear")
+                    || requestLine.startsWith("GET /api/vehicle/steering")
                     || requestLine.contains("/api/remote-access/relay")
                     || requestLine.contains("/api/automations/list"))) {
                 CameraDaemon.log("HTTP: " + redactQueryToken(requestLine));
@@ -899,9 +935,15 @@ public class HttpServer {
             String secFetchSiteHeader = null;
             String stepUpHeader = null;
             String statusViewHeader = null;
+            // /mcp only: the agent's negotiated protocol, and whether Cloudflare relayed it (activity log only).
+            String mcpProtocolVersion = null;
+            boolean cloudflareRelayed = false;
 
             while (!(line = head.readHeaderLine()).isEmpty()) {
                 framing.accept(line);
+                if (trace != null && line.regionMatches(true, 0, "X-OD-Trace:", 0, 11)) {
+                    DebugTrace.httpLink(trace, line);
+                }
                 String lower = line.toLowerCase(java.util.Locale.ROOT);
                 if (lower.startsWith("sec-websocket-key:")) {
                     websocketKey = line.substring(18).trim();
@@ -941,6 +983,8 @@ public class HttpServer {
                     stepUpHeader = line.substring(12).trim();
                 } else if (lower.startsWith("x-od-status-view:")) {
                     statusViewHeader = line.substring("x-od-status-view:".length()).trim();
+                } else if (lower.startsWith("mcp-protocol-version:")) {
+                    mcpProtocolVersion = line.substring("mcp-protocol-version:".length()).trim();
                 } else if (lower.startsWith("x-forwarded-for:")) {
                     hasTunnelHeaders = true;
                     forwardedFor = forwardedForValue(
@@ -966,9 +1010,19 @@ public class HttpServer {
                         || lower.startsWith("tailscale-user-profile-pic:")
                         || lower.startsWith("tailscale-headers-info:")) {
                     hasTunnelHeaders = true;
+                    if (lower.startsWith("cf-ray:") || lower.startsWith("cf-connecting-ip:")) {
+                        cloudflareRelayed = true;
+                    }
                 }
             }
-            
+
+            // An agent's MCP endpoint: its own bearer token and checks (McpHttpHandler), never the session tiers below.
+            if (McpHttpHandler.isMcpRequestLine(requestLine)) {
+                serveMcp(client, input, out, requestLine, framing, authHeader, originHeader, hostHeader,
+                        forwardedHostHeader, mcpProtocolVersion, hasProxyProtocol, cloudflareRelayed, peerUid);
+                return;
+            }
+
             int contentLength = framing.contentLength();
             // Validate the requested allocation before consuming any body bytes.
             // The decoder reads at most Content-Length raw bytes and handles
@@ -1009,6 +1063,7 @@ public class HttpServer {
 
             String method = parts[0];
             String path = parts[1];
+            if (trace != null) DebugTrace.httpRoute(trace, method, path);
             
             // Extend timeout for slow BYD cloud API calls (login + verify can take 10-15s)
             if (path.startsWith("/api/bydcloud") || path.startsWith("/api/vehicle/lock") || 
@@ -1081,12 +1136,28 @@ public class HttpServer {
                     } catch (Throwable t) {
                         voiceExempt = false;
                     }
-                    GenAiVoiceWebSocket.handle(
-                            client, websocketKey,
-                            GenAiApiHandler.queryParam(path, "lang"),
-                            GenAiApiHandler.queryParam(path, "mic"),
-                            GenAiApiHandler.queryParam(path, "brief"),
-                            voiceExempt, input);
+                    String voiceMic = GenAiApiHandler.queryParam(path, "mic");
+                    String voiceBrief = GenAiApiHandler.queryParam(path, "brief");
+                    boolean cloudVoiceReady;
+                    try {
+                        cloudVoiceReady = com.overdrive.app.genai.GenAiConfig
+                                .fromUnifiedConfig().isCloudVoiceConfigured();
+                    } catch (Throwable t) {
+                        cloudVoiceReady = false;
+                    }
+                    if (CloudVoiceWebSocket.handles(cloudVoiceReady, voiceMic, voiceBrief)) {
+                        CloudVoiceWebSocket.handle(
+                                client, websocketKey,
+                                GenAiApiHandler.queryParam(path, "lang"),
+                                voiceExempt, input);
+                    } else {
+                        GenAiVoiceWebSocket.handle(
+                                client, websocketKey,
+                                GenAiApiHandler.queryParam(path, "lang"),
+                                voiceMic,
+                                voiceBrief,
+                                voiceExempt, input);
+                    }
                 } else if (wsPathOnly.equals(GenAiChatWebSocket.PATH)) {
                     GenAiChatWebSocket.handle(client, websocketKey, input);
                 } else {
@@ -1214,7 +1285,9 @@ public class HttpServer {
             boolean sessionsRequest = pathOnly.equals("/api/auth/sessions") || pathOnly.startsWith("/api/auth/sessions/")
                     // #1483: managing Shortcut tokens needs a real browser session too.
                     || pathOnly.equals("/api/auth/shortcut-tokens")
-                    || pathOnly.startsWith("/api/auth/shortcut-tokens/");
+                    || pathOnly.startsWith("/api/auth/shortcut-tokens/")
+                    // Agent (Muse) access: switches, tokens and the activity log. /mcp itself never gets here.
+                    || pathOnly.equals("/api/mcp") || pathOnly.startsWith("/api/mcp/");
             if (sessionsRequest && !method.equals("GET") && !method.equals("OPTIONS")
                     && !GenAiRequestSecurity.isAllowedOrigin(originHeader, hostHeader, forwardedHostHeader)) {
                 HttpResponse.sendError(out, 403, "Forbidden origin");
@@ -1257,7 +1330,8 @@ public class HttpServer {
                 client.close();
                 return;
             }
-            if (pathOnly.equals("/api/remote-access/ble-probe") && method.equals("POST")
+            if ((pathOnly.equals("/api/remote-access/ble-probe") && method.equals("POST")
+                    || pathOnly.equals("/api/remote-access/beacon") && (method.equals("POST") || method.equals("DELETE")))
                     && !GenAiRequestSecurity.isAllowedOrigin(originHeader, hostHeader, forwardedHostHeader)) {
                 HttpResponse.sendError(out, 403, "Forbidden origin");
                 client.close();
@@ -1467,6 +1541,10 @@ public class HttpServer {
                 if (!serveStaticFile(out, "local/seat-positions.html")) {
                     HttpResponse.sendError(out, 404, "seat-positions.html not found");
                 }
+            } else if (pathOnly.equals("/maintenance.html") || pathOnly.equals("/maintenance")) {
+                if (!serveStaticFile(out, "local/maintenance.html")) {
+                    HttpResponse.sendError(out, 404, "maintenance.html not found");
+                }
             } else if (path.equals("/key-mapping.html") || path.equals("/key-mapping")) {
                 if (!serveStaticFile(out, "local/key-mapping.html")) {
                     HttpResponse.sendError(out, 404, "key-mapping.html not found");
@@ -1478,6 +1556,10 @@ public class HttpServer {
             } else if (path.equals("/sessions.html") || path.equals("/sessions")) {
                 if (!serveStaticFile(out, "local/sessions.html")) {
                     HttpResponse.sendError(out, 404, "sessions.html not found");
+                }
+            } else if (path.equals("/muse.html") || path.equals("/muse")) {
+                if (!serveStaticFile(out, "local/muse.html")) {
+                    HttpResponse.sendError(out, 404, "muse.html not found");
                 }
             } else if (path.equals("/about.html") || path.equals("/about")) {
                 if (!serveStaticFile(out, "local/about.html")) {
@@ -1550,6 +1632,7 @@ public class HttpServer {
                 HttpResponse.sendError(out, 404, Messages.get("errors.page_not_found"));
             }
         } catch (HttpRequestHead.HeadException e) {
+            traceError = e;
             // Fail before authentication/routing: do not echo attacker-supplied
             // header values or request targets in this response.
             CameraDaemon.log("HTTP: rejected request head " + e.status + " " + e.getMessage());
@@ -1559,11 +1642,12 @@ public class HttpServer {
             }
         } catch (Exception e) {
             if (responseBuffer != null && responseBuffer.isPeerDisconnect(e)) {
-                com.overdrive.app.logging.DaemonLogger.log("CameraDaemon",
-                        "HTTP: peer disconnected during response: " + e.getMessage(),
-                        com.overdrive.app.logging.DaemonLogger.Level.DEBUG);
+                DebugTrace.httpDisconnected(trace);
+                DaemonLogger.log("CameraDaemon", "HTTP: peer disconnected during response: " + e.getMessage(),
+                        DaemonLogger.Level.DEBUG);
                 return;
             }
+            traceError = e;
             CameraDaemon.log("HTTP error: " + e.getMessage());
             if (routed && marked != null && marked.status() < 0) {
                 try {
@@ -1581,6 +1665,9 @@ public class HttpServer {
             try { StepUpGate.clearThread(); } catch (Throwable ignored) {}
             TimelineApiHandler.bindRequest(null, null);
             try { client.close(); } catch (Exception e) {}
+            if (trace != null) DebugTrace.httpEnd(trace,
+                    marked != null ? marked.status() : -1, traceError,
+                    ((ThreadPoolExecutor) threadPool).getQueue().size());
         }
     }
 
@@ -1635,6 +1722,8 @@ public class HttpServer {
         final InetAddress remoteAddress;
         final String body;
         final java.util.function.IntSupplier peerUid;
+        /** An agent's /mcp request (serveMcp): remote whatever the socket, no session, can't answer the lock. */
+        boolean agent;
         private CallerFacts facts;
 
         CallerContext(boolean tunnelRelayed, String cookieHeader, String authHeader, boolean loopback,
@@ -1847,6 +1936,128 @@ public class HttpServer {
         return out.toString();
     }
 
+    /**
+     * {@code /mcp}, ahead of every session tier: the agent's own token (McpHttpHandler), never a JWT, a cookie or
+     * the loopback tier. The caller is bound once the token is verified and before any tool runs: always remote,
+     * with no session, unable to answer the lock, so each route a tool reaches applies its own StepUpGate checks.
+     */
+    private void serveMcp(Socket client, InputStream input, OutputStream out, String requestLine,
+                          HttpRequestHead.Framing framing, String authHeader, String originHeader,
+                          String hostHeader, String forwardedHostHeader, String protocolVersion,
+                          boolean viaProxyProtocol, boolean cloudflareRelayed,
+                          java.util.function.IntSupplier peerUid) throws Exception {
+        String method = requestLine.substring(0, requestLine.indexOf(' '));
+        String target = McpHttpHandler.requestTarget(requestLine);
+        int q = target.indexOf('?');
+        String mcpPath = q >= 0 ? target.substring(0, q) : target;
+        String mcpQuery = q >= 0 ? target.substring(q + 1) : null;
+        InetAddress peerAddress = client.getInetAddress();
+        boolean loopback = peerAddress != null && peerAddress.isLoopbackAddress();
+        String agentHost = DaemonsApiHandler.bareHost(forwardedHostHeader != null ? forwardedHostHeader : hostHeader);
+        McpHttpHandler.Request request = new McpHttpHandler.Request(method, loopback,
+                framing.isChunked() ? -1 : framing.contentLength(), authHeader, originHeader, hostHeader,
+                forwardedHostHeader, protocolVersion, viaProxyProtocol, cloudflareRelayed);
+        McpHttpHandler.live().handle(request,
+                max -> framing.isChunked()
+                        ? HttpRequestHead.readChunkedUtf8Body(input, max)
+                        : HttpRequestHead.readUtf8Body(input, framing.contentLength()),
+                out,
+                body -> {
+                    // No cookie, bearer or step-up header: an agent's token is not a session.
+                    CallerContext agentCaller = new CallerContext(true, null, null, loopback, agentHost, null,
+                            method, mcpPath, mcpQuery, viaProxyProtocol, peerAddress, body, peerUid);
+                    agentCaller.agent = true;
+                    CALLER.set(agentCaller);
+                });
+    }
+
+    /** This thread serves an agent's /mcp request (bound by serveMcp). */
+    static boolean mcpCallerBound() {
+        CallerContext c = CALLER.get();
+        return c != null && c.agent;
+    }
+
+    /** Set while an agent tool's route runs on this thread: a route that calls back in is refused. */
+    private static final ThreadLocal<Boolean> MCP_ROUTE_ACTIVE = new ThreadLocal<>();
+
+    /**
+     * An agent tool's call to an existing route (McpInternalApi.call has checked the tool's allowlist):
+     * routeToHandlers on this thread, so the route sees the agent as its caller and applies its own StepUpGate
+     * checks. Only on an agent's /mcp request thread, never nested, never past the hard denylist.
+     */
+    public McpInternalApi.Response mcpRoute(String method, String path, String body) {
+        String route = McpInternalApi.printable(method) + " "
+                + McpInternalApi.printable(McpInternalApi.pathOnly(path));
+        if (!mcpCallerBound()) {
+            CameraDaemon.log("MCP: route refused off an agent's request thread: " + route);
+            return McpInternalApi.Response.error(403, "No agent request on this thread");
+        }
+        String refusal = McpInternalApi.hardRefusal(method, path);
+        if (refusal != null) {
+            CameraDaemon.log("MCP: route refused (" + refusal + "): " + route);
+            return McpInternalApi.Response.error(403, "This route is not open to agents");
+        }
+        if (Boolean.TRUE.equals(MCP_ROUTE_ACTIVE.get())) {
+            CameraDaemon.log("MCP: nested route refused: " + route);
+            return McpInternalApi.Response.error(508, "A route can't call back into the agent routes");
+        }
+        MCP_ROUTE_ACTIVE.set(Boolean.TRUE);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try {
+            if (!routeToHandlers(method, path, body, null, null, out) && out.size() == 0) {
+                return McpInternalApi.Response.error(404, "No such route");
+            }
+        } catch (Exception e) {
+            CameraDaemon.log("MCP: route " + route + " failed: " + e.getClass().getName());
+            return McpInternalApi.Response.error(500, "The route failed");
+        } finally {
+            MCP_ROUTE_ACTIVE.remove();
+        }
+        return McpInternalApi.Response.parse(out.toByteArray());
+    }
+
+    /**
+     * A route no agent tool reaches (McpInternalApi and mcpRoute refuse it): what handleClient serves only to a real
+     * session (its checkJwtOnly list), only to this site's own pages or only on this head unit, and GET or HEAD
+     * writes. It repeats handleClient's tests group by group; McpInternalApiTest fails when that list changes, so
+     * keep the two in step.
+     */
+    static boolean agentRouteRefused(String method, String path) {
+        String pathOnly = path.indexOf('?') >= 0 ? path.substring(0, path.indexOf('?')) : path;
+        boolean write = !method.equals("GET") && !method.equals("OPTIONS");
+        boolean remoteDev = pathOnly.equals("/remote-dev-view") || pathOnly.equals("/remote-dev-view.html")
+                || pathOnly.startsWith("/api/dev-view/");
+        boolean wireGuard = pathOnly.equals("/wireguard") || pathOnly.equals("/wireguard.html")
+                || pathOnly.equals("/api/wireguard") || pathOnly.startsWith("/api/wireguard/");
+        boolean serviceMode = pathOnly.equals("/service-mode") || pathOnly.equals("/service-mode.html")
+                || pathOnly.startsWith("/api/service-mode/");
+        // The local-only signal relay and the same-site BLE probe are under it too.
+        boolean remoteAccess = pathOnly.equals("/remote-access") || pathOnly.equals("/remote-access.html")
+                || pathOnly.startsWith("/api/remote-access/");
+        boolean briefing = pathOnly.equals("/api/briefing") || pathOnly.startsWith("/api/briefing/");
+        boolean secret = pathOnly.equals("/api/auth/handoff") || pathOnly.equals("/api/auth/regenerate");
+        boolean sessions = pathOnly.equals("/api/auth/sessions") || pathOnly.startsWith("/api/auth/sessions/")
+                || pathOnly.equals("/api/auth/shortcut-tokens") || pathOnly.startsWith("/api/auth/shortcut-tokens/")
+                || pathOnly.equals("/api/mcp") || pathOnly.startsWith("/api/mcp/");
+        boolean storageFormat = pathOnly.equals("/api/storage/external/format")
+                || pathOnly.equals("/api/storage/external/format/target")
+                || pathOnly.equals("/api/storage/external/format/status");
+        boolean factoryDvr = pathOnly.equals("/factory-dvr") || pathOnly.equals("/factory-dvr.html")
+                || pathOnly.equals("/api/factory-dvr") || pathOnly.startsWith("/api/factory-dvr/");
+        boolean widgetWrite = !method.equals("GET")
+                && (isCustomWidgetsPath(pathOnly) || isCommunityWidgetsPath(pathOnly));
+        // Custom Layouts is local only and its dashboards session only (the stand-in build matches no dashboard).
+        boolean customLayouts = pathOnly.startsWith("/api/custom-layouts/")
+                || com.overdrive.app.customlayouts.daemon.DashboardApi.matches(pathOnly)
+                || pathOnly.startsWith(com.overdrive.app.customlayouts.daemon.DashboardApi.COMMUNITY);
+        return remoteDev || GenAiRequestSecurity.isGenAiPath(pathOnly) || wireGuard || remoteAccess || widgetWrite
+                || customLayouts || briefing || secret || sessions || factoryDvr
+                || (write && pathOnly.equals("/api/trips/range/calibration")) || serviceMode || storageFormat
+                || (write && pathOnly.equals(AdasDebugApiHandler.CAN_CAPTURE_PATH))
+                || FeatureControls.matches(pathOnly) || WifiClientApiHandler.isManualPath(pathOnly)
+                || isNavigableWrite(method, path, null);
+    }
+
     private static void logProximitySaveFailure(String method, String path, int status, Exception failure) {
         if (!"POST".equals(method) || !"/api/remote-access/config".equals(path.split("\\?", 2)[0])) return;
         String reason = status == 403 ? "authorization_refused"
@@ -1893,6 +2104,10 @@ public class HttpServer {
         if (path.equals("/api/auth/shortcut-tokens") || path.startsWith("/api/auth/shortcut-tokens/")) {
             AuthApiHandler.handleShortcutTokens(method, path, body, out);
             return true;
+        }
+        // Agent (Muse) access settings: a session only, changes from this site's own pages (see the auth check).
+        if (path.equals("/api/mcp") || path.startsWith("/api/mcp/") || path.startsWith("/api/mcp?")) {
+            return McpSettingsApiHandler.handle(method, path, body, out);
         }
         if (path.equals("/api/auth/sessions") || path.startsWith("/api/auth/sessions/")) {
             CallerContext caller = CALLER.get();
@@ -2210,6 +2425,10 @@ public class HttpServer {
                     new com.overdrive.app.charging.ChargingApiHandler(
                         csm,
                         CameraDaemon::getTripAnalyticsManager);
+                // CSV download is a binary response; everything else is JSON.
+                if (handler.handleCsvExport(path, method, out)) {
+                    return true;
+                }
                 org.json.JSONObject result = handler.handleRequest(path, method, null, body);
                 if (result != null) {
                     int status = result.optInt("_status", 200);
@@ -2268,6 +2487,11 @@ public class HttpServer {
         // notification path as well as the Vehicle Control UI.
         if (path.startsWith("/api/tyres/")) {
             return TyreLimitsApiHandler.handle(method, path, body, out);
+        }
+
+        // Maintenance reminders (km/date) — pure configuration + due state.
+        if (path.startsWith("/api/maintenance")) {
+            return MaintenanceApiHandler.handle(method, path, body, out);
         }
 
         // Key-mapping actuation — physical-key bindings fired by the app-process
@@ -2364,6 +2588,9 @@ public class HttpServer {
             return AdasDebugApiHandler.handle(method, path, body, out);
         }
 
+        // The radar's objects around the car, live. Read-only.
+        if (AdasObjectsApiHandler.handle(method, path, out)) return true;
+
         // Performance API
         if (path.startsWith("/api/performance")) {
             return PerformanceApiHandler.handle(method, path, body, out);
@@ -2426,6 +2653,9 @@ public class HttpServer {
         if (path.startsWith("/api/oem-dashcam/")) {
             return OemDashcamApiHandler.handle(method, path, body, out);
         }
+
+        // Read-only 360 camera calibration from the car's own 360 app.
+        if (CameraCalibrationApiHandler.handle(method, path, out)) return true;
 
         return false;
     }
@@ -2863,6 +3093,10 @@ public class HttpServer {
         } catch (Exception e) {
             // Recording status not available
         }
+        // Whether OverDrive steps back now (BYD's camera view, the ACC-on start-up), for an app process that missed
+        // the daemon's broadcast (PriorityClient).
+        JSONObject priority = com.overdrive.app.priority.ReversePriority.status();
+        if (priority != null) status.put(com.overdrive.app.priority.PriorityWord.STATUS_KEY, priority);
 
         // Instant-replay lifecycle (for the status overlay's clip segment).
         // Poll catch-up channel for the daemon's REPLAY_STATE broadcast:
@@ -3311,6 +3545,7 @@ public class HttpServer {
             out.write(response.getBytes());
             out.flush();
             
+            DebugTrace.httpStream(true);
             CameraDaemon.log("WebSocket handshake complete"
                     + (tunnelRelayed ? " (tunnel-relayed viewer)" : ""));
             streamH264ToWebSocket(client, broadwayDecoder, tunnelRelayed);

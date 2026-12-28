@@ -32,6 +32,8 @@ public final class Dilink5KeySource {
 
     private static final String APP_PROCESS = "com.overdrive.app";
     private static final int CLICK_LONG = 2;
+    /** The instrument answers it itself and closes the cluster projection with it, so the log names every press. */
+    private static final int KEY_CLUSTER_RETURN = 13;
     private static final int REPORTED_EVENTS_MAX = 30;
     private static final Object LOCK = new Object();
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
@@ -125,7 +127,7 @@ public final class Dilink5KeySource {
             if (longPress) KeyMapDispatcher.INSTANCE.onKey(code, true, 1);
             KeyMapDispatcher.INSTANCE.onKey(code, false, 0);
         });
-        noteEvent("key=" + keyValue + " click=" + click + " code=" + code);
+        noteEvent("key=" + keyValue + " click=" + click + " code=" + code, keyValue == KEY_CLUSTER_RETURN);
     }
 
     private static void onWheel(int value) {
@@ -134,13 +136,15 @@ public final class Dilink5KeySource {
             KeyMapDispatcher.INSTANCE.onKey(code, true, 0);
             KeyMapDispatcher.INSTANCE.onKey(code, false, 0);
         });
-        noteEvent("wheel=" + value + " code=" + code);
+        noteEvent("wheel=" + value + " code=" + code, false);
     }
 
-    private static void noteEvent(String detail) {
+    private static void noteEvent(String detail, boolean always) {
         synchronized (LOCK) {
-            if (reportedEvents >= REPORTED_EVENTS_MAX) return;
-            reportedEvents++;
+            if (!always) {
+                if (reportedEvents >= REPORTED_EVENTS_MAX) return;
+                reportedEvents++;
+            }
         }
         report("event", detail);
     }

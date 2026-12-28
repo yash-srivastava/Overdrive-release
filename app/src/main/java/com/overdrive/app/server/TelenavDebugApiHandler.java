@@ -7,9 +7,6 @@ import org.json.JSONObject;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
-import java.io.PrintWriter;
-import java.net.InetSocketAddress;
-import java.net.Socket;
 
 /**
  * READ-ONLY spike endpoint for Telenav's exported user-data AIDL. The daemon
@@ -118,8 +115,9 @@ public final class TelenavDebugApiHandler {
      * ACC is on; non-zero once the shutdown animation runs / the car is off.
      * Unknown → treat as ON (navigate immediately),
      * which is the safe default (never silently swallow a request into the queue).
+     * DeferredNavManager asks this too before it has seen an ACC edge.
      */
-    private static boolean isAccOff() {
+    public static boolean isAccOff() {
         try {
             Process pr = new ProcessBuilder("getprop", "sys.accanim.status")
                     .redirectErrorStream(true).start();
@@ -154,21 +152,8 @@ public final class TelenavDebugApiHandler {
         }
     }
 
-    /** One line of JSON to the app-process listener, one line back. */
+    /** One line of JSON to the app-process listener (OverDrive's own, signed for it), one line back. */
     private static String forwardToApp(String requestLine, int readTimeoutMs) {
-        Socket socket = null;
-        try {
-            socket = new Socket();
-            socket.connect(new InetSocketAddress("127.0.0.1", TelenavIpcServer.PORT), 2000);
-            socket.setSoTimeout(readTimeoutMs);
-            PrintWriter writer = new PrintWriter(socket.getOutputStream(), true);
-            BufferedReader reader = new BufferedReader(new InputStreamReader(socket.getInputStream()));
-            writer.println(requestLine);
-            return reader.readLine();
-        } catch (Exception e) {
-            return null;
-        } finally {
-            try { if (socket != null) socket.close(); } catch (Exception ignore) {}
-        }
+        return com.overdrive.app.telenav.NavIpcClient.exchange(requestLine, readTimeoutMs);
     }
 }

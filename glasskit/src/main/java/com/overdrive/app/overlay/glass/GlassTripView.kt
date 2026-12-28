@@ -100,11 +100,8 @@ class GlassTripView(context: Context, env: GlassEnv, ticker: GlassTicker) : Glas
                 // petrol covered part of the way (or may have), so the electric figure alone can't be judged
                 st.engine == true -> gs(R.string.glass_eff_engine) to t.text2
                 st.engine == null -> gs(R.string.glass_eff_hybrid) to t.text2
-                else -> when (GlassEffBands.band(wh.toFloat(), bounds)) {
-                    0 -> gs(R.string.glass_eff_efficient) to t.good
-                    1 -> gs(R.string.glass_eff_normal) to t.accent
-                    2 -> gs(R.string.glass_eff_heavy) to t.warn
-                    else -> gs(R.string.glass_eff_very_heavy) to t.danger
+                else -> GlassEffBands.band(wh.toFloat(), bounds).let { band ->
+                    gs(GlassEffBands.word(band)) to when (band) { 0 -> t.good; 1 -> t.accent; 2 -> t.warn; else -> t.danger }
                 }
             }
             wordText = w; wordColor = wc

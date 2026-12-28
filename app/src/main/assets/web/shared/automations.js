@@ -126,6 +126,25 @@ function escapeHtml(value) {
         .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
+// Search text for the type pickers: case- and accent-insensitive, so "camera"
+// finds "Camera" and an unaccented query still matches an accented label.
+function pickerNormalize(text) {
+    // Same folding as `norm` in shared/search.js, đ included: NFD leaves đ/Đ
+    // alone (a distinct base letter), so map it explicitly or "do" would miss "Đỗ".
+    let x = String(text == null ? '' : text).toLowerCase();
+    try { x = x.normalize('NFD').replace(/[\u0300-\u036f]/g, ''); } catch (e) {}
+    return x.replace(/đ/g, 'd');
+}
+
+// Every word of the query must appear somewhere in the haystack (label +
+// category + id), so "seat heat" and "heat seat" both find the same option.
+function pickerMatches(haystack, query) {
+    const words = pickerNormalize(query).split(/\s+/).filter(Boolean);
+    if (!words.length) return true;
+    const hay = pickerNormalize(haystack);
+    return words.every(word => hay.indexOf(word) >= 0);
+}
+
 // The scheduled AI insights automation is saved with an English name
 // (GenAiInsights.scheduleName); show it in the page language.
 function automationDisplayName(name) {
@@ -152,6 +171,9 @@ const AUTOMATION_SORT_MODES = ['default', 'name_az', 'name_za', 'recent', 'runs'
 
 BYD.automations = {
     automations: {},
+    // id -> { lastRun, lastCheck } from the list response, kept apart from the automation
+    // objects so Copy / Edit / Save and a community share never carry them.
+    runSummaries: {},
     schema: [],
     formData: {},
     editingId: null,
@@ -492,6 +514,17 @@ BYD.automations = {
         if (seq > (this._listLast || 0)) this._listLast = seq;
         if (seq === this._listSeq) this._listPending = false;
         this._listFailed = !ok;
+        const runs = {};
+        if (ok) {
+            for (const id of Object.keys(data)) {
+                const a = data[id];
+                if (!a || typeof a !== 'object') continue;
+                if (a.lastRun || a.lastCheck) runs[id] = { lastRun: a.lastRun || null, lastCheck: a.lastCheck || null };
+                delete a.lastRun;
+                delete a.lastCheck;
+            }
+        }
+        this.runSummaries = runs;
         this.automations = ok ? data : {};
         this.render();
     },
@@ -762,6 +795,9 @@ BYD.automations = {
         // Icon-only buttons: the tooltip text doubles as the accessible name.
         for (const b of [triggerBtn, copyBtn, editBtn, deleteBtn]) b.setAttribute('aria-label', b.title);
 
+        const lastRunBox = this.createLastRunElement(key, automation);
+        if (lastRunBox) automationDiv.append(lastRunBox);
+
         const automationBody = document.createElement('div');
         automationBody.classList.add(token + '-body', 'body');
         automationDiv.append(automationBody);
@@ -795,6 +831,324 @@ BYD.automations = {
         automationBody.append(modeSelect);
 
         return automationDiv;
+    },
+
+    // ── Run history: the card's "Last run" box and the History dialog ───────────
+    // Every server string (messages, ids) goes in through textContent, never innerHTML.
+
+    /** The "Last run" box for a card, or null when the automation has no history yet. */
+    createLastRunElement(key, automation) {
+        const summary = this.runSummaries[key];
+        if (!summary || (!summary.lastRun && !summary.lastCheck)) return null;
+        const box = document.createElement('div');
+        box.classList.add('automation-last-run');
+        const run = summary.lastRun;
+        if (run) box.classList.add('is-' + this.runStatusTone(run.status));
+
+        const top = document.createElement('div');
+        top.classList.add('last-run-top');
+        const label = document.createElement('span');
+        label.classList.add('last-run-label');
+        label.textContent = BYD.i18n.t('automation.run_last');
+        top.append(label);
+        const historyBtn = document.createElement('button');
+        historyBtn.type = 'button';
+        historyBtn.classList.add('btn', 'btn-ghost', 'last-run-history');
+        historyBtn.textContent = BYD.i18n.t('automation.run_history');
+        historyBtn.addEventListener('click', () => this.showRunHistory(key, automation));
+        top.append(historyBtn);
+        box.append(top);
+
+        if (run) {
+            box.append(this.createRunEntryElement(run, false));
+        } else {
+            const none = document.createElement('div');
+            none.classList.add('run-entry-source');
+            none.textContent = BYD.i18n.t('automation.run_not_yet');
+            box.append(none);
+        }
+        // A trigger since the last run that did not run the actions (conditions not met, skipped).
+        const check = summary.lastCheck;
+        if (check) {
+            const since = document.createElement('div');
+            since.classList.add('last-run-since');
+            since.textContent = (run ? BYD.i18n.t('automation.run_since') + ': ' : '')
+                + this.runCheckText(check);
+            box.append(since);
+        }
+        return box;
+    },
+
+    /** One run (or one coalesced trigger that did not run), optionally with its steps. */
+    createRunEntryElement(entry, withSteps) {
+        const box = document.createElement('div');
+        box.classList.add('run-entry');
+        const head = document.createElement('div');
+        head.classList.add('run-entry-head');
+        const badge = document.createElement('span');
+        badge.classList.add('run-badge', 'run-badge-' + this.runStatusTone(entry.status));
+        badge.textContent = this.runStatusText(entry.status);
+        head.append(badge);
+        const when = document.createElement('span');
+        when.classList.add('run-time');
+        when.textContent = this.formatRunTime(entry.at);
+        head.append(when);
+        if (entry.run && typeof entry.durationMs === 'number' && entry.status !== 'running'
+                && entry.status !== 'deferred') {
+            const took = document.createElement('span');
+            took.classList.add('run-duration');
+            took.textContent = this.formatRunDuration(entry.durationMs);
+            head.append(took);
+        }
+        box.append(head);
+
+        const source = document.createElement('div');
+        source.classList.add('run-entry-source');
+        let sourceText = this.runSourceText(entry);
+        if (entry.branch === 'else') sourceText += ' · ' + BYD.i18n.t('automation.run_else_branch');
+        if (!entry.run && entry.count > 1) {
+            sourceText += ' · ' + countText('automation.run_times', entry.count, { n: entry.count })
+                + ' · ' + BYD.i18n.t('automation.stats_last')
+                    .replace('{when}', this.formatRelativeTime(entry.lastAt));
+        }
+        source.textContent = sourceText;
+        box.append(source);
+
+        const reason = this.runProblemText(entry);
+        if (reason) {
+            const line = document.createElement('div');
+            line.classList.add('run-entry-reason');
+            if (entry.status === 'aborted' || entry.status === 'interrupted'
+                    || entry.status === 'skipped') {
+                line.classList.add('is-stop');
+            }
+            line.textContent = reason;
+            box.append(line);
+        }
+
+        if (withSteps && entry.run && Array.isArray(entry.steps) && entry.steps.length) {
+            const steps = document.createElement('ol');
+            steps.classList.add('run-steps');
+            for (const step of entry.steps) {
+                if (!step) continue;
+                const item = document.createElement('li');
+                item.classList.add('run-step', 'run-step-' + sanitizeToken(step.status || 'pending'));
+                const name = document.createElement('span');
+                name.classList.add('run-step-label');
+                name.textContent = this.runActionLabel(step.type);
+                item.append(name);
+                const state = document.createElement('span');
+                state.classList.add('run-step-status');
+                state.textContent = this.runStepStatusText(step.status);
+                item.append(state);
+                if (step.status === 'failed' || step.status === 'aborted') {
+                    const why = this.runReasonText(step);
+                    if (why) {
+                        const detail = document.createElement('div');
+                        detail.classList.add('run-step-reason');
+                        detail.textContent = (step.failedAction
+                            ? this.runActionLabel(step.failedAction) + ': ' : '') + why;
+                        item.append(detail);
+                    }
+                }
+                steps.append(item);
+            }
+            if (entry.moreSteps > 0) {
+                const more = document.createElement('li');
+                more.classList.add('run-step', 'run-step-more');
+                more.textContent = countText('automation.run_more_steps', entry.moreSteps, { n: entry.moreSteps });
+                steps.append(more);
+            }
+            box.append(steps);
+        }
+        return box;
+    },
+
+    /** The History dialog: the automation's recent runs, newest first, with their steps. */
+    async showRunHistory(key, automation) {
+        const backdrop = document.createElement('div');
+        backdrop.className = 'modal-backdrop';
+        backdrop.style.display = 'flex';
+        const card = document.createElement('div');
+        card.className = 'modal-card automation-history-card';
+        card.setAttribute('role', 'dialog');
+        card.setAttribute('aria-modal', 'true');
+        const title = document.createElement('h3');
+        title.className = 'soh-modal-title';
+        title.id = 'automationHistoryTitle';
+        title.textContent = BYD.i18n.t('automation.run_history_title');
+        card.setAttribute('aria-labelledby', title.id);
+        card.append(title);
+        if (automation && automation.name) {
+            const name = document.createElement('div');
+            name.className = 'automation-history-name';
+            name.textContent = automationDisplayName(automation.name);
+            card.append(name);
+        }
+        const list = document.createElement('div');
+        list.className = 'automation-history-list';
+        list.setAttribute('aria-live', 'polite');
+        list.textContent = BYD.i18n.t('common.loading');
+        card.append(list);
+        const actions = document.createElement('div');
+        actions.className = 'soh-modal-actions';
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.className = 'btn btn-secondary';
+        closeBtn.textContent = BYD.i18n.t('common.close');
+        actions.append(closeBtn);
+        card.append(actions);
+        backdrop.append(card);
+
+        let open = true;
+        const onKey = (ev) => { if (ev.key === 'Escape') dismiss(); };
+        const dismiss = () => {
+            if (!open) return;
+            open = false;
+            document.removeEventListener('keydown', onKey);
+            try { backdrop.remove(); } catch (_) {}
+        };
+        closeBtn.addEventListener('click', dismiss);
+        backdrop.addEventListener('click', (ev) => { if (ev.target === backdrop) dismiss(); });
+        document.addEventListener('keydown', onKey);
+        document.body.append(backdrop);
+        try { closeBtn.focus(); } catch (_) {}
+
+        let entries = null;
+        try {
+            const resp = await fetch('/api/automations/history/' + encodeURIComponent(key) + '?limit=20',
+                { cache: 'no-store' });
+            const data = await resp.json();
+            if (data && data.success && Array.isArray(data.entries)) entries = data.entries;
+        } catch (e) { /* reported below */ }
+        if (!open) return;
+        list.textContent = '';
+        if (!entries) {
+            list.textContent = BYD.i18n.t('automation.run_history_failed');
+        } else if (!entries.length) {
+            list.textContent = BYD.i18n.t('automation.run_history_empty');
+        } else {
+            for (const entry of entries) {
+                if (entry && typeof entry === 'object') list.append(this.createRunEntryElement(entry, true));
+            }
+        }
+    },
+
+    // Badge colour family for a run status.
+    runStatusTone(status) {
+        if (status === 'completed') return 'ok';
+        if (status === 'failed') return 'error';
+        if (status === 'aborted' || status === 'interrupted') return 'warn';
+        if (status === 'running' || status === 'deferred') return 'info';
+        return 'muted';
+    },
+
+    runStatusText(status) {
+        const key = 'automation.run_status_' + sanitizeToken(status || '');
+        const text = BYD.i18n.t(key);
+        return text && text !== key ? text : String(status || '');
+    },
+
+    runStepStatusText(status) {
+        if (status === 'ok') return BYD.i18n.t('automation.run_step_ok');
+        if (status === 'pending') return BYD.i18n.t('automation.run_step_pending');
+        return this.runStatusText(status);
+    },
+
+    // What started it: a trigger (by its schema label), Run now, a key, the assistant…
+    runSourceText(entry) {
+        const source = entry && entry.source;
+        if (!source || source === 'trigger') {
+            return entry && entry.trigger
+                ? BYD.i18n.t('automation.run_source_trigger').replace('{trigger}', this.runTriggerLabel(entry.trigger))
+                : BYD.i18n.t('automation.run_source_automatic');
+        }
+        const key = 'automation.run_source_' + sanitizeToken(source);
+        const text = BYD.i18n.t(key);
+        return text && text !== key ? text : source;
+    },
+
+    // "Conditions not met · Trigger: Gear · 3 times · 2 min ago" for a trigger that did not run.
+    runCheckText(check) {
+        const parts = [this.runStatusText(check.status), this.runSourceText(check)];
+        if (check.count > 1) parts.push(countText('automation.run_times', check.count, { n: check.count }));
+        parts.push(this.formatRelativeTime(check.lastAt || check.at));
+        return parts.join(' · ');
+    },
+
+    // "Action failed: Unlock Vehicle. Couldn't reach the car…" (or where a chain stopped).
+    runProblemText(entry) {
+        const why = this.runReasonText(entry);
+        if (!entry.failedAction) return why;
+        const key = entry.status === 'failed' ? 'automation.run_failed_action' : 'automation.run_stopped_at';
+        const lead = BYD.i18n.t(key).replace('{action}', this.runActionLabel(entry.failedAction));
+        return why ? lead + ' ' + why : lead;
+    },
+
+    // The action's own message when it gave one, else the translated reason code.
+    runReasonText(entry) {
+        if (!entry) return '';
+        if (entry.message) return String(entry.message);
+        if (!entry.reason) return '';
+        const alias = { accepted_unverified: 'not_confirmed', unconfirmed: 'not_confirmed',
+            cloud_acknowledged: 'not_confirmed', unknown: 'not_confirmed' };
+        const code = alias[entry.reason] || sanitizeToken(entry.reason);
+        const key = 'automation.run_reason_' + code;
+        const text = BYD.i18n.t(key);
+        return text && text !== key ? text : BYD.i18n.t('automation.run_reason_failed');
+    },
+
+    runActionLabel(type) {
+        const option = this.actionCatalog().find(o => o && o.id === type);
+        return option && option.label ? option.label : String(type || '');
+    },
+
+    runTriggerLabel(type) {
+        const section = this.schemaSections().find(s => s.id === 'triggers');
+        const options = section && Array.isArray(section.options) ? section.options : [];
+        const option = options.find(o => o && o.id === type);
+        return option && option.label ? option.label : String(type || '');
+    },
+
+    // "14:05 · 3 min ago" today, "20 Dec, 14:05 · 2 d ago" before.
+    formatRunTime(ts) {
+        if (!ts || ts <= 0) return '';
+        const date = new Date(ts);
+        const lang = document.documentElement.lang || undefined;
+        let clock = '';
+        try {
+            clock = new Date().toDateString() === date.toDateString()
+                ? date.toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' })
+                : date.toLocaleString(lang, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+        } catch (_) {
+            clock = date.toLocaleString();
+        }
+        return clock + ' · ' + this.formatRelativeTime(ts);
+    },
+
+    formatRunDuration(ms) {
+        if (ms < 1000) return BYD.i18n.t('automation.run_duration_ms').replace('{n}', Math.max(0, Math.round(ms)));
+        if (ms < 60000) return BYD.i18n.t('automation.run_duration_s').replace('{n}', (ms / 1000).toFixed(1));
+        return BYD.i18n.t('automation.run_duration_min').replace('{n}', Math.round(ms / 60000));
+    },
+
+    // Run now returns before the actions finish: reload the list a few times so the card's
+    // Last run box shows how the test ended.
+    _followTestRun(key) {
+        const delays = [2000, 5000, 12000];
+        let attempt = 0;
+        const next = () => {
+            if (attempt >= delays.length) return;
+            setTimeout(async () => {
+                attempt++;
+                if (document.hidden) return;
+                await this.loadAutomations();
+                const summary = this.runSummaries[key];
+                const run = summary && summary.lastRun;
+                if (run && (run.status === 'running' || run.status === 'deferred')) next();
+            }, delays[attempt]);
+        };
+        next();
     },
 
     // `opts.recipe` (local list cards only): wrap the SAME text pieces in recipe markup —
@@ -3258,6 +3612,279 @@ BYD.automations = {
         return input;
     },
 
+    // A catalog bucketed by category in display order, alphabetized within each
+    // bucket — the grouping both the native categorized <select> and the
+    // searchable picker render, so the two can never drift apart.
+    groupedCatalog(options) {
+        const buckets = new Map();
+        for (const option of options || []) {
+            if (!option || !option.id) continue;
+            const cat = option.category || 'other';
+            if (!buckets.has(cat)) buckets.set(cat, []);
+            buckets.get(cat).push(option);
+        }
+        const ORDER = (window.BYD && BYD.AUTOMATION_CATEGORY_ORDER) || [];
+        const rank = (cat) => {
+            if (cat === 'other') return Number.MAX_SAFE_INTEGER;
+            const i = ORDER.indexOf(cat);
+            return i < 0 ? Number.MAX_SAFE_INTEGER - 1 : i;
+        };
+        return Array.from(buckets.keys()).sort((a, b) => rank(a) - rank(b)).map(cat => ({
+            cat,
+            items: buckets.get(cat).slice().sort((a, b) => {
+                const byLabel = this._collator().compare(
+                    this.optionLabel(a), this.optionLabel(b));
+                return byLabel || String(a.id).localeCompare(String(b.id));
+            }),
+        }));
+    },
+
+    // Search list for the long categorized catalogues. The native <select> stays
+    // the real field — its value, `.invalid` ("not set yet") state and preserved
+    // "(unavailable)" values keep working exactly as createEnumInput built them —
+    // and picking from the search list simply sets the dropdown and fires its
+    // `change`, so saving and every existing listener see an ordinary selection.
+    // Closing without picking changes nothing. The panel is position:fixed on
+    // <body> so the card's overflow:hidden cannot clip it, and it re-anchors on
+    // scroll/resize (the on-screen keyboard resizes the viewport) instead of
+    // closing under the user's finger. Chrome 58 floor: no optional chaining,
+    // no flex gap, no :has().
+    wrapSearchableEnumInput(selector, options) {
+        const self = this;
+        const wrapper = document.createElement('div');
+        wrapper.classList.add('type-picker');
+        // Callers treat the returned node as the field (append it, add classes);
+        // proxy .value to the dropdown so it still reads as one.
+        Object.defineProperty(wrapper, 'value', {
+            get() { return selector.value; },
+            set(v) { selector.value = v; },
+        });
+        const searchBtn = document.createElement('button');
+        searchBtn.type = 'button';
+        searchBtn.classList.add('type-picker-search-btn');
+        searchBtn.title = BYD.i18n.t('automation.picker_search_label');
+        searchBtn.setAttribute('aria-label', BYD.i18n.t('automation.picker_search_label'));
+        searchBtn.setAttribute('aria-haspopup', 'listbox');
+        searchBtn.setAttribute('aria-expanded', 'false');
+        searchBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>';
+        wrapper.append(selector);
+        wrapper.append(searchBtn);
+
+        // Grouped once, with each option's search text precomputed: re-sorting and
+        // re-labelling the whole catalogue on every keystroke is wasted work on a
+        // head-unit CPU, and neither labels nor categories change while it is open.
+        const groups = self.groupedCatalog(options).map(group => {
+            const heading = self.categoryLabel(group.cat);
+            return {
+                heading,
+                items: group.items.map(option => ({
+                    option,
+                    label: self.optionLabel(option),
+                    haystack: self.optionLabel(option) + ' ' + heading + ' ' + option.id,
+                })),
+            };
+        });
+
+        const panel = document.createElement('div');
+        panel.classList.add('type-picker-panel');
+        const searchInput = document.createElement('input');
+        searchInput.type = 'text';
+        searchInput.classList.add('type-picker-input');
+        searchInput.placeholder = BYD.i18n.t('automation.picker_search_placeholder');
+        searchInput.setAttribute('autocomplete', 'off');
+        searchInput.setAttribute('autocapitalize', 'none');
+        searchInput.setAttribute('spellcheck', 'false');
+        searchInput.setAttribute('aria-label', BYD.i18n.t('automation.picker_search_label'));
+        const list = document.createElement('div');
+        list.classList.add('type-picker-list');
+        list.setAttribute('role', 'listbox');
+        this._pickerSeq = (this._pickerSeq || 0) + 1;
+        list.id = 'typePickerList' + this._pickerSeq;
+        searchBtn.setAttribute('aria-controls', list.id);
+        panel.append(searchInput);
+        panel.append(list);
+
+        let open = false;
+        let flat = [];          // [{option, el}] in render order, for arrow keys
+        let highlighted = -1;
+        let repositionQueued = false;
+
+        const setHighlight = (index, scroll) => {
+            highlighted = index;
+            flat.forEach((entry, i) => {
+                entry.el.classList.toggle('highlighted', i === index);
+                entry.el.setAttribute('aria-selected', i === index ? 'true' : 'false');
+            });
+            if (scroll && index >= 0 && flat[index]) {
+                const el = flat[index].el;
+                if (el.offsetTop < list.scrollTop) list.scrollTop = el.offsetTop;
+                else if (el.offsetTop + el.offsetHeight > list.scrollTop + list.clientHeight) {
+                    list.scrollTop = el.offsetTop + el.offsetHeight - list.clientHeight;
+                }
+            }
+        };
+
+        const renderList = (query) => {
+            list.innerHTML = '';
+            flat = [];
+            let firstMatch = -1;
+            let selectedIndex = -1;
+            for (const group of groups) {
+                const matches = group.items.filter(item => pickerMatches(item.haystack, query));
+                if (!matches.length) continue;
+                const head = document.createElement('div');
+                head.classList.add('type-picker-heading');
+                head.textContent = group.heading;
+                list.append(head);
+                for (const item of matches) {
+                    const option = item.option;
+                    const el = document.createElement('div');
+                    el.classList.add('type-picker-option');
+                    el.setAttribute('role', 'option');
+                    el.textContent = item.label;
+                    if (option.id === selector.value) {
+                        el.classList.add('selected');
+                        selectedIndex = flat.length;
+                    }
+                    if (firstMatch < 0) firstMatch = flat.length;
+                    // mousedown (not click) + preventDefault keeps focus in the
+                    // search box on desktop; on touch the compatibility mousedown
+                    // only fires after a tap that did not scroll the list, so
+                    // dragging to scroll never picks the option under the finger.
+                    el.addEventListener('mousedown', (ev) => {
+                        ev.preventDefault();
+                        pick(option);
+                    });
+                    list.append(el);
+                    flat.push({ option, el });
+                }
+            }
+            if (!flat.length) {
+                const none = document.createElement('div');
+                none.classList.add('type-picker-none');
+                none.textContent = BYD.i18n.t('automation.picker_no_matches');
+                list.append(none);
+            }
+            // While filtering, Enter should take the first match; with no query,
+            // highlight the dropdown's current value so Enter is a no-op re-pick.
+            setHighlight(query ? firstMatch : selectedIndex, !query);
+        };
+
+        const positionPanel = () => {
+            if (!open) return;
+            const rect = wrapper.getBoundingClientRect();
+            const width = Math.min(
+                Math.max(rect.width, 280), window.innerWidth - 16);
+            panel.style.width = width + 'px';
+            panel.style.left = Math.max(8,
+                Math.min(rect.left, window.innerWidth - width - 8)) + 'px';
+            // Only the part of the page the on-screen keyboard leaves free counts. Some
+            // browsers shrink the window for the keyboard, others only the visual viewport.
+            const view = window.visualViewport;
+            const top = (view ? view.offsetTop : 0) + 8;
+            const bottom = (view ? view.offsetTop + view.height : window.innerHeight) - 8;
+            const below = bottom - rect.bottom - 4;
+            const above = rect.top - 4 - top;
+            const under = below >= 220 || below >= above;
+            const room = under ? below : above;
+            // The dropdown itself can be behind the keyboard: then use all that is free.
+            const squeezed = room < 220;
+            const height = Math.min(366, squeezed ? bottom - top : room);
+            list.style.maxHeight = Math.max(80, height - 46) + 'px';
+            panel.style.top = (squeezed ? top
+                : under ? rect.bottom + 4 : rect.top - 4 - height) + 'px';
+        };
+        const queuePosition = () => {
+            if (repositionQueued) return;
+            repositionQueued = true;
+            const run = () => { repositionQueued = false; positionPanel(); };
+            if (window.requestAnimationFrame) window.requestAnimationFrame(run);
+            else run();
+        };
+        const onDocumentDown = (ev) => {
+            // The dropdown counts as elsewhere: using it ends the search.
+            if (!searchBtn.contains(ev.target) && !panel.contains(ev.target)) closePanel();
+        };
+        const onFocusIn = (ev) => {
+            if (!searchBtn.contains(ev.target) && !panel.contains(ev.target)) closePanel();
+        };
+        const onScroll = (ev) => {
+            if (ev.target !== list) queuePosition();
+        };
+
+        function openPanel() {
+            if (open) return;
+            open = true;
+            document.body.append(panel);
+            searchInput.value = '';
+            renderList('');
+            positionPanel();
+            searchBtn.setAttribute('aria-expanded', 'true');
+            document.addEventListener('mousedown', onDocumentDown, true);
+            document.addEventListener('touchstart', onDocumentDown, true);
+            document.addEventListener('focusin', onFocusIn, true);
+            document.addEventListener('scroll', onScroll, true);
+            window.addEventListener('resize', queuePosition);
+            if (window.visualViewport) window.visualViewport.addEventListener('resize', queuePosition);
+            searchInput.focus();
+        }
+        function closePanel() {
+            if (!open) return;
+            open = false;
+            panel.remove();
+            searchBtn.setAttribute('aria-expanded', 'false');
+            document.removeEventListener('mousedown', onDocumentDown, true);
+            document.removeEventListener('touchstart', onDocumentDown, true);
+            document.removeEventListener('focusin', onFocusIn, true);
+            document.removeEventListener('scroll', onScroll, true);
+            window.removeEventListener('resize', queuePosition);
+            if (window.visualViewport) window.visualViewport.removeEventListener('resize', queuePosition);
+        }
+        function pick(option) {
+            const changed = selector.value !== option.id;
+            closePanel();
+            if (!changed) return;
+            selector.value = option.id;
+            // The dropdown's own change handler does the rest: .invalid clears,
+            // the row listener rebuilds its variables, and the bubbling change
+            // re-syncs the Save gate — identical to picking in the dropdown.
+            selector.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+
+        searchBtn.addEventListener('click', () => {
+            if (open) closePanel();
+            else openPanel();
+        });
+        searchInput.addEventListener('input', () => {
+            renderList(searchInput.value);
+            positionPanel();
+        });
+        searchInput.addEventListener('keydown', (ev) => {
+            if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+                ev.preventDefault();
+                if (!flat.length) return;
+                const step = ev.key === 'ArrowDown' ? 1 : -1;
+                let next = highlighted + step;
+                if (next < 0) next = flat.length - 1;
+                if (next >= flat.length) next = 0;
+                setHighlight(next, true);
+            } else if (ev.key === 'Enter') {
+                if (highlighted >= 0 && flat[highlighted]) {
+                    ev.preventDefault();
+                    pick(flat[highlighted].option);
+                }
+            } else if (ev.key === 'Escape') {
+                ev.preventDefault();
+                closePanel();
+                searchBtn.focus();
+            } else if (ev.key === 'Tab') {
+                closePanel();
+            }
+        });
+
+        return wrapper;
+    },
+
     createEnumInput(data, defaultValue, eventListener) {
         const selector = document.createElement('select');
         selector.classList.add('input', 'enum');
@@ -3293,31 +3920,10 @@ BYD.automations = {
         };
         if (grouped) {
             selector.classList.add('categorized');
-            // Bucket by category key, preserving first-seen option order within each.
-            const buckets = new Map();
-            for (const option of options) {
-                const cat = (option && option.category) || 'other';
-                if (!buckets.has(cat)) buckets.set(cat, []);
-                buckets.get(cat).push(option);
-            }
-            // Server-declared display order; unknown categories sort after known ones
-            // (stable), 'other' always last, so a new category never hides its items.
-            const ORDER = (window.BYD && BYD.AUTOMATION_CATEGORY_ORDER) || [];
-            const rank = (cat) => {
-                if (cat === 'other') return Number.MAX_SAFE_INTEGER;
-                const i = ORDER.indexOf(cat);
-                return i < 0 ? Number.MAX_SAFE_INTEGER - 1 : i;
-            };
-            const cats = Array.from(buckets.keys()).sort((a, b) => rank(a) - rank(b));
-            for (const cat of cats) {
+            for (const bucket of this.groupedCatalog(options)) {
                 const group = document.createElement('optgroup');
-                group.label = this.categoryLabel(cat);
-                const items = buckets.get(cat).slice().sort((a, b) => {
-                    const byLabel = this._collator().compare(
-                        this.optionLabel(a), this.optionLabel(b));
-                    return byLabel || String(a.id).localeCompare(String(b.id));
-                });
-                for (const option of items) group.append(mkOption(option));
+                group.label = this.categoryLabel(bucket.cat);
+                for (const option of bucket.items) group.append(mkOption(option));
                 selector.append(group);
             }
         } else {
@@ -3387,6 +3993,15 @@ BYD.automations = {
         };
         selector.addEventListener('change', changeEvent);
         changeEvent();
+        // The long categorized catalogues (trigger / condition / action types, and
+        // the same lists reused by condition groups, nested If/Loop rows, Action
+        // Groups and the flow-action signal picker) also get a search list beside
+        // the dropdown: scrolling the whole grouped list to find a known item is
+        // the reported pain. Short enums (on/off and the like) stay as they are.
+        const catalog = options.filter(o => o && o.id);
+        if (catalog.length > 12 && catalog.some(o => o.category)) {
+            return this.wrapSearchableEnumInput(selector, catalog);
+        }
         return selector;
     },
 
@@ -3604,7 +4219,8 @@ BYD.automations = {
 
     automationValueToText(spec, rawVal) {
         const option = spec && spec.options && spec.options.find(o => o.id === rawVal);
-        if (option && option.label != null) return this.optionLabel(option);
+        // Escaped: a feature's options may carry names the owner typed.
+        if (option && option.label != null) return this._escVal(this.optionLabel(option));
         if (spec && spec.type === 'time' && rawVal != null && !isNaN(rawVal)) return this.timeToString(rawVal);
         // lv2-ambientaccent: a colour accent as its swatch and code (validated, so the style can't carry markup)
         if (spec && spec.type === 'accent' && typeof rawVal === 'string' && /^#[0-9A-Fa-f]{6}$/.test(rawVal)) {
@@ -3619,6 +4235,7 @@ BYD.automations = {
             // Stored value is the position id; show the position's NAME. Distinguish "cache
             // not loaded yet" from "loaded and the id is gone" — collapsing the two would
             // label every position as missing for the moment before loadPositionList lands.
+            if (spec.any && rawVal === 'any') return this._escVal(BYD.i18n.t('automation.position_any'));
             const list = this._positionList;
             if (!list) return this._escVal(rawVal);
             const pos = list.find(p => p.id === rawVal);
@@ -3637,7 +4254,7 @@ BYD.automations = {
         // interpolates into an innerHTML string. Escape it so a shared automation whose
         // variable value contains markup can't inject script when its rule prose renders
         // (community detail preview AND the local card, which renders imported automations
-        // too). The schema option.label + computed time string above are trusted.
+        // too). The computed time string above is trusted.
         return this._escVal(rawVal);
     },
 
@@ -3719,6 +4336,7 @@ BYD.automations = {
             value: p => p.id, label: p => p.name || p.id,
             missingLabel: value => value + ' (' + BYD.i18n.t('automation.position_missing') + ')',
             render: (selector, positions, add) => {
+                if (data.any) add(selector, { id: 'any', name: BYD.i18n.t('automation.position_any') });
                 const group = label => {
                     const g = document.createElement('optgroup');
                     g.label = label;
@@ -3942,7 +4560,10 @@ BYD.automations = {
             ok = !!result.success;
         } catch (e) {}
         if (btn) this._setRunState(btn, card, ok ? 'done' : 'failed');
-        if (ok) return this.toast(BYD.i18n.t('automation.toast_triggered'), 'success');
+        if (ok) {
+            this._followTestRun(key);
+            return this.toast(BYD.i18n.t('automation.toast_triggered'), 'success');
+        }
         this.toast(BYD.i18n.t('errors.generic'), 'error');
     },
 

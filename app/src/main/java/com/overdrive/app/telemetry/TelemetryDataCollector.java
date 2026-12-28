@@ -1092,6 +1092,9 @@ public class TelemetryDataCollector {
                         pollElapsedRealtimeMs;
                 pollCount++;
             }
+            // A hidden Service Mode visit tells the owner's phone the car is being driven, once per ACC cycle.
+            // One compare when the car is slow or no such visit is on; queues only.
+            com.overdrive.app.server.ServiceVisitAlerts.speed(nextSnapshot.speedValid ? nextSnapshot.speedKmh : -1);
         } else {
             synchronized (pollingLock) {
                 if (!isCurrentPollingGeneration(generation)) {

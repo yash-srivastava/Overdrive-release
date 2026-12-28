@@ -71,6 +71,8 @@ var VC = {
         seatHeat: [0, 0],  // [driver, passenger]; 0=off, 1=low, 2=high
         seatCool: [0, 0],
         seatCoolTop: [2, 2],
+        // 3 on a seat whose heater proved a third level (seats.heatTopLevel), else 2.
+        seatHeatTop: [2, 2],
         // null = not read yet. The wheel heater is on/off only (no low/high), and
         // an unread state must not render as "off" — see updateSteeringHeatUI.
         steeringHeat: null,
@@ -157,6 +159,8 @@ var VC = {
     // The default 'seal' is bundled in the APK; everything else is downloaded on demand
     // and persisted on the device, so re-selecting a model after first download is instant.
     activeModelId: 'seal',
+    // GET /api/models/selected's modelSource; '' until read. Only 'user' is the owner's own pick.
+    _savedModelSource: '',
     manifest: null,
     _downloadPollTimer: null,
     // Monotonic generation tag. Bumped on every loadModel() so async callbacks from
@@ -271,6 +275,7 @@ var VC = {
             }
             self._savedInterior = selected && typeof selected.interior === 'string' ? selected.interior : '';
             self._markInterior(self._savedInterior);
+            self._savedModelSource = selected && typeof selected.modelSource === 'string' ? selected.modelSource : '';
             // Server has already validated modelId against the manifest, so trust the response.
             var chosenId = (selected && selected.modelId) || self.manifest['default'] || 'seal';
             var sel = document.getElementById('modelPicker');
@@ -624,7 +629,7 @@ var VC = {
         xhr.send();
     },
 
-    _saveSelected: function(patch) {
+    _saveSelected: function(patch, onSaved) {
         // The UI doesn't wait for the round-trip, so the click is felt at once; a save that
         // fails says so. fetch(), never XMLHttpRequest: inside the app's WebView only fetch()
         // writes reach the daemon as writes (AndroidBridge.httpWrite). An XHR POST is re-sent
@@ -636,6 +641,7 @@ var VC = {
                 self.toast(BYD.i18n.t('errors.save_failed'), 'error');
                 return;
             }
+            if (onSaved) onSaved();
             // Sidebar EV card mirrors the same /api/models/selected. Tell it to re-fetch
             // once the save has landed (a re-read racing the write repainted the old colour).
             try {
@@ -2384,8 +2390,13 @@ var VC = {
     },
 
     setModel: function(id) {
-        if (!id || id === this.activeModelId) return;
-        this._saveSelected({ modelId: id });
+        if (!id) return;
+        var self = this;
+        var shown = id === this.activeModelId;
+        // The shown car can be only the daemon's default (the Sealion 7 on DiLink 5): picking it saves it as the owner's.
+        if (shown && (this._savedModelSource === 'user' || !this._savedModelSource)) return;
+        this._saveSelected({ modelId: id }, function() { self._savedModelSource = 'user'; });
+        if (shown) return;
         // The lite hero caches the previous model's render; drop it so a later
         // switch back to lite fetches art for the car now selected.
         var hero = document.getElementById('vcLiteHero');
@@ -2693,14 +2704,14 @@ var VC = {
 
         this.bindBtn('btnIviReboot', function() {
             var body = self.translatedText('vehicle.ivi_reboot_confirm_body',
-                'The display and OverDrive will be unavailable while the IVI restarts.');
-            var title = self.translatedText('vehicle.ivi_reboot_confirm_title', 'Reboot IVI?');
+                'The display and OverDrive will be unavailable while the head unit restarts.');
+            var title = self.translatedText('vehicle.ivi_reboot_confirm_title', 'Restart head unit?');
             var confirmation = window.BYD && BYD.utils
                     && BYD.utils.confirmDialog
                 ? BYD.utils.confirmDialog({
                     title: title,
                     body: body,
-                    confirmLabel: self.translatedText('vehicle.ivi_reboot', 'Reboot IVI'),
+                    confirmLabel: self.translatedText('vehicle.ivi_reboot', 'Restart head unit'),
                     cancelLabel: self.translatedText('common.cancel', 'Cancel'),
                     danger: true
                 })
@@ -2714,8 +2725,8 @@ var VC = {
                     self.setPending('btnIviReboot', false);
                     self.toastFromResult(
                         result,
-                        self.translatedText('vehicle.ivi_reboot_requested', 'IVI reboot requested'),
-                        self.translatedText('vehicle.ivi_reboot_failed', 'IVI reboot failed'));
+                        self.translatedText('vehicle.ivi_reboot_requested', 'Head unit restart requested'),
+                        self.translatedText('vehicle.ivi_reboot_failed', 'Head unit restart failed'));
                 });
             });
         });
@@ -3508,7 +3519,7 @@ var VC = {
             });
         });
 
-        // Seat heating — cycles 0→1→2→0
+        // Seat heating — cycles 0→1→2→0, and through 3 on a seat with a third level
         function seatLevelFeedbackMessage(kind, level) {
             var levelLabel = level === 1
                 ? (BYD.i18n.t('vehicle.level_low') || 'Low')
@@ -3607,7 +3618,8 @@ var VC = {
                         cool: self.vehicleState.seatCool.slice(0)
                     };
                     var cur = self.vehicleState.seatHeat[pos - 1] || 0;
-                    var next = (cur + 1) % 3;
+                    var top = self.vehicleState.seatHeatTop[pos - 1] === 3 ? 3 : 2;
+                    var next = cur >= top ? 0 : cur + 1;
                     self.vehicleState.seatHeat[pos - 1] = next;
                     self.vehicleState.seatCool[pos - 1] = 0;
                     self.updateSeatUI();
@@ -4370,12 +4382,15 @@ var VC = {
                 self.vehicleState.lights = data.lights;
             }
             if (data.adas) self.vehicleState.adas = data.adas;
+            // Only DiLink 5 leaves out a speed-limit warning the car did not report clearly.
+            self._slwCanBeUnknown = data.dilink5 === true;
             if (data.setting) self.vehicleState.setting = data.setting;
 
             if (seatCommandRevision === self._seatCommandRevision && !self._seatPending) {
                 if (data.seats && data.seats.heat) self.vehicleState.seatHeat = data.seats.heat;
                 if (data.seats && data.seats.cool) self.vehicleState.seatCool = data.seats.cool;
                 if (data.seats && data.seats.coolTopLevel) self.vehicleState.seatCoolTop = data.seats.coolTopLevel;
+                if (data.seats && data.seats.heatTopLevel) self.vehicleState.seatHeatTop = data.seats.heatTopLevel;
             }
             // Steering-wheel heat is omitted from the payload when neither the SDK
             // nor a fresh cloud snapshot could read it — leave the state null in
@@ -6207,7 +6222,7 @@ var VC = {
             var coolLvl = this.vehicleState.seatCool[i] || 0;
 
             if (heatBtn) {
-                heatBtn.classList.remove('on1', 'on2');
+                heatBtn.classList.remove('on1', 'on2', 'on3');
                 if (heatLvl > 0) heatBtn.classList.add('on' + heatLvl);
             }
             if (coolBtn) {
@@ -6399,6 +6414,10 @@ var VC = {
         var btnSLW = document.getElementById('btnSLW');
         var on = !!(this.vehicleState.adas && this.vehicleState.adas.speedLimitWarning);
         if (btnSLW) { if (on) btnSLW.classList.add('on'); else btnSLW.classList.remove('on'); }
+        // An unread state shows a dash, not "off".
+        var slwUnknown = this._slwCanBeUnknown === true
+            && typeof (this.vehicleState.adas || {}).speedLimitWarning !== 'boolean';
+        if (btnSLW) btnSLW.classList.toggle('unknown', slwUnknown);
         var btnCPD = document.getElementById('btnCPD');
         var cpdOn = !!(this.vehicleState.setting && this.vehicleState.setting.childPresenceDetection);
         if (btnCPD) { if (cpdOn) btnCPD.classList.add('on'); else btnCPD.classList.remove('on'); }

@@ -926,6 +926,29 @@ public final class ClusterCast {
         return castPkg != null ? castSessionGeneration : 0L;
     }
 
+    /**
+     * The display the running projection is shown on (for putting another app on top of it), or
+     * -1 when nothing is projected or the display is not known yet.
+     */
+    public static int projectionDisplayId() {
+        int d = knownProjectionDisplayId();
+        if (d > 0 || !isActive()
+                || com.overdrive.app.camera.dilink5.ClusterTransport.usesHostedProjectionService()) return d;
+        return resolveFissionDisplayId();
+    }
+
+    /** Like {@link #projectionDisplayId()}, but never scans the displays: -1 when not known yet. */
+    public static int knownProjectionDisplayId() {
+        if (!isActive()) {
+            // An upstream cluster layout owns the projection: its physical cluster display.
+            return ClusterLayouts.isActive() ? ClusterLayouts.physicalDisplayId() : -1;
+        }
+        // DiLink 5: the hosted session knows its content display.
+        if (com.overdrive.app.camera.dilink5.ClusterTransport.usesHostedProjectionService())
+            return DiLink5ClusterCast.currentContentDisplayId();
+        return castDisplayId;
+    }
+
     public static synchronized boolean isActive() {
         if (com.overdrive.app.camera.dilink5.ClusterTransport.usesHostedProjectionService()) {
             return DiLink5ClusterCast.isActive();
@@ -1056,7 +1079,10 @@ public final class ClusterCast {
                 castPkg = null;
 
                 com.overdrive.app.customlayouts.daemon.projection.ClusterBeat.release(com.overdrive.app.customlayouts.daemon.projection.ClusterBeat.CAST);
-                return refuse(userReason("legacy_busy"));
+                // A hidden Service Mode visit refused it: the owner's phone is told that, not that the cluster is busy.
+                return refuse(ClusterProjectionController.pausedForServiceVisit()
+                        ? com.overdrive.app.server.Messages.get("service_mode.paused_hidden")
+                        : userReason("legacy_busy"));
             }
         } catch (Throwable t) {
             logger.warn("cluster cast: acquireSustained failed: " + t.getMessage());

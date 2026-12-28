@@ -327,13 +327,16 @@ public class BydDataCollectorDiLink5TelemetryTest {
     @Test
     public void prefersDiLink5AcOutsideTemperatureAndKeepsZeroValid() {
         assertEquals(0.0,
-                BydDataCollector.selectDiLink5OutsideTemperatureC(0, 24), 0.0);
-        assertEquals(-12.0,
-                BydDataCollector.selectDiLink5OutsideTemperatureC(-12, 24), 0.0);
+                BydDataCollector.selectDiLink5OutsideTemperatureC(0, 24, 22), 0.0);
+        // A 0 while the set point is not up yet (power-on) is no reading.
         assertEquals(24.0,
-                BydDataCollector.selectDiLink5OutsideTemperatureC(255, 24), 0.0);
+                BydDataCollector.selectDiLink5OutsideTemperatureC(0, 24, 0), 0.0);
+        assertEquals(-12.0,
+                BydDataCollector.selectDiLink5OutsideTemperatureC(-12, 24, null), 0.0);
+        assertEquals(24.0,
+                BydDataCollector.selectDiLink5OutsideTemperatureC(255, 24, null), 0.0);
         assertTrue(Double.isNaN(
-                BydDataCollector.selectDiLink5OutsideTemperatureC(255, 0)));
+                BydDataCollector.selectDiLink5OutsideTemperatureC(255, 0, null)));
     }
 
     @Test

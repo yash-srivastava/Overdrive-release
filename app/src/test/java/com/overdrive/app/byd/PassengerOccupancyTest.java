@@ -59,6 +59,20 @@ public class PassengerOccupancyTest {
     }
 
     @Test
+    public void dedicatedBeltDiagnosticsRetainTheRawValue() {
+        FakeDedicatedSeatbeltDevice device = new FakeDedicatedSeatbeltDevice();
+        device.state = 0x10001;
+        assertEquals(0x10001, BydDataCollector.readDedicatedSeatbeltRaw(device, 1));
+        assertEquals(1, BydDataCollector.readDedicatedSeatbeltState(device, 1));
+        device.state = -2147482648;
+        assertEquals(-2147482648, BydDataCollector.readDedicatedSeatbeltRaw(device, 2));
+        assertEquals(BydVehicleData.UNAVAILABLE,
+                BydDataCollector.readDedicatedSeatbeltState(device, 2));
+        assertEquals(Integer.MIN_VALUE,
+                BydDataCollector.readDedicatedSeatbeltRaw(new Object(), 1));
+    }
+
+    @Test
     public void preservesDirectPassengerSensorBeforeApplyingEstimate() {
         assertEquals(0, BydDataCollector.resolvePassengerOccupancy(0, true, 1, true));
         assertEquals(1, BydDataCollector.resolvePassengerOccupancy(1, false, 0, false));

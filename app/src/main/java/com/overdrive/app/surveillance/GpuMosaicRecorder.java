@@ -1,5 +1,6 @@
 package com.overdrive.app.surveillance;
 
+import com.overdrive.app.diagnostics.PipelineStats;
 import com.overdrive.app.storage.removable.RemovableStorageFs;
 
 import android.opengl.EGLSurface;
@@ -1742,8 +1743,9 @@ public class GpuMosaicRecorder {
     public void setRecordingLayout(int layout) {
         int v = (layout == 1) ? 1 : 0;
         if (v == this.recordLayout) return;
+        boolean wasGrid = recordsGrid();
         this.recordLayout = v;
-        noteGridState();
+        noteGridState(wasGrid);
         this.recordLayoutUniformDirty.set(true);
     }
 
@@ -1751,13 +1753,27 @@ public class GpuMosaicRecorder {
     // 0: grid since construction. A new recorder always gets a new encoder (empty pre-record
     // ring), so no earlier frame of another layout can land in its clips.
     private volatile long gridChangedAtMs = 0L;
+    // DiLink 5: the full-frame passthrough is the native 2x2 in the same order as the 4-camera grid.
+    private volatile boolean passthroughGrid;
 
-    private void noteGridState() {
-        gridChangedAtMs = System.currentTimeMillis();
+    /** DiLink 5 only: the full-frame (APA) passthrough carries the native Front/Right/Rear/Left 2x2. */
+    public void setPassthroughGrid(boolean grid) {
+        if (grid == passthroughGrid) return;
+        boolean wasGrid = recordsGrid();
+        passthroughGrid = grid;
+        noteGridState(wasGrid);
+    }
+
+    // Only a real switch between grid and other frames restarts the pre-roll window, so a
+    // drive/Sentry layout switch under the DiLink 5 passthrough keeps clips tagged.
+    private void noteGridState(boolean wasGrid) {
+        if (wasGrid != recordsGrid()) gridChangedAtMs = System.currentTimeMillis();
     }
 
     /** True while frames are the 4-camera 2x2 grid: TL front, TR right, BL rear, BR left. */
     boolean recordsGrid() {
+        // The passthrough branch runs before the dashcam composition: its frames stay the 2x2.
+        if (cameraLayout == 1) return passthroughGrid && !cpuEngine;
         return cameraLayout == 0 && recordLayout == 0;
     }
 
@@ -1800,9 +1816,10 @@ public class GpuMosaicRecorder {
      */
     public void setCameraLayout(int layout) {
         if (layout == this.cameraLayout) return;
+        boolean wasGrid = recordsGrid();
         this.apaMode = (layout == 1);
         this.cameraLayout = layout;
-        noteGridState();
+        noteGridState(wasGrid);
         // Defer the actual glUniform1f to the next drawFrame on the
         // encoder GL thread; we don't own that context here.
         this.apaModeUniformDirty.set(true);
@@ -2354,18 +2371,22 @@ public class GpuMosaicRecorder {
                 cpuCodecErrors = 0;
                 cpuQueued++;
                 long lagNs = System.nanoTime() - job.ptsNs;  // capture to encoder input
+                PipelineStats.timing(PipelineStats.CODEC_INPUT, lagNs);
                 if (lagNs > cpuWorstLagNs) cpuWorstLagNs = lagNs;
                 if (recording) {
                     frameCount++;
                 }
                 break;
             case HardwareEventRecorderGpu.CPU_FRAME_NO_BUFFER:
+                PipelineStats.count(PipelineStats.NO_BUFFER);
                 cpuNoBuffer++;
                 break;
             case HardwareEventRecorderGpu.CPU_FRAME_BUSY:
+                PipelineStats.count(PipelineStats.BUSY);
                 cpuBusy++;
                 break;
             case HardwareEventRecorderGpu.CPU_FRAME_WRITE_FAILED:
+                PipelineStats.count(PipelineStats.INPUT_FAILED);
                 // A rejected ImageWriter image means buffer input, not the GPU engine.
                 if (!w.sourceRejected && enc.failWriterInput("frame write rejected: " + w.error)) {
                     needsReinit = true;
@@ -2715,7 +2736,10 @@ public class GpuMosaicRecorder {
             if (backlog) cpuPressureTotal.incrementAndGet();
             if (handBack != null) {
                 handBack.releaseSources();
-                if (handBack != job) cpuDropped.incrementAndGet();
+                if (handBack != job) {
+                    cpuDropped.incrementAndGet();
+                    PipelineStats.count(PipelineStats.QUEUE_REPLACED);
+                }
             }
         }
 
@@ -2891,10 +2915,12 @@ public class GpuMosaicRecorder {
             // skipped rows and the blend even if the overlay session ends mid-frame.
             java.nio.ByteBuffer table = acquireCpuOverlayTable(j);
             long rc;
+            int stage;
             // 2x2 grid clips are raw tiles (lens correction runs in the player);
             // dashcam clips are dewarped here.
             if (layout == 0 && cpuTilesExact
                     && srcW == viewportWidth * 2 && srcH * 2 == viewportHeight) {
+                stage = PipelineStats.DIRECT;
                 rc = CpuMosaicCompositor.nativeCompose(
                     sy, su, sv, sRowY, sRowUV, sPixUV, srcW, srcH,
                     dy, du, dv, d[0].getRowStride(), d[1].getRowStride(), d[1].getPixelStride(),
@@ -2902,6 +2928,7 @@ public class GpuMosaicRecorder {
                     viewportWidth / 2, viewportHeight / 2, table);
             } else {
                 float[] o = quadrantStripOffsetX;
+                stage = PipelineStats.REMAP;
                 rc = CpuMosaicCompositor.nativeRemap(
                     sy, su, sv, sRowY, sRowUV, sPixUV, srcW, srcH,
                     wy, wu, wv, wRowY, wRowUV, wPixUV, wsW, wsH,
@@ -2914,6 +2941,7 @@ public class GpuMosaicRecorder {
             j.releaseSources();
             if (rc < 0) {
                 // Camera-side rejections; the rest is the encoder buffer.
+                PipelineStats.count(PipelineStats.NATIVE_FAILED);
                 sourceRejected = rc == -1 || rc == -3 || rc == -20 || rc == -21
                     || rc == -53 || rc == -54;
                 error = "grid copy rc=" + rc + " (encoder " + dstW + "x" + dstH
@@ -2921,12 +2949,15 @@ public class GpuMosaicRecorder {
                     + " pix " + d[1].getPixelStride() + ")";
                 return false;
             }
+            PipelineStats.timing(stage, rc);
             composeNs = rc;
             if (table != null) {
                 long t0 = System.nanoTime();
                 int orc = CpuMosaicCompositor.nativeBlendOverlay(table, dy, du, dv,
                     d[0].getRowStride(), d[1].getRowStride(), d[1].getPixelStride(), dstW, dstH);
                 overlayNs = System.nanoTime() - t0;
+                PipelineStats.timing(PipelineStats.OVERLAY, overlayNs);
+                if (orc < 0) PipelineStats.count(PipelineStats.NATIVE_FAILED);
                 if (orc < 0 && !cpuOverlayErrorLogged) {
                     cpuOverlayErrorLogged = true;
                     logger.warn("CPU overlay blend rejected (rc=" + orc + "); recording without it");

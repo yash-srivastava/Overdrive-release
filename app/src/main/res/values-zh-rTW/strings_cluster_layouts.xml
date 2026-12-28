@@ -51,4 +51,20 @@
     <string name="cluster_layouts_choose_app">選擇應用</string>
     <string name="cluster_layouts_app_label">應用</string>
     <string name="cluster_layouts_dpi_help">預設為 160 DPI。數值越高，應用控制項越大。</string>
+    <string name="cluster_layouts_reason_stopped">已停止</string>
+    <string name="cluster_layouts_reason_preparing">正在準備版面</string>
+    <string name="cluster_layouts_reason_invalid_preset">此版面無效</string>
+    <string name="cluster_layouts_reason_cancelled">版面啟動已取消</string>
+    <string name="cluster_layouts_reason_projection_closed">儀表板投影已關閉</string>
+    <string name="cluster_layouts_reason_projection_not_open">儀表板投影未開啟</string>
+    <string name="cluster_layouts_reason_display_not_ready">儀表板顯示器尚未就緒</string>
+    <string name="cluster_layouts_reason_previous_pending">上一個版面仍在清理中</string>
+    <string name="cluster_layouts_reason_presets_limit">最多可儲存 16 個版面。請刪除一個以儲存新的版面。</string>
+    <string name="cluster_layouts_reason_save_failed">無法儲存版面</string>
+    <string name="cluster_layouts_reason_preset_not_found">此版面已不存在</string>
+    <string name="cluster_layouts_reason_app_not_started">有應用程式無法在其窗格中啟動</string>
+    <string name="cluster_layouts_reason_app_not_shown">有應用程式未能持續顯示在其窗格中</string>
+    <string name="cluster_layouts_reason_target_changed">儀表板顯示器已變更或無法檢查</string>
+    <string name="cluster_layouts_reason_car_off">車輛已熄火</string>
+    <string name="cluster_layouts_reason_unexpected">未預期的錯誤（%1$s）</string>
 </resources>

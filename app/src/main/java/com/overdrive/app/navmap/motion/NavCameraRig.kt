@@ -7,6 +7,7 @@ import kotlin.math.min
  * Heading-up follow camera. The puck sits at a fixed screen point (via top padding) and the camera
  * centres on it, so the car stays put while the map moves under it. Zoom, tilt and that anchor
  * point follow speed and the distance to the next maneuver through critically damped springs.
+ * Free drive ([freeDrive]) keeps the zoom and tilt the driver left and the car in the middle.
  */
 class NavCameraRig {
 
@@ -35,10 +36,18 @@ class NavCameraRig {
     /** Follow with north at the top instead of heading-up; the puck still turns. */
     var northUp = false
         private set
+    /** Free drive (no trip): the follow camera at the driver's zoom and tilt, the car in the middle. */
+    var freeDrive = false
+        private set
+    /** The zoom free drive eases to. */
+    var freeDriveZoom = 0.0
+        private set
 
     private val zoom = FollowSpring(ZOOM_OMEGA)
     private val tilt = FollowSpring(TILT_OMEGA)
     private val anchor = FollowSpring(ANCHOR_OMEGA)
+    private val freeZoom = FollowSpring(FREE_ZOOM_OMEGA)
+    private var freeTilt = 0.0
     private var speedLp = Double.NaN
     private var lastNowMs = 0L
     private var googleBand = -1
@@ -81,10 +90,27 @@ class NavCameraRig {
         if (mode == Mode.FOLLOW) startTransition(nowMs, current, durationMs)
     }
 
+    /** Free drive at [zoom] and [tilt]; the first follow frame eases in from the camera. A trip's [reset] ends it. */
+    fun freeDrive(zoom: Double, tilt: Double) {
+        freeDrive = true
+        freeDriveZoom = zoom
+        freeTilt = tilt
+        freeZoom.snap(zoom)
+        mode = Mode.FOLLOW
+        needsEntry = true
+        transitionFrom = null
+    }
+
+    /** The driver's zoom key in free drive: the follow eases there and keeps following. */
+    fun zoomFreeDrive(zoom: Double) {
+        freeDriveZoom = zoom
+    }
+
     fun reset() {
         mode = Mode.FOLLOW
         needsEntry = true
-        zoom.clear(); tilt.clear(); anchor.clear()
+        zoom.clear(); tilt.clear(); anchor.clear(); freeZoom.clear()
+        freeDrive = false
         speedLp = Double.NaN
         googleBand = -1
         transitionFrom = null
@@ -114,10 +140,19 @@ class NavCameraRig {
         if (mode == Mode.FREE) return null
         val kmh = speedLp(speedMps, dt) * 3.6
 
-        val z = zoom.step(if (rasterBands) bandZoom(kmh) else targetZoom(kmh, distToTurnM, sinceTurnM), dt)
-        val tl = tilt.step(GUIDANCE_TILT + (TILT_MAX - GUIDANCE_TILT) * unit((kmh - 20.0) / 80.0), dt)
-        val base = if (cluster) ANCHOR_CLUSTER else ANCHOR_HEAD_UNIT
-        val f = anchor.step(base + ANCHOR_SPEED_GAIN * unit(kmh / 100.0), dt)
+        val z: Double
+        val tl: Double
+        val f: Double
+        if (freeDrive) {
+            z = freeZoom.step(freeDriveZoom, dt)
+            tl = freeTilt
+            f = 0.5
+        } else {
+            z = zoom.step(if (rasterBands) bandZoom(kmh) else targetZoom(kmh, distToTurnM, sinceTurnM), dt)
+            tl = tilt.step(GUIDANCE_TILT + (TILT_MAX - GUIDANCE_TILT) * unit((kmh - 20.0) / 80.0), dt)
+            val base = if (cluster) ANCHOR_CLUSTER else ANCHOR_HEAD_UNIT
+            f = anchor.step(base + ANCHOR_SPEED_GAIN * unit(kmh / 100.0), dt)
+        }
         follow.lat = puckLat
         follow.lng = puckLng
         follow.zoom = z
@@ -153,6 +188,7 @@ class NavCameraRig {
         // Start the springs where the camera is, so zoom/tilt don't snap when the ease ends.
         zoom.snap(current.zoom)
         tilt.snap(current.tilt)
+        if (freeDrive) freeZoom.snap(current.zoom)
     }
 
     private fun speedLp(speedMps: Double, dt: Double): Double {
@@ -196,6 +232,8 @@ class NavCameraRig {
         private const val ZOOM_OMEGA = 1.1
         private const val TILT_OMEGA = 1.0
         private const val ANCHOR_OMEGA = 1.0
+        // A zoom key in free drive lands in about half a second, as the key's own ease did.
+        private const val FREE_ZOOM_OMEGA = 7.0
         private const val SPEED_TAU_S = 2.0
         const val RECENTER_AFTER_MS = 12_000L
 

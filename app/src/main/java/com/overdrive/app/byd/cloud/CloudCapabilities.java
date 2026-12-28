@@ -34,7 +34,8 @@ public final class CloudCapabilities {
         SEAT_DRIVER,
         SEAT_PASSENGER,
         SEAT_STEERING_WHEEL,
-        SMART_CHARGING
+        SMART_CHARGING,
+        POWER_OFF
     }
 
     private final String vin;
@@ -102,6 +103,9 @@ public final class CloudCapabilities {
                 return hasAnyFunction("10030010", "10300004");
             case SMART_CHARGING:
                 return hasFunction("1012");
+            case POWER_OFF:
+                // The one-click shutdown (TURNOFFENGINE) is function 1031.
+                return hasFunction("1031");
             case NONE:
             default:
                 return true;

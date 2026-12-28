@@ -74,7 +74,7 @@ public class DiLink5DmsSettingsClientTest {
 
     @Test
     public void attemptDetailSaysNoneAcknowledgedUntilSomethingIsAcknowledged() {
-        // Per-attempt detail of a not-fully-acknowledged attempt (requestOff's FAILED result, the
+        // Per-attempt detail of a not-fully-acknowledged attempt (apply's FAILED result, the
         // applier's pending detail and, after the last attempt, its failed detail).
         Delivery delivery = new Delivery();
         assertEquals("none acknowledged: monitoring=failed, fatigue=failed, attention=failed",
@@ -104,7 +104,8 @@ public class DiLink5DmsSettingsClientTest {
         Result result = delivery.finalResult("x");
         assertEquals(Outcome.REQUEST_SENT, result.outcome);
         assertEquals("monitoring=ok, fatigue=ok, attention=ok", result.detail);
-        // The DMS route has no readback: the outcome vocabulary has no verified/applied at all.
+        // The client reports readback facts (MATCHED / MISMATCH); verified and applied are the
+        // applier's status words, never client outcomes.
         for (Outcome o : Outcome.values()) {
             assertFalse(o.name(), o.name().toLowerCase().contains("verif"));
             assertFalse(o.name(), o.name().toLowerCase().contains("applied"));

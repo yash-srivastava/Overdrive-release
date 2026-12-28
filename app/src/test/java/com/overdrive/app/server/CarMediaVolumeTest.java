@@ -70,13 +70,17 @@ public class CarMediaVolumeTest {
     }
 
     @Test
-    public void theLoweredIndexIsAThirdRoundedAndClamped() {
+    public void theLoweredIndexIsAThirdCappedRoundedAndClamped() {
         assertEquals(3, CarMediaVolume.loweredIndex(10, 0));
         assertEquals(1, CarMediaVolume.loweredIndex(4, 0));
         assertEquals(1, CarMediaVolume.loweredIndex(2, 0));
         assertEquals(1, CarMediaVolume.loweredIndex(1, 0));
         assertEquals(0, CarMediaVolume.loweredIndex(0, 0));
-        assertEquals(13, CarMediaVolume.loweredIndex(39, 0));
+        // The third is capped at LOWERED_MAX, so loud music does not stay loud.
+        assertEquals(3, CarMediaVolume.loweredIndex(39, 0));
+        assertEquals(3, CarMediaVolume.loweredIndex(20, 0));
+        assertEquals(2, CarMediaVolume.loweredIndex(7, 0));
+        // The car's minimum still wins, and the result never goes above current.
         assertEquals(5, CarMediaVolume.loweredIndex(6, 5));
         assertEquals(3, CarMediaVolume.loweredIndex(3, 5));
     }

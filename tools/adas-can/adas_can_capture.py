@@ -41,7 +41,7 @@ from pathlib import Path
 MAGIC = b"ODCN"
 HEADER = struct.Struct("<4sHHHHIqqIIII16s")
 RECORD = struct.Struct("<I6s8sBBHhhBBBxH")
-OWNED, EXTRA = 1, 2
+OWNED, EXTRA, CLOCK_PREFIX = 1, 2, 4
 HEADER_EXTRA, HEADER_DEBUG, HEADER_ALL = 1, 2, 4
 DECODE_SLOT, DECODE_OBJECT, DECODE_PRIMARY, DECODE_LEGACY = 0x10, 0x20, 0x40, 0x80
 UNKNOWN_U16, UNKNOWN_S16, UNKNOWN_U8 = 0xFFFF, 0x7FFF, 0xFF
@@ -284,6 +284,12 @@ def summary(segments, frames, out=sys.stdout):
             line += f"; {n - owned} frames from an entry this app does not own"
         if any(f.flags & EXTRA for f in fs):
             line += "; extra slot"
+        prefixed = sum(1 for f in fs if f.flags & CLOCK_PREFIX)
+        if prefixed:
+            line += f"; {prefixed} frames carried the DiLink 5 clock prefix (left out of the record)"
+        elif lengths.get(12):
+            # #2337: written before the app left the prefix out: these records hold the 4-byte clock and data bytes 0-3.
+            line += "; 12-byte payloads without the prefix flag: bytes 0-3 are the head unit's clock, 4-7 are CAN data 0-3"
         w(line)
         mismatches += sum(1 for f in fs if decode_byte(f) != f.decode)
     w(f"decoder check: {mismatches} frames where this script and the app decode differently")

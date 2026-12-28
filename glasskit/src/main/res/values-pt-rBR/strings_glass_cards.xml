@@ -14,6 +14,7 @@
     <string name="glass_card_dc_charging">Recarga DC</string>
     <string name="glass_card_ac_charging">Recarga AC</string>
     <string name="glass_card_plugged_in">Conectado</string>
+    <string name="glass_card_trip">Viagem</string>
     <string name="glass_card_last_trip">Última viagem</string>
     <string name="glass_card_this_trip">Esta viagem</string>
     <string name="glass_card_drive_live">Direção ao vivo</string>

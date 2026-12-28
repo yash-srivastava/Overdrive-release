@@ -127,7 +127,7 @@ const SeatPositions = {
             this.movementBlocked = typeof j.movementBlocked === 'boolean'
                 ? j.movementBlocked : true;
             this.movementBlockReason = j.movementBlockReason
-                || (this.movementBlocked ? 'not_park' : null);
+                || (this.movementBlocked ? 'state_unknown' : null);
             this.positioningBlocked = typeof j.positioningBlocked === 'boolean'
                 ? j.positioningBlocked : this.movementBlocked;
             this.geometryReadOnly = j.geometryReadOnly === true;
@@ -179,7 +179,7 @@ const SeatPositions = {
                 this.movementBlocked = true;
             }
             this.movementBlockReason = j.movementBlockReason
-                || (this.movementBlocked ? 'not_park' : null);
+                || (this.movementBlocked ? 'state_unknown' : null);
             this.positioningBlocked = typeof j.positioningBlocked === 'boolean'
                 ? j.positioningBlocked : true;
             if (typeof j.geometryReadOnly === 'boolean') this.geometryReadOnly = j.geometryReadOnly;
@@ -383,11 +383,21 @@ const SeatPositions = {
                 'The car is off, so the seat motors have no power. Apply and save will do nothing until you turn it on.') };
         }
         if (this.movementBlocked) {
-            return { state: 'warn', text: this.movementBlockReason === 'not_park'
-                ? this.t('seatpos.gate_moving',
-                    'Not in Park — apply is off until the gear is in P. Saving and renaming still work.')
-                : this.t('seatpos.gate_state_unavailable',
-                    'The current gear or speed could not be confirmed, so seat movement is blocked for safety. Saving and renaming still work.') };
+            if (this.movementBlockReason === 'not_park') {
+                return { state: 'warn', text: this.t('seatpos.gate_moving',
+                    'Not in Park — apply is off until the gear is in P. Saving and renaming still work.') };
+            }
+            if (this.movementBlockReason === 'moving') {
+                return { state: 'warn', text: this.t('seatpos.gate_car_moving',
+                    'The car is moving, so seat movement is off. Saving and renaming still work.') };
+            }
+            return { state: 'warn', text: this.t('seatpos.gate_state_unavailable',
+                'The current gear or speed could not be confirmed, so seat movement is blocked for safety. Saving and renaming still work.') };
+        }
+        if (!this.current) {
+            // Apply needs a live seat reading, so don't promise it without one.
+            return { state: 'info', text: this.t('seatpos.gate_parked_powered',
+                'Parked and powered.') };
         }
         if (!this.modelConfirmed) {
             return { state: 'info', text: this.modelId
@@ -412,7 +422,8 @@ const SeatPositions = {
     },
 
     canApply(p) {
-        return p && this.acc && !this.positioningBlocked && !this.geometryApplyUnavailable(p);
+        return p && !!this.current
+            && this.acc && !this.positioningBlocked && !this.geometryApplyUnavailable(p);
     },
 
     rowHtml(p) {
@@ -454,6 +465,8 @@ const SeatPositions = {
                         // pose nobody chose. Only offered where there is ambient to change.
                         (p.ambient ? '<button data-act="ambientColour">' + this.ICONS.pencil +
                             this.esc(this.t('seatpos.change_colour', 'Change the colour')) + '</button>' : '') +
+                        '<button data-act="googleAccount">' + this.ICONS.pencil +
+                            this.esc(this.t('seatpos.google_account', 'Google account')) + '</button>' +
                         (isUser ? '<div class="sp-menu-sep"></div>' +
                             '<button data-act="rename">' + this.ICONS.pencil +
                                 this.esc(this.t('seatpos.rename', 'Rename')) + '</button>' +
@@ -568,6 +581,7 @@ const SeatPositions = {
         if (act === 'alias') return this.setAlias(p);
         if (act === 'clearAlias') return this.clearAlias(p);
         if (act === 'ambientColour') return this.ambientColour(p);
+        if (act === 'googleAccount') return this.googleAccount(p);
         if (act === 'delete') return this.remove(p);
     },
 
@@ -780,6 +794,7 @@ const SeatPositions = {
             bits.push(this.t('seatpos.parts_ambient', 'Ambient light') +
                 (c ? ' <span class="sp-swatch" style="background:' + this.esc(this.paletteHex(c)) + '"></span>' : ''));
         }
+        if (p.googleAccount) bits.push(this.esc(p.googleAccount));
         if (!bits.length) return '';
         return '<div class="sp-parts-summary">' + bits.join('<span class="sp-dot">·</span>') + '</div>';
     },
@@ -845,6 +860,51 @@ const SeatPositions = {
             '&colour=' + encodeURIComponent(chosen)).catch(() => null);
         if (!res || res.error) {
             this.toast((res && res.error) || this.t('seatpos.colour_failed', 'Could not change the colour'), 'error');
+            return;
+        }
+        this.load();
+    },
+
+    /**
+     * The driver's Google account on this position. Offers the e-mail accounts on this head unit
+     * plus a free field; nothing is switched here: automations forward it when the position is
+     * applied (signal seatPositionGoogleAccount).
+     */
+    async googleAccount(p) {
+        let listing = null;
+        try {
+            const r = await fetch('/api/positions/google-accounts', { cache: 'no-store' });
+            listing = await r.json();
+        } catch (e) { listing = null; }
+        const accounts = (listing && listing.accounts) || [];
+        const current = p.googleAccount || '';
+        const option = (value, label) =>
+            '<label class="sp-account-opt"><input type="radio" name="spAccount" value="' + this.esc(value) + '"' +
+                (value === current ? ' checked' : '') + '> ' + this.esc(label) + '</label>';
+        const other = current && accounts.indexOf(current) < 0 ? current : '';
+        const html = '<div class="sp-account-pick">' +
+            option('', this.t('seatpos.google_keep', 'None')) +
+            accounts.map(a => option(a, a)).join('') +
+            '<label class="sp-account-opt"><input type="radio" name="spAccount" value="__other"' +
+                (other ? ' checked' : '') + '> <input type="email" id="spAccountOther" class="sp-account-other" value="' +
+                this.esc(other) + '" placeholder="' + this.esc(this.t('seatpos.google_other', 'Other e-mail')) + '"></label>' +
+            '</div>';
+        const ok = await this.confirm(
+            this.t('seatpos.google_title', 'Google account'),
+            this.t('seatpos.google_body', "The driver's Google account. When the position is applied, automations can pass it on to apps."),
+            html, false, this.t('seatpos.save', 'Save'));
+        if (!ok) return;
+        const picked = document.querySelector('input[name="spAccount"]:checked');
+        let chosen = picked ? picked.value : '';
+        if (chosen === '__other') {
+            const field = document.getElementById('spAccountOther');
+            chosen = field ? field.value.trim() : '';
+        }
+        if (chosen === current) return;
+        const res = await this.post('/api/positions/google-account?id=' + encodeURIComponent(p.id) +
+            '&account=' + encodeURIComponent(chosen)).catch(() => null);
+        if (!res || res.error) {
+            this.toast((res && res.error) || this.t('seatpos.google_failed', 'Could not set the Google account'), 'error');
             return;
         }
         this.load();

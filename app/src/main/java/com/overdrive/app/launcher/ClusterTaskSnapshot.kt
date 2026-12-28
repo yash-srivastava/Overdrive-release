@@ -170,7 +170,8 @@ object ClusterTaskSnapshot {
     }
 
     /** Live displays named fission (not DiLink 5's shared surface); empty when the daemon cannot list them. */
-    private fun fissionByName(): List<Int> = try {
+    @JvmStatic
+    fun fissionByName(): List<Int> = try {
         val displays = CameraDaemon.getAppContext()?.getSystemService(DisplayManager::class.java)?.displays
         displays.orEmpty().filter { d ->
             val name = d.name.orEmpty().lowercase(Locale.ROOT)

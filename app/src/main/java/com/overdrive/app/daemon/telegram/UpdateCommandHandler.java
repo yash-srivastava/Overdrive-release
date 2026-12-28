@@ -1,6 +1,8 @@
 package com.overdrive.app.daemon.telegram;
 
+import com.overdrive.app.server.Messages;
 import com.overdrive.app.telegram.TelegramMessages;
+import com.overdrive.app.updater.UpdateHold;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -228,6 +230,14 @@ public class UpdateCommandHandler implements TelegramCommandHandler {
         // verify failure), permanently blocking future /update installs from
         // Telegram while web/app could retry immediately — a real cross-surface
         // divergence. Relying on the shared gate removes it.
+        //
+        // A hidden Service Mode visit holds every update: say so before announcing an install that would stop
+        // OverDrive's services. The camera daemon refuses it as well, should this process see the visit late.
+        if (UpdateHold.isHeld()) {
+            ctx.sendMessage(chatId, ctx.tr("update.install_rejected",
+                    ctx.technicalDetail(Messages.get("service_mode.update_held"))));
+            return;
+        }
         ctx.sendMessage(chatId, ctx.tr("update.installing"));
 
         JSONObject req = new JSONObject();

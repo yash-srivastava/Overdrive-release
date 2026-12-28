@@ -170,9 +170,9 @@
     "deterrent_triggered": "Avskrekking utløst: {0}",
     "deterrent_screen": "Skjerm",
     "deterrent_cloud": "Sky",
-    "recording_caption": ":video_kamera: Opptak ({0}) - {1}s",
+    "recording_caption": "📹 Opptak ({0}) - {1}s",
     "recording_caption_no_label": "📹 Opptak - {0}s",
-    "proximity_alert": "🚨 Nærhetsvarsel\nTid: {0}\nTrigger: {1} ({2})\nOpptak startet...",
+    "proximity_alert": "🚨 *Nærhetsvarsel*\nTid: {0}\nUtløser: {1} ({2})\nOpptak startet…",
     "recording_label": {
       "person": "person",
       "bike": "sykkel",
@@ -184,7 +184,9 @@
       "trigger": {
         "red": "Rød",
         "yellow": "Gul"
-      }
+      },
+      "distance_red": "0–0,5 m",
+      "distance_yellow": "0–0,8 m"
     },
     "common": {
       "cancel_button": "❌ Avbryt",
@@ -195,63 +197,66 @@
       "timeout": "Operasjonen ble tidsavbrutt.",
       "public_mode": "Oppdateringer er deaktivert i offentlig modus.",
       "invalid_channel": "Oppdateringskanalen er ugyldig.",
-      "channel_save_failed": "Kan ikke lagre oppdateringskanalen.",
+      "channel_save_failed": "Oppdateringskanalen kunne ikke lagres.",
       "update_in_progress": "En oppdatering pågår.",
       "inactive_channel": "Denne versjonen er ikke tilgjengelig på den aktive kanalen.",
       "no_update": "Ingen oppdatering tilgjengelig.",
       "unavailable_build": "Denne funksjonen er ikke tilgjengelig i denne versjonen.",
       "permission_denied": "Enheten nektet tillatelse for denne operasjonen.",
       "storage_full": "Enheten har ikke nok fri lagring.",
-      "http_status": "Tjenesten returnerte HTTP {0}.",
+      "http_status": "Tjenesten svarte med feilkode {0}.",
       "network": "Det kunne ikke opprettes en nettverkstilkobling.",
       "download_failed": "Nedlastingen mislyktes.",
-      "verification_failed": "Verifisering av pakke feilet.",
+      "verification_failed": "Oppdateringsfilen kunne ikke verifiseres.",
       "install_failed": "Installasjonen feilet.",
-      "unknown_daemon": "Den forespurte daemon er ukjent.",
-      "generic": "Se enhetens logger for detaljer."
+      "unknown_daemon": "Den forespurte tjenesten er ukjent.",
+      "generic": "Se enhetens logger for detaljer.",
+      "caller_refused": "OverDrive avviste denne forespørselen fra boten. Start OverDrive på nytt og prøv igjen."
     },
     "router": {
-      "unknown_command": "Ukjent kommando. Bruk /help for tilgjengelige kommandoer."
+      "unknown_command": "Ukjent kommando. Bruk /help for tilgjengelige kommandoer.",
+      "feature_unavailable": "Ukjent kommando, eller bilen svarer ikke akkurat nå. Bruk /help for tilgjengelige kommandoer.",
+      "feature_failed": "Det fungerte ikke. Prøv igjen om et øyeblikk."
     },
     "daemon_names": {
       "camera": "Kamera",
-      "acc_sentry": "ACC Sentry",
-      "sentry": "Sentry",
+      "acc_sentry": "Strømovervåking",
+      "sentry": "Overvåkingstjeneste",
       "telegram": "Telegram",
       "surveillance": "Overvåking",
-      "cloudflare_tunnel": "Skyflare Tunnel",
-      "zrok_tunnel": "Svik tunnel",
-      "tailscale_tunnel": "Skala Tunnnel",
+      "cloudflare_tunnel": "Cloudflare-tunnel",
+      "zrok_tunnel": "Zrok-tunnel",
+      "tailscale_tunnel": "Tailscale-tunnel",
       "wireguard_tunnel": "WireGuard-tunnel",
-      "sing_box": "Enkeltboks"
+      "sing_box": "Sing-Box"
     },
     "buttons": {
       "stop_named": "⛔ Stopp {0}",
-      "start_named": ":check_mark_knapp: Start {0}",
-      "refresh": ":counterclockkloe_arrows_button: Oppdater",
+      "start_named": "✅ Start {0}",
+      "refresh": "🔄 Oppdater",
       "status": "📊 Status",
-      "events": ":video_kamera: Hendelser",
-      "start_surveillance": ":check_mark_knapp: Start overvåking",
-      "stop_surveillance": "⛔ Stop Surveillance",
-      "daemons": "🤖 Daemons",
-      "tunnel_url": "🌐 Tunnel URL",
-      "check_update": "⬆️ Sjekk oppdatering",
-      "backup": "💾 Backup",
+      "events": "📹 Hendelser",
+      "start_surveillance": "✅ Start overvåking",
+      "stop_surveillance": "⛔ Stopp overvåking",
+      "daemons": "🤖 Tjenester",
+      "tunnel_url": "🌐 Tunnel-URL",
+      "check_update": "⬆️ Se etter oppdatering",
+      "backup": "💾 Sikkerhetskopi",
       "stop": "⛔ Stopp",
-      "start": ":check_mark_knapp: Start",
+      "start": "✅ Start",
       "tunnel_switch": "🔁 Bytt til {0}",
       "tunnel_run_both": "➕ Kjør begge"
     },
     "daemons": {
-      "title": "🤖 *Daemons*\n\n"
+      "title": "🤖 *Bakgrunnstjenester*\n\n"
     },
     "url": {
-      "none_running": "⚠️ Ingen tunnel som kjører\n\nStart med:\n`/daemon cloudflared start`\n`/daemon zrok start`\n`/daemon halskala start`",
-      "title": "🌐 *Tunnel URLs*\n\n",
+      "none_running": "⚠️ Ingen tunnel kjører\n\nStart en med:\n`/daemon cloudflared start`\n`/daemon zrok start`\n`/daemon tailscale start`",
+      "title": "🌐 *Tunnel-URL-er*\n\n",
       "resolved_line": "• *{0}:* {1}\n",
-      "pending_line": "• *{0}:* _starting, URL er ikke tilgjengelig ennå_\n",
-      "last_known": "\n_Siste kjent:_ {0}\n",
-      "retry_pending": "\n_Prøv igjen om noen sekunder for å vente URL'er. _",
+      "pending_line": "• *{0}:* _starter, URL er ikke tilgjengelig ennå_\n",
+      "last_known": "\n_Sist kjent:_ {0}\n",
+      "retry_pending": "\n_Prøv igjen om noen sekunder for URL-er som ikke er klare._",
       "error": "⚠️ Feil: {0}"
     },
     "surveillance": {
@@ -260,141 +265,150 @@
       "stopped": "⛔ Overvåking stoppet",
       "stop_failed": "⚠️ Kunne ikke stoppe overvåkingen",
       "status_title": "📊 *Status*\n\n",
-      "status_active": "*Overvåkning:* ✅ Aktiv\n",
-      "status_inactive": "*Undersøkelse:* ⛔ Inaktiv\n",
+      "status_active": "*Overvåking:* ✅ Aktiv\n",
+      "status_inactive": "*Overvåking:* ⛔ Inaktiv\n",
       "temperature": "*Temp:* {0}\n\n",
-      "daemons_heading": "*Daemons:*\n",
-      "daemon_running": ":check_mark_knapp: {0}\n",
-      "no_daemons_running": "_Ingen farvanner kjører_\n",
-      "not_available": "N/A"
+      "daemons_heading": "*Bakgrunnstjenester:*\n",
+      "daemon_running": "✅ {0}\n",
+      "no_daemons_running": "_Ingen bakgrunnstjenester kjører_\n",
+      "not_available": "N/A",
+      "start_deferred": "✅ Overvåking er slått på — den starter når bilen er av"
     },
     "daemon": {
-      "usage": "Bruk: /daemon <name> startcitabstoppstatus\n\nTilgjengelig: {0}",
-      "unknown": "❌ Ukjent informasjon: {0}\n\nTilgjengelig: {1}",
-      "cannot_control_telegram": "⚠️ Telegram daemon kan ikke kontrolleres gjennom Telegram.",
-      "already_running": "Jeg {0} kjører allerede.",
-      "must_start_from_app": "⚠️ {0} må være startet fra app grensesnittet.",
+      "usage": "Bruk: /daemon <name> start|stop|status\n\nTilgjengelig: {0}",
+      "unknown": "❌ Ukjent tjeneste: {0}\n\nTilgjengelig: {1}",
+      "cannot_control_telegram": "⚠️ Telegram-boten kan ikke styres fra Telegram.",
+      "already_running": "ℹ️ {0} kjører allerede.",
+      "must_start_from_app": "⚠️ {0} må startes fra appen.",
       "started": "✅ {0} startet.",
       "start_failed": "⚠️ Kunne ikke starte {0}.",
-      "not_running": "Jeg {0} kjører ikke.",
+      "not_running": "ℹ️ {0} kjører ikke.",
       "status_running": "{0}: ✅ Kjører",
-      "action_usage": "Bruk: /daemon {0} starter stoppstatus",
-      "tunnel_url": "🌐 *Tunnel URL*\n{0}",
-      "tunnel_conflict": "⚠️ {0} kjører allerede.\n\nVil du bytte til {1} (dette stopper {0}), eller kjøre begge tunnelene samtidig?"
+      "action_usage": "Bruk: /daemon {0} start|stop|status",
+      "tunnel_url": "🌐 *Tunnel-URL*\n{0}",
+      "tunnel_conflict": "⚠️ {0} kjører allerede.\n\nVil du bytte til {1} (dette stopper {0}), eller kjøre begge tunnelene samtidig?",
+      "stopped": "⛔ {0} er stoppet.",
+      "stop_failed": "⚠️ Kunne ikke stoppe {0}.",
+      "status_stopped": "{0}: ⛔ Stoppet"
     },
     "events": {
       "download_usage": "⚠️ Bruk: `/download <filename>`\nEksempel: `/download event_20260113_143022.mp4`",
       "directory_missing": "📁 Fant ikke hendelsesmappen",
-      "none_found": "📭 Ingen eventopptak funnet",
-      "none_recent": "📭 Ingen hendelser i de siste {0} timene",
+      "none_found": "📭 Ingen hendelsesopptak funnet",
+      "none_recent": "📭 Ingen hendelser de siste {0} timene",
       "download_button": "{0} {1} ({2})",
       "previous_button": "◀️ Forrige",
       "next_button": "Neste ▶️",
       "legend": "⏺️ Opptak ⚠️ >50 MB 📥 Klar",
-      "invalid_filename": "⚠️ Ugyldig filnavn. Det må matche `event_*.mp4`.",
+      "invalid_filename": "⚠️ Ugyldig filnavn. Det må begynne med `event_` og slutte med `.mp4`.",
       "file_not_found": "❌ Filen ble ikke funnet: `{0}`",
       "recording_in_progress": "⏳ *Opptak pågår*\n\nFil: `{0}`\nNåværende størrelse: {1}\n\nVent 10-15 sekunder og prøv på nytt.",
-      "file_too_large": "❌ *Filen er for stor*\n\nFil: `{0}`\nStørrelse: {1}\nLimit: 50 MB",
+      "file_too_large": "❌ *Filen er for stor*\n\nFil: `{0}`\nStørrelse: {1}\nGrense: 50 MB",
       "uploading": "📤 Laster opp `{0}` ({1})…",
-      "video_caption": ":video_kamera: {0}",
+      "video_caption": "📹 {0}",
       "upload_failed": "❌ Kunne ikke laste opp videoen. Prøv igjen senere.",
       "size_bytes": "{0} B",
       "size_kb": "{0} kB",
-      "size_mb": "{0} MB"
+      "size_mb": "{0} MB",
+      "invalid_hours": "⚠️ Ugyldig antall timer. Bruk: `/events [hours] [page]`\nEksempel: `/events 12 2`",
+      "header": "📹 *Hendelser* ({0}t)",
+      "header_paged": "📹 *Hendelser* ({0}t) {1}/{2}"
     },
     "update": {
-      "checking": ":magnifying_glass_tilted_venstre: Sjekker etter oppdateringer…",
-      "service_unreachable": "⚠️ Kunne ikke nå oppdateringstjenesten.\n\nKameraedemon kjører kanskje ikke. Prøv `/daemon kameraet start`.",
-      "check_failed": "⚠️ Oppdatering mislyktes: {0}",
+      "checking": "🔍 Ser etter oppdateringer…",
+      "service_unreachable": "⚠️ Får ikke kontakt med oppdateringstjenesten.\n\nKameratjenesten kjører kanskje ikke. Prøv `/daemon camera start`.",
+      "check_failed": "⚠️ Kunne ikke se etter oppdateringer: {0}",
       "switch_alpha_all_button": "📚 Bytt til Alpha (alle versjoner)",
-      "up_to_date": "✅ *Opp til dato*\n_OverDrive {0} · Braveheart_",
-      "available": "⬆️ *Oppdatering tilgjengelig* _(Braveheart)_\n\n*Nå:* {0}\n*Latest:* {1}\n\n_Installasjon tar omtrent 2 minutter. Botten vil starte på nytt og sende en ny tunnel-URL når den avslutter._",
-      "available_with_notes": "⬆️ *Oppdatering tilgjengelig* _(Braveheart)_\n\n*Nåværende: * {0}\n*Latest:* {1}\n\n*Slipp notater:*\n{2}\n\n_Installasjon tar omtrent 2 minutter. Botten vil starte på nytt og sende en ny tunnel-URL når den avslutter._",
+      "up_to_date": "✅ *Oppdatert*\n_OverDrive {0} · Braveheart_",
+      "available": "⬆️ *Oppdatering tilgjengelig* _(Braveheart)_\n\n*Nåværende:* {0}\n*Nyeste:* {1}\n\n_Installasjonen tar omtrent 2 minutter. Boten starter på nytt og sender en ny tunnel-URL når den er ferdig._",
+      "available_with_notes": "⬆️ *Oppdatering tilgjengelig* _(Braveheart)_\n\n*Nåværende:* {0}\n*Nyeste:* {1}\n\n*Nytt i versjonen:*\n{2}\n\n_Installasjonen tar omtrent 2 minutter. Boten starter på nytt og sender en ny tunnel-URL når den er ferdig._",
       "install_now_button": "🔄 Installer nå",
       "switch_alpha_button": "📚 Bytt til Alpha",
-      "list_service_unreachable": "⚠️ Kunne ikke liste opp versjoner fordi oppdateringstjenesten er ikke tilgjengelig.",
+      "list_service_unreachable": "⚠️ Kunne ikke vise versjoner fordi oppdateringstjenesten ikke svarer.",
       "list_failed": "⚠️ Kunne ikke vise versjoner: {0}",
-      "no_versions": "i ingen versjoner har blitt publisert ennå.",
+      "no_versions": "ℹ️ Ingen versjoner er publisert ennå.",
       "version_installed_button": "✅ {0} (installert)",
       "version_older_button": "⬇️ {0}",
-      "switch_braveheart_button": "🚀 Bytte til ravehjerte (kun nyeste)",
-      "alpha_list": "📚 *Alpha — velg en versjon*\n_Insted: {0}_\n\n_Nedgrader er tillatt._",
-      "alpha_list_truncated": "📚 *Alpha — velg en versjon*\n_Installert: {0}_\n\n_Viser den nyeste {1} av {2}. Eldre versjoner er fortsatt tilgjengelige på GitHub versjoner._\n_Downgrades er tillatt._",
+      "switch_braveheart_button": "🚀 Bytt til Braveheart (kun nyeste)",
+      "alpha_list": "📚 *Alpha — velg en versjon*\n_Installert: {0}_\n\n_Nedgradering er tillatt._",
+      "alpha_list_truncated": "📚 *Alpha — velg en versjon*\n_Installert: {0}_\n\n_Viser de {1} nyeste av {2}. Eldre versjoner finnes fortsatt på GitHub Releases._\n_Nedgradering er tillatt._",
       "channel_usage": "Bruk: `/update channel alpha` eller `/update channel braveheart`",
-      "channel_service_unreachable": "⚠️ Kunne ikke bytte oppdateringskanalen fordi oppdateringstjenesten er utilgjengelig for øyeblikket.",
+      "channel_service_unreachable": "⚠️ Kunne ikke bytte oppdateringskanal fordi oppdateringstjenesten ikke svarer.",
       "channel_switch_failed": "⚠️ Kunne ikke bytte oppdateringskanal: {0}",
-      "channel_set_braveheart": ":check_mark_knapp: Oppdater kanal satt til *Braveheart (kun nyer)*.\nSend /oppdatering for å fortsette.",
-      "channel_set_alpha": "✅ Oppdater kanal satt til *Alpha (alle versjoner)*.\nSend /update for å fortsette.",
-      "installing": "*Installerer oppdatering…*\n\nDinosaurene stoppes, APK blir installert, og enheten starter på nytt. Denne botten vil bli stille i omtrent 2 minutter. En ny tunnel URL-melding kommer når den er online.",
-      "install_service_unreachable": "⚠️ Kan ikke starte installasjonen fordi kameraet daemon ikke kan nås.",
+      "channel_set_braveheart": "✅ Oppdateringskanalen er satt til *Braveheart (kun nyeste)*.\nSend /update for å fortsette.",
+      "channel_set_alpha": "✅ Oppdateringskanalen er satt til *Alpha (alle versjoner)*.\nSend /update for å fortsette.",
+      "installing": "⏳ *Installerer oppdatering…*\n\nBakgrunnstjenestene i OverDrive stopper, oppdateringen installeres, og OverDrive starter på nytt. Denne boten er stille i omtrent 2 minutter. Du får en ny tunnel-URL når den er tilbake på nett.",
+      "install_service_unreachable": "⚠️ Kunne ikke starte installasjonen fordi kameratjenesten ikke svarer.",
       "install_rejected": "⚠️ Installasjon avvist: {0}",
-      "install_failed": "⚠️ *Overdriv-oppdatering mislyktes*\nEnheten er fortsatt på forrige versjon.\nÅrsak: {0}",
-      "unknown_reason": "ukjent (se vedlikeholdsaggregatet)",
-      "installed": "🔄 *Overdrive oppdatert til {0}*",
-      "installed_new_tunnel": "🔄 *Overdrive oppdatert til {0}*\nNy tunnel URL:\n{1}\n\n_Skyflare-koblingen roterer etter hver install._",
-      "installed_tunnel_online": "🔄 *Overdrive oppdatert til {0}*\ntunnel tilbake på nettet:\n{1}"
+      "install_failed": "⚠️ *Overdrive-oppdateringen mislyktes*\nEnheten har fortsatt den forrige versjonen.\nÅrsak: {0}",
+      "unknown_reason": "ukjent (se bilskjermen)",
+      "installed": "🔄 *Overdrive er oppdatert til {0}*",
+      "installed_new_tunnel": "🔄 *Overdrive er oppdatert til {0}*\nNy tunnel-URL:\n{1}\n\n_Cloudflared-lenken endres etter hver installasjon._",
+      "installed_tunnel_online": "🔄 *Overdrive er oppdatert til {0}*\nTunnelen er på nett igjen:\n{1}"
     },
     "backup": {
-      "restore_unavailable": "I *Gjenoppretting er ikke tilgjengelig via Telegram.\n\nÅpne Overdisk på hovedenheten eller i appen, og gå til *Innstillinger → Sikkerhetskopiering og gjenoppretting* og velg sikkerhetskopifilen. Sikkerhetskopier kan bare gjenopprettes på samme enhet og krever bekreftelse der.",
-      "building_with_trips": "💾 Bygger sikkerhetskopi med innstillinger og reiselogg…",
-      "building_settings": "💾 Bygger innstillinger…",
-      "service_unreachable": "⚠️ Kunne ikke nå backup-tjenesten.\n\nKameraedemon kjører kanskje ikke. Prøv `/daemon kameraet start`.",
+      "restore_unavailable": "ℹ️ *Gjenoppretting er ikke tilgjengelig via Telegram.*\n\nÅpne Overdrive på bilskjermen eller i appen, gå til *Innstillinger → Sikkerhetskopiering og gjenoppretting* og velg sikkerhetskopifilen. Sikkerhetskopier kan bare gjenopprettes på samme enhet og må bekreftes der.",
+      "building_with_trips": "💾 Lager sikkerhetskopi med innstillinger og turhistorikk…",
+      "building_settings": "💾 Lager sikkerhetskopi av innstillingene…",
+      "service_unreachable": "⚠️ Får ikke kontakt med sikkerhetskopitjenesten.\n\nKameratjenesten kjører kanskje ikke. Prøv `/daemon camera start`.",
       "failed": "⚠️ Sikkerhetskopiering mislyktes: {0}",
-      "no_data": "⚠️ Sikkerhetskopien returnerte ingen data.",
+      "no_data": "⚠️ Sikkerhetskopien inneholdt ingen data.",
       "write_failed": "⚠️ Kunne ikke skrive sikkerhetskopifilen: {0}",
-      "document_settings": "💾 Overdisk-innstillinger sikkerhetskopiering\n\n⚠️ Denne filen inneholder legitimasjon og enhetsnøkkelen. Hold det privat. Gjenopprett det på denne samme hodeenheten i Innstillinger → Sikkerhetskopier og gjenopprettet.",
-      "document_settings_version": "💾 Overdriv-innstillinger · {0}\n\n⚠️ Denne filen inneholder legitimasjon og enhetsnøkkelen. Hold det privat. Gjenopprett det på denne samme hodeenheten i Innstillinger → Sikkerhetskopier og gjenopprettet.",
-      "document_with_trips": "💾 Overdrive sikkerhetskopiering (innstillinger + reiselogg: {0})\n\n⚠️ Denne filen inneholder legitimasjon, enhetsnøkkel og posisjonslogg. Hold det privat. Gjenopprett det på denne samme hodeenheten i Innstillinger → Sikkerhetskopier og gjenopprettet.",
-      "document_with_trips_version": "💾 Overdrive sikkerhetskopi (innstillinger + reiselogg: {0}) · {1}\n\n⚠️ Denne filen inneholder legitimasjoner, enhetens nøkkel, og posisjons historikk. Hold det privat. Gjenopprett det på denne samme hodeenheten i Innstillinger → Sikkerhetskopier og gjenopprettet.",
+      "document_settings": "💾 Sikkerhetskopi av Overdrive-innstillinger\n\n⚠️ Denne filen inneholder påloggingsdata og enhetsnøkkelen. Ikke del den. Gjenopprett den på denne samme bilskjermen under Innstillinger → Sikkerhetskopiering og gjenoppretting.",
+      "document_settings_version": "💾 Sikkerhetskopi av Overdrive-innstillinger · {0}\n\n⚠️ Denne filen inneholder påloggingsdata og enhetsnøkkelen. Ikke del den. Gjenopprett den på denne samme bilskjermen under Innstillinger → Sikkerhetskopiering og gjenoppretting.",
+      "document_with_trips": "💾 Overdrive-sikkerhetskopi (innstillinger + turhistorikk: {0})\n\n⚠️ Denne filen inneholder påloggingsdata, enhetsnøkkelen og posisjonshistorikk. Ikke del den. Gjenopprett den på denne samme bilskjermen under Innstillinger → Sikkerhetskopiering og gjenoppretting.",
+      "document_with_trips_version": "💾 Overdrive-sikkerhetskopi (innstillinger + turhistorikk: {0}) · {1}\n\n⚠️ Denne filen inneholder påloggingsdata, enhetsnøkkelen og posisjonshistorikk. Ikke del den. Gjenopprett den på denne samme bilskjermen under Innstillinger → Sikkerhetskopiering og gjenoppretting.",
       "upload_failed": "⚠️ Kunne ikke laste opp sikkerhetskopifilen til Telegram."
     },
     "sendlog": {
-      "choose": "📄 *Send en daemon log*\n\nVelg et daemon eller bruk `/sendlog <name>`:",
-      "unknown_daemon": "❌ Ukjent daemon `{0}`.\nTry: {1}",
-      "uploading": "⏳ Opplasting *{0}* logg…",
-      "service_unreachable": "⚠️ Kunne ikke nå loggtjenesten. Kameraedemon kjører kanskje ikke. Prøv `/daemon kameraet start`.",
+      "choose": "📄 *Send en tjenestelogg*\n\nVelg en tjeneste eller bruk `/sendlog <name>`:",
+      "unknown_daemon": "❌ Ukjent tjeneste `{0}`.\nPrøv: {1}",
+      "uploading": "⏳ Laster opp loggen for *{0}*…",
+      "service_unreachable": "⚠️ Får ikke kontakt med loggtjenesten. Kameratjenesten kjører kanskje ikke. Prøv `/daemon camera start`.",
       "upload_failed": "⚠️ Loggopplasting feilet: {0}",
-      "upload_success": ":check_mark_knapp: *{0}* logg lastet opp.\n\nDel denne koden med oss og inkluder en note som beskriver hva som gikk galt:\n`{1}`\n\nRapporter den på:\n• Discord: {2}\n• GitHub: {3}\n• WhatsApp: {4}\n\n_Secrets ble fjernet før opplasting. Loggen utløper automatisk._"
+      "upload_success": "✅ Loggen for *{0}* er lastet opp.\n\nDel denne koden med oss, og skriv hva som gikk galt:\n`{1}`\n\nMeld fra på:\n• Discord: {2}\n• GitHub: {3}\n• WhatsApp: {4}\n\n_Hemmeligheter ble fjernet før opplasting. Loggen utløper automatisk._"
     },
     "greeting": {
-      "online": "🤖 *Overvåking av botten online*\n\nBot daemon startet og klar.\nBruk /help for tilgjengelige kommandoer."
+      "online": "🤖 *OverDrive-boten er på nett*\n\nBoten er på nett og klar.\nBruk /help for tilgjengelige kommandoer."
     },
     "callback": {
-      "not_authorized": "⚠️ Ikke godkjent",
+      "not_authorized": "⚠️ Ikke autorisert",
       "downloading": "📥 Laster ned…",
-      "processing": ":hourglass_no_done: prosessering…",
-      "unknown_action": "Ukjent handling"
+      "processing": "⏳ Behandler…",
+      "unknown_action": "Ukjent handling",
+      "starting": "⏳ Starter…",
+      "stopping": "⏳ Stopper…"
     },
     "pair": {
-      "no_owner": "⚠️ Ingen eier par. Bruk /pair <PIN> å parre.",
-      "already_paired": "❌ Allerede tilkoblet med en annen eier.",
+      "no_owner": "⚠️ Ingen eier er paret. Bruk /pair <PIN> for å pare.",
+      "already_paired": "❌ Allerede paret med en annen eier.",
       "invalid_format": "❌ Ugyldig PIN-format. Skriv inn den 6-sifrede PIN-koden fra appen.",
-      "no_pin": "❌ Ingen PIN-kode generert. Generer en PIN fra appen først.",
-      "expired": "❌ PIN utløpt. Generer en ny PIN-kode fra appen.",
+      "no_pin": "❌ Ingen PIN er generert. Generer en PIN i appen først.",
+      "expired": "❌ PIN-koden er utløpt. Generer en ny PIN i appen.",
       "invalid": "❌ Ugyldig PIN-kode. Sjekk PIN-koden som vises i appen.",
-      "storage_error": "⚠️ Kan ikke lagre sammenkobling (lagring feil). Prøv /pair på nytt, hvis det ikke fungerer, start appen på nytt.",
-      "success": ":check_mark_knapp: Paired vellykket!\n\nWelcome, {0}!\nBruk /help for å se tilgjengelige kommandoer.",
-      "success_no_name": ":check_mark_knapp: Paired vellykket!\n\nBruk /help for å se tilgjengelige kommandoer."
+      "storage_error": "⚠️ Paringen kunne ikke lagres (lagringsfeil). Prøv /pair på nytt; hvis det fortsatt ikke fungerer, start appen på nytt.",
+      "success": "✅ Paringen er fullført!\n\nVelkommen, {0}!\nBruk /help for å se tilgjengelige kommandoer.",
+      "success_no_name": "✅ Paringen er fullført!\n\nBruk /help for å se tilgjengelige kommandoer."
     },
     "tunnel": {
-      "notification_url": "🌐 *Tunnel URL*\n{0}",
-      "notification_url_changed": "🔄 *Tunnel URL endret*\n{0}"
+      "notification_url": "🌐 *Tunnel-URL*\n{0}",
+      "notification_url_changed": "🔄 *Ny tunnel-URL*\n{0}"
     },
     "critical": {
       "type": {
-        "low_battery": ":batteri: Lavt batterinivå",
-        "storage_full": "💾 Full lagring",
-        "daemon_crash": "⚠️ Daemon krasjet",
+        "low_battery": "🔋 Lavt batterinivå",
+        "storage_full": "💾 Lagringen er full",
+        "daemon_crash": "⚠️ En bakgrunnstjeneste krasjet",
         "system_error": "❌ Systemfeil",
-        "system_reboot": "🔄 System reboot",
+        "system_reboot": "🔄 Systemet starter på nytt",
         "unknown": "❓ Ukjent kritisk hendelse"
       },
-      "message": "⚠️ *Kritisk varsler*\n{0}",
-      "message_with_details": "⚠️ *Kritisk varsler*\n{0}\n{1}"
+      "message": "⚠️ *Kritisk varsel*\n{0}",
+      "message_with_details": "⚠️ *Kritisk varsel*\n{0}\n{1}"
     },
     "motion": {
       "tier": {
-        "critical": "KLISTRELSE",
+        "critical": "KRITISK",
         "alert": "Varsel"
       },
       "actor": {
@@ -406,25 +420,26 @@
       },
       "camera": {
         "front": "foran",
-        "right": "høyre",
-        "rear": "bakre",
-        "left": "venstre"
+        "right": "til høyre",
+        "rear": "bak",
+        "left": "til venstre"
       },
       "title": {
-        "tier_actor_camera": "{0} *{1} · {2} ved {3}*",
-        "tier_actor": "{0} *{1} · {2}",
-        "tier_camera": "{0} *{1} ved {2}",
+        "tier_actor_camera": "{0} *{1} · {2} {3}*",
+        "tier_actor": "{0} *{1} · {2}*",
+        "tier_camera": "{0} *{1} · {2}*",
         "tier": "{0} *{1}*",
-        "actor_camera": "{0} *{1} ved {2}",
+        "actor_camera": "{0} *{1} {2}*",
         "actor": "{0} *{1}*",
-        "camera": "{0} *Bevegelse ved {1}*",
-        "detected": "{0} *Bevegelse oppdaget*"
+        "camera": "{0} *Bevegelse {1}*",
+        "detected": "{0} *Bevegelse oppdaget*",
+        "impact": "{0} *Støt mens bilen sto parkert*"
       },
       "proximity": {
-        "very_close": "Veldig lukk",
-        "close": "Lukk",
-        "mid": "utenfor rekkevidde",
-        "far": "Fjern"
+        "very_close": "Svært nær",
+        "close": "Nær",
+        "mid": "Middels avstand",
+        "far": "Langt unna"
       },
       "count": {
         "person_one": "{0} person",
@@ -438,31 +453,85 @@
       },
       "recording_in_progress": "_Opptak pågår_",
       "detected_at": "🕒 _Oppdaget {0}_",
-      "cleared_no_event": "✅ Bevegelse fjernet - ingen hendelse tatt opp (filtrert som en ikke-skuespiller falsk varsel)."
+      "cleared_no_event": "✅ Bevegelsen er borte — ingen hendelse ble lagret (filtrert ut som falsk alarm: ingen ekte person, kjøretøy, sykkel eller dyr ble fulgt).",
+      "body": {
+        "impact": "Et støt eller dunk ble registrert — trykk for å se"
+      }
     },
     "media": {
-      "video_too_large": "📹 *Klipp for stort til å sende*\n`{0}` ({1} MB)\nSe den på enheten — den overskrider 50 MB Telegram-grensen.",
-      "document_too_large": "📄 *Fil for stor til å sende*\n`{0}` ({1} MB) - den overskrider 50 MB Telegram-grensen."
+      "video_too_large": "📹 *Klippet er for stort til å sendes*\n`{0}` ({1} MB)\nSe det på enheten — det er over Telegram-grensen på 50 MB.",
+      "document_too_large": "📄 *Filen er for stor til å sendes*\n`{0}` ({1} MB) — den er over Telegram-grensen på 50 MB."
     },
     "legacy": {
       "connectivity": {
-        "connected": ":antenna_barer: Tilkoblet via {0}",
-        "disconnected": "📵 Frakoblet fra {0}"
+        "connected": "📶 Tilkoblet via {0}",
+        "disconnected": "📵 Koblet fra {0}"
       },
       "motion": {
         "detected_actor": "🚨 {0} oppdaget ({1}%)",
         "detected": "👁️ Bevegelse oppdaget"
       },
       "tunnel": {
-        "connected": "🌐 Tunnelen koblet til:\n{0}",
-        "changed": ":counterclockkloe_arrows_button: Tunnel URL endret:\n{0}"
+        "connected": "🌐 Tunnelen er tilkoblet:\n{0}",
+        "changed": "🔄 Ny tunnel-URL:\n{0}"
       },
       "video": {
         "saved_with_detection": "🎬 Opptak lagret ({0} oppdaget) - {1}s",
         "saved": "🎬 Opptak lagret - {0}s"
       },
       "critical_with_details": "{0}: {1}"
-    }
+    },
+    "help": {
+      "text": "📖 *Kommandoer*\n_OverDrive {0}_\n\n*Overvåking*\n`/start` - Start overvåking\n`/stop` - Stopp overvåking\n`/status` - Systemstatus\n\n*Hendelser*\n`/events [hours] [page]` - Vis opptak\n`/download <file>` - Last ned video\n\n*Bakgrunnstjenester*\n`/daemons` - Vis bakgrunnstjenester\n`/daemon <name> start|stop`\n\n*Servicemodus*\n`/service status|on [days]|off` - Verkstedbesøk\n\n*System*\n`/url` - Tunnel-URL\n`/update` - Se etter appoppdatering\n`/backup` - Sikkerhetskopi av innstillingene\n`/backup trips` - Sikkerhetskopi med turhistorikk\n`/where` - Hvor parkerte jeg?\n`/help` - Denne meldingen"
+    },
+    "parking": {
+      "where": {
+        "unavailable": "⚠️ Får ikke kontakt med kameratjenesten. Prøv `/daemon camera start`.",
+        "disabled": "🅿️ Parkeringsintelligens er av. Slå den på under Parkering → Innstillinger.",
+        "none": "🅿️ Ingen parkering er registrert ennå.",
+        "title_open": "🅿️ *Bilen din er parkert*",
+        "title_last": "🅿️ *Siste parkering*",
+        "parked_for": "Parkert i {0}",
+        "was_away": "Du var borte i {0}",
+        "counts": "{0} overvåkingshendelser · {1} kjøretøy rundt deg",
+        "gps_fresh": "Posisjonen var oppdatert da du parkerte",
+        "gps_recent": "Posisjonen var noen minutter gammel da du parkerte",
+        "gps_stale": "Posisjonen kan være gammel — trolig et innendørs parkeringsanlegg; nålen viser inngangen",
+        "gps_unknown": "Ikke noe GPS-signal"
+      }
+    },
+    "service_help": "🔧 *Servicemodus*\n`/service status` - Hva servicemodus gjør nå\n`/service on [days]` - Start et besøk med valgene som er lagret på siden Servicemodus, i 1 til 30 dager (7 hvis du ikke skriver noe)\n`/service off` - Avslutt besøket og sett alt tilbake",
+    "service_usage": "Send `/service on [days]` for å starte et besøk, eller `/service off` for å avslutte det.",
+    "service_state_off": "🔧 *Servicemodus er av.*",
+    "service_state_on": "🔧 *Servicemodus er på* til {0}.",
+    "service_state_on_hidden": "🔧 *Servicemodus er på* til {0}. OverDrive er skjult i bilen.",
+    "service_state_restoring": "🔧 *Servicemodus avsluttes.* Setter alt tilbake…",
+    "service_icon_hidden": "OverDrive-ikonet: skjult (kontrollert).",
+    "service_icon_pending": "OverDrive-ikonet: ikke skjult ennå, prøver igjen.",
+    "service_apps": "Skjulte apper: {0}",
+    "service_features": "Funksjoner på pause: {0}",
+    "service_error": "Siste problem: {0}",
+    "service_already_off": "Servicemodus er allerede av.",
+    "service_ending": "⏳ Avslutter servicemodus… Send `/service status` for å se når alt er på plass igjen.",
+    "service_days_invalid": "Antall dager må være et helt tall fra {0} til {1}.",
+    "service_already_on": "Servicemodus er allerede på. Send `/service off` for å avslutte den.",
+    "service_still_restoring": "Det forrige besøket holder fortsatt på å sette ting tilbake. Prøv igjen om et minutt.",
+    "service_nothing_set": "Ingenting er satt opp for et besøk ennå. Skjul OverDrive eller velg apper på siden Servicemodus først.",
+    "service_started": "✅ *Servicemodus er på* til {0}.",
+    "service_started_hidden": "✅ *Servicemodus er på* til {0}. OverDrive er skjult i bilen.",
+    "service_starting": "⏳ Starter servicemodus… Send `/service status` om et minutt for å sjekke.",
+    "service_start_failed": "❌ Servicemodus startet ikke: {0}",
+    "service_failed": "❌ Det fungerte ikke: {0}",
+    "service_icon_back": "OverDrive-ikonet: tilbake.",
+    "service_icon_not_back": "OverDrive-ikonet: ikke tilbake ennå, prøver igjen.",
+    "service_home_byd": "Startskjerm: BYDs egen.",
+    "service_home_handing": "Startskjerm: OverDrive Launcher, ikke overlevert ennå, prøver igjen.",
+    "service_home_kept": "Startskjerm: OverDrive Launcher. Bilen har ingen annen startskjerm, så den blir værende under besøket.",
+    "service_home_restoring": "Startskjerm: OverDrive Launcher er på vei tilbake, prøver igjen.",
+    "service_cluster_stock": "Instrumentpanel: BYDs eget.",
+    "service_cluster_overdrive": "Instrumentpanel: fra OverDrive, lukkes fortsatt.",
+    "service_home_deferred": "Startskjerm: OverDrive Launcher er av. Den kommer tilbake når du slår den på igjen.",
+    "service_home_launcher": "Startskjerm: OverDrive Launcher."
   },
   "vehicle_control": {
     "blocked_driving": "Denne handlingen er ikke tilgjengelig mens kjøretøyet er i bevegelse",
