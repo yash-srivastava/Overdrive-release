@@ -9,6 +9,7 @@ import android.os.SystemClock;
 import androidx.annotation.Nullable;
 
 import com.overdrive.app.camera.PanoramicCameraGpu;
+import com.overdrive.app.config.ServiceModeFeatureGate;
 import com.overdrive.app.config.ServiceVisit;
 import com.overdrive.app.daemon.CameraDaemon;
 import com.overdrive.app.daemon.DaemonThreads;
@@ -55,6 +56,7 @@ public final class ReverseRearView {
     // The rear view's thread only.
     private final ReverseRearViewRules rules = new ReverseRearViewRules();
     private ReverseRearViewConfig config = ReverseRearViewConfig.parse(null);
+    private boolean featureEnabled;
     private boolean accOn;
     @Nullable private PanoramicCameraGpu seenCamera;
     private long cameraSince;
@@ -83,7 +85,8 @@ public final class ReverseRearView {
     public static synchronized void sync() {
         try {
             if (instance == null) {
-                if (!isSupported() || !ReverseRearViewConfig.load().enabled) return;
+                if (!isSupported() || !ReverseRearViewConfig.load().enabled
+                        || ServiceModeFeatureGate.isPaused("rear_view")) return;
                 HandlerThread t = DaemonThreads.handlerThread("ReverseRearView", DaemonThreads.Work.CONTROL);
                 t.start();
                 ReverseRearView v = new ReverseRearView(new Handler(t.getLooper()));
@@ -139,8 +142,10 @@ public final class ReverseRearView {
 
     private void reload() {
         config = ReverseRearViewConfig.load();
-        if (!config.enabled) {
-            hide("turned off");
+        boolean paused = ServiceModeFeatureGate.isPaused("rear_view");
+        featureEnabled = config.enabled && !paused;
+        if (!featureEnabled) {
+            hide(paused ? "paused by Service Mode" : "turned off");
             releaseLane();
         } else if (shown) {
             place();
@@ -172,13 +177,13 @@ public final class ReverseRearView {
         else if (!show && shown) hide(describe(v));
         else if (v != last && rules.inR()) log.debug("Rear view in reverse: " + describe(v));
         last = v;
-        demandFrames(config.enabled && rules.wantsFrames());
-        if (rules.inR() && config.enabled) handler.postDelayed(tick, TICK_MS);
+        demandFrames(featureEnabled && rules.wantsFrames());
+        if (rules.inR() && featureEnabled) handler.postDelayed(tick, TICK_MS);
     }
 
     private ReverseRearViewRules.Look look() {
         ReverseRearViewRules.Look l = new ReverseRearViewRules.Look();
-        l.on = config.enabled && accOn && !ServiceVisit.isHidden();
+        l.on = featureEnabled && accOn && !ServiceVisit.isHidden();
         l.bydSince = ReversePriority.cameraViewSince();
         GpuSurveillancePipeline p = CameraDaemon.getGpuPipeline();
         l.covered = p != null && p.isHeadUnitCardVisible();
@@ -255,12 +260,12 @@ public final class ReverseRearView {
 
     private void prepareIn(long ms) {
         handler.removeCallbacks(prepare);
-        if (config.enabled && accOn) handler.postDelayed(prepare, ms);
+        if (featureEnabled && accOn) handler.postDelayed(prepare, ms);
     }
 
     /** Builds the layer once the camera has settled; never while the car is in R. */
     private void prepare() {
-        if (!config.enabled || !accOn || rules.inR()) return;
+        if (!featureEnabled || !accOn || rules.inR()) return;
         GpuSurveillancePipeline p = CameraDaemon.getGpuPipeline();
         PanoramicCameraGpu camera = p != null && p.isRunning() ? p.getCamera() : null;
         long now = SystemClock.uptimeMillis();

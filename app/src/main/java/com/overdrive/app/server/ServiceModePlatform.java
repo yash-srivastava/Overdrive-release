@@ -125,7 +125,7 @@ interface ServiceModePlatform {
     /** Replaces the saved config section [name]; false when it could not be saved. */
     boolean writeSection(String name, JSONObject value);
 
-    /** Live services follow a pause changing (proximity, roadsense, widgets, dashcam). */
+    /** Live services follow a pause changing (proximity, roadsense, rear view, widgets, dashcam). */
     void featurePauseChanged(String feature);
 
     /** Automations' runtime Service Mode gate. */
@@ -483,6 +483,8 @@ interface ServiceModePlatform {
             } else if ("roadsense".equals(feature)) {
                 com.overdrive.app.roadsense.RoadSenseController controller = CameraDaemon.getRoadSense();
                 if (controller != null) controller.onServiceModeChanged();
+            } else if ("rear_view".equals(feature)) {
+                com.overdrive.app.camera.rearview.ReverseRearView.sync();
             } else if ("widgets".equals(feature)) {
                 if (CameraDaemon.getAppContext() != null) {
                     Thread sync = new Thread(GlassWidgetsApiHandler::sync, "service-mode-widgets");
