@@ -25926,8 +25926,21 @@ public class BydDataCollector {
 
     /** Traffic Sign Recognition on/off — reflection setSLAState (on=1/off=0). */
     public boolean setTrafficSignRecognition(boolean enabled) {
-        return setAdasReflection("setSLAState", enabled ? 1 : 0,
+        boolean took = setAdasReflection("setSLAState", enabled ? 1 : 0,
                 () -> ControlStates.onOff(adasGetter("getSLAState")));
+        if (!isDiLink5Vehicle()) {
+            logger.info("Traffic sign recognition: the car reports fitted=" + adasHasFeature("TrafficSignRecognition"));
+        }
+        return took;
+    }
+
+    /** What the ADAS device answers for {@code feature} (1 fitted, 0 not), or null when it can't say. For logs only. */
+    private Object adasHasFeature(String feature) {
+        try {
+            return adasDevice.getClass().getMethod("hasFeature", String.class).invoke(adasDevice, feature);
+        } catch (Throwable unavailable) {
+            return null;
+        }
     }
 
     /** Rear Cross Traffic Alert on/off (RCTA id, on=1/off=0). */
