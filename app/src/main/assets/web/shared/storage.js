@@ -155,7 +155,7 @@ BYD.storagePage = {
         return next;
     },
 
-    async _postJson(url, body) {
+    async _postJson(url, body, onError) {
         return this._enqueueWrite(async () => {
             try {
                 const resp = await fetch(url, {
@@ -165,11 +165,14 @@ BYD.storagePage = {
                 });
                 const data = await resp.json();
                 if (!resp.ok || !data || data.success !== true) {
-                    throw new Error(data && data.error ? data.error : 'Request rejected');
+                    const error = new Error(data && data.error ? data.error : 'Request rejected');
+                    error.fromCar = !!(data && data.error);
+                    throw error;
                 }
                 return data;
             } catch (e) {
                 console.warn('Storage settings POST failed (' + url + '):', e);
+                if (onError) onError(e);
                 return null;
             }
         });
@@ -243,7 +246,7 @@ BYD.storagePage = {
     /** Edits wait for hydration and for any Apply in flight (snap back to the model). */
     _editable(source) {
         if (!this._hydrated || !this._loaded[source]) return false;
-        if (this._applying) {
+        if (this._applying || this._simpleBusy) {
             this.renderAll();
             return false;
         }
@@ -254,8 +257,11 @@ BYD.storagePage = {
         const dirty = this._anyDirty();
         const btn = this._el('btnApply');
         if (btn) {
-            btn.disabled = !dirty || this._applying;
+            btn.disabled = !dirty || this._applying || this._simpleBusy;
             btn.classList.toggle('has-changes', dirty);
+            // The new interface shows the bar only then.
+            if (btn.parentNode && btn.parentNode.classList) btn.parentNode.classList.toggle('has-changes', dirty);
+            if (document.body) document.body.classList.toggle('st-unsaved', dirty);
         }
         const markers = {
             storageUnsaved: 'surveillance',
@@ -282,6 +288,11 @@ BYD.storagePage = {
         if (!this._reconnectBound && window.BYD && BYD.offline && typeof BYD.offline.onReconnect === 'function') {
             this._reconnectBound = true;
             BYD.offline.onReconnect(() => this._refreshAfterReconnect());
+        }
+        // The interface mode can land after the first reads, which then asked for no sizes per place.
+        if (!this._uiModeBound && this._el('stSimple')) {
+            this._uiModeBound = true;
+            window.addEventListener('od:ui-mode', () => { this.loadStorageStats(); this.markChanged(); this.renderSimple(); });
         }
         // Usage figures can lag while the recordings index warms up; they paint
         // when they land and don't hold the editable controls.
@@ -353,14 +364,30 @@ BYD.storagePage = {
             this.loadStorageStats(true);
         }
         if (this._cdrVisible()) this.loadCdrConfig(true);
+        // The state line of the new interface says where a parked Sentry saves.
+        if (this._simpleOn()) this.loadKeepUsbPower();
+    },
+
+    /** The new interface's block is on screen. */
+    _simpleOn() {
+        return !!this._el('stSimple') && document.documentElement.hasAttribute('data-od-ui');
     },
 
     loadStorageSettings(fromTick) {
-        return this._read('settings', '/api/settings/storage', this._applySettingsPayload, fromTick);
+        return this._read('settings', '/api/settings/storage', this._applySettingsPayload, fromTick).then(ok => {
+            if (!ok && !this._loaded.settings) {
+                this._settingsFailed = true;
+                this.renderSimple();
+            }
+            return ok;
+        });
     },
 
     _applySettingsPayload(data, version) {
-        if (!data || !data.success) return false;
+        if (!data || !data.success) {
+            this._settingsError = (data && data.code !== 'car_unreachable' && data.error) || '';
+            return false;
+        }
         for (const section of ['surveillance', 'recordings']) {
             if (this._canAdopt(section, version)) {
                 const [typeKey, limitKey] = this._fields[section];
@@ -442,12 +469,18 @@ BYD.storagePage = {
     _applySurvConfig(data) {
         if (!data || !data.success || !data.config) return false;
         this.keepUsbPowerOnAccOff = data.config.keepUsbPowerOnAccOff !== false;
+        this._usbPowerKnown = true;
+        this._sentryParks = data.config.enabled !== false && data.config.operatingMode !== 'onOnly';
+        this._wakeOnly = data.config.keepUsbPowerControl === 'android_wake_only';
         this.renderSurveillance();
+        this.renderSimple();
         return true;
     },
 
     loadStorageStats(fromTick) {
-        return this._read('stats', '/api/recordings/stats', this._applyStats, fromTick);
+        // Sizes per place only for the bar of the new interface.
+        const url = '/api/recordings/stats' + (this._simpleOn() ? '?volumes=1' : '');
+        return this._read('stats', url, this._applyStats, fromTick);
     },
 
     _applyStats(data) {
@@ -463,6 +496,7 @@ BYD.storagePage = {
             }
             this._warmingPollAttempt = 0;
             this.stats = null;
+            this.renderSimple();
             ['survStorageUsed', 'survStorageLimit', 'storageUsed', 'storageLimit'].forEach(id => this._setText(id, '--'));
             this._setFill('survStorageFill', 0);
             this._setFill('storageFill', 0);
@@ -484,10 +518,12 @@ BYD.storagePage = {
                 : (sentry.bytesFormatted || data.sentrySizeFormatted || this.formatSize(0)),
             // The recordings quota holds cam_*/dvr_* + replay_* + proximity_*,
             // matching the server-side reaper.
+            byVolume: data.byVolume || null,
             recBytes: (normal.bytes || 0) + (replay.bytes || 0) + (proximity.bytes || 0),
             warming: (data.indexState && data.indexState.warming) ? data.indexState : null
         };
         this.renderUsage();
+        this.renderSimple();
         // Index still building: one self-refresh timer with backoff (2s → 10s cap).
         if (this._warmingPollTimer) {
             clearTimeout(this._warmingPollTimer);
@@ -517,6 +553,7 @@ BYD.storagePage = {
         this.renderUsage();
         this.updateCdrVisibility();
         this.markChanged();
+        this.renderSimple();
     },
 
     /** Summary tile: free / total per volume. */
@@ -799,6 +836,389 @@ BYD.storagePage = {
         BYD.storageBudget.render(target[0], this.budget, target[1], c[keys[1]], type);
     },
 
+    // ==================== New interface (#1944): one state line, two choices, one switch ====================
+    // Shows `saved` (what the car confirmed), never the staged edits of the advanced cards.
+
+    /** Where the new videos go, and whether the parked USB power keeps Sentry off the card. */
+    _simplePlaces() {
+        const s = this.saved;
+        const rec = s.recordingsStorageType, surv = s.surveillanceStorageType;
+        const recNow = this.recInfo.activeType || rec, survNow = this.survInfo.activeType || surv;
+        const blocked = this.keepUsbPowerOnAccOff === false;
+        return {
+            rec: rec, surv: surv, recNow: recNow, survNow: survNow, blocked: blocked,
+            // Sentry can only save in the car then, whatever is set: the recordings' place is the choice.
+            choice: rec === surv || (blocked && rec !== 'INTERNAL') ? rec : '',
+            recLost: rec !== 'INTERNAL' && recNow === 'INTERNAL',
+            survLost: surv !== 'INTERNAL' && survNow === 'INTERNAL'
+        };
+    },
+
+    _simpleVolume(type) {
+        const v = this.volumes;
+        if (type === 'SD_CARD') return { there: v.sdCardAvailable, free: v.sdCardFreeSpace, total: v.sdCardTotalSpace };
+        if (type === 'USB') return { there: v.usbAvailable, free: v.usbFreeSpace, total: v.usbTotalSpace };
+        return { there: true, free: v.internalFreeSpace, total: v.internalTotalSpace };
+    },
+
+    /** "storage.simple_<key>_car|sd|usb": whole sentences, so each language can decline the place. */
+    _simplePlaceText(key, type, vars) {
+        return this._tr('storage.simple_' + key + '_' + (type === 'SD_CARD' ? 'sd' : (type === 'USB' ? 'usb' : 'car')), vars);
+    },
+
+    /** Nothing can be saved there: the place is full and so is the car, where videos would go instead. */
+    _simpleFull(type) {
+        const MB = 1024 * 1024, car = this._simpleVolume('INTERNAL'), at = this._simpleVolume(type);
+        return car.total > 0 && car.free < 512 * MB && (type === 'INTERNAL' || (at.total > 0 && at.free < 200 * MB));
+    },
+
+    /** { title, text, fault, button: [label, action], strip }: the first that applies. */
+    _simpleState() {
+        const t = (key, vars) => this._tr('storage.simple_' + key, vars);
+        if (this._sdFormatPolling) return { title: t('formatting'), text: '' };
+        if (!this._loaded.settings) {
+            return this._settingsFailed
+                ? { title: t('unreachable'), text: this._settingsError || '', fault: true, strip: t('nothing_changed'),
+                    button: [this._tr('common.retry'), () => this._simpleRetry()] }
+                : { title: t('checking'), text: '' };
+        }
+        const p = this._simplePlaces();
+        // "videos", "drive recordings" or "Sentry videos", whichever is concerned.
+        const who = (rec, surv) => (rec && surv ? 'all' : (rec ? 'rec' : 'surv'));
+        const recFull = this._simpleFull(p.recNow), survFull = this._simpleFull(p.survNow);
+        const lost = p.recLost ? p.rec : (p.survLost && !p.blocked ? p.surv : null);
+        if (lost) {
+            const both = who(p.recLost, p.survLost);
+            return {
+                title: both === 'all' && p.rec !== p.surv ? t('missing_both') : this._simplePlaceText(this._simpleVolume(lost).there ? 'cannot_save' : 'missing', lost), fault: true,
+                text: this._simpleFull('INTERNAL') ? t('not_saved_' + both) : t('in_car_' + both)
+            };
+        }
+        if (recFull || survFull) {
+            return { title: this._simplePlaceText('full', recFull ? p.recNow : p.survNow), text: t('not_saved_' + who(recFull, survFull)), fault: true };
+        }
+        if (!this._usbPowerKnown && p.surv !== 'INTERNAL') return { title: t('checking'), text: '' };
+        if (p.blocked && p.rec !== 'INTERNAL' && this._sentryParks) {
+            const name = this._tr(this._wakeOnly ? 'surveillance.keep_usb_wake_name' : 'surveillance.keep_usb_power');
+            return {
+                title: t('parked'), text: this._simplePlaceText('drives', p.rec), strip: t('setting_off', { name: name }),
+                button: [t('open_sentry'), () => {
+                    if (this._anyDirty()) this._toast(t('apply_first'), 'warning');
+                    else window.location.href = 'surveillance.html';
+                }]
+            };
+        }
+        // Without that power, a parked Sentry saves in the car whatever is chosen.
+        const sentry = p.blocked && this._sentryParks ? 'INTERNAL' : (p.blocked && p.choice ? p.rec : p.surv);
+        if (p.rec !== sentry) {
+            return { title: t('two_places'), text: t('two_places_text', { sentry: this._simplePlaceText('name', sentry), recordings: this._simplePlaceText('name', p.rec) }) };
+        }
+        const at = this._simpleVolume(p.rec);
+        return {
+            title: this._simplePlaceText('new', p.rec), ok: true,
+            text: at.total > 0 ? this._tr('recording.size_free', { size: this.formatSize(at.free) }) : ''
+        };
+    },
+
+    /** Bytes the videos can take in the car: what is free, and what they hold there already. */
+    _carRoom() {
+        const mine = (this.stats && this.stats.byVolume && this.stats.byVolume.INTERNAL) || {};
+        return Object.keys(mine).reduce((sum, key) => sum + mine[key], this.volumes.internalFreeSpace);
+    },
+
+    /**
+     * Sizes that follow the card in the slot: a quarter, half, or Full (No Limit: the oldest go when it is nearly
+     * full). The car's own storage also holds the apps: smaller shares, only what fits, and no Full to pick.
+     */
+    _simpleSizes(type) {
+        const at = this._simpleVolume(type), car = type === 'INTERNAL', s = this.saved;
+        const room = car ? this._carRoom() : Infinity;
+        const sizes = [];
+        (car ? [8, 4] : [4, 2]).forEach(share => {
+            const gb = Math.round(at.total / share / 1000000000);
+            // Half for Sentry, half for the drive recordings (two limits on the server).
+            // The server counts a limit in MiB.
+            if (gb >= 1 && gb * 1000 * 1048576 <= room && sizes.indexOf(gb * 500) < 0) sizes.push(gb * 500);
+        });
+        if (!sizes.length) return [];
+        if (!car || (s.recordingsLimitMb === 0 && s.surveillanceLimitMb === 0)) sizes.push(0);
+        return sizes;
+    },
+
+    renderSimple() {
+        if (!this._el('stSimple')) return;
+        const state = this._simpleState(), show = (id, on) => { this._el(id).hidden = !on; };
+        this._setText('stSimpleTitle', state.title);
+        this._setText('stSimpleText', state.text);
+        this._el('stSimpleDash').classList.toggle('is-on', !!(state.ok || state.fault || state.strip));
+        this._el('stSimpleDash').classList.toggle('is-fault', !!state.fault);
+        show('stSimpleFix', !!state.strip);
+        this._setText('stSimpleFixText', state.strip || '');
+        if (state.button) this._setText('stSimpleFixBtn', state.button[0]);
+        this._simpleAction = state.button ? state.button[1] : null;
+
+        const ready = this._loaded.settings && !this._sdFormatPolling;
+        const locked = !ready || !this._hydrated || this._simpleBusy || this._applying;
+        const p = this._simplePlaces(), v = this.volumes, s = this.saved;
+        const uses = type => p.rec === type || p.surv === type;
+        const sd = v.sdCardAvailable || uses('SD_CARD'), usb = v.usbAvailable || uses('USB');
+        const radio = (id, on, off) => {
+            const input = this._el(id);
+            input.checked = on;
+            input.disabled = !!(locked || off);
+        };
+        const place = ready && (sd || usb);
+        show('stSimplePlace', place);
+        if (place) {
+            show('stSimpleSd', sd);
+            show('stSimpleUsb', usb);
+            radio('stSimplePlaceCar', p.choice === 'INTERNAL');
+            // Without its power setting the page can't say what Sentry would do there.
+            radio('stSimplePlaceSd', p.choice === 'SD_CARD', !v.sdCardAvailable || !this._usbPowerKnown);
+            radio('stSimplePlaceUsb', p.choice === 'USB', !v.usbAvailable || !this._usbPowerKnown);
+            this._setText('stSimplePlaceText', p.choice ? '' : this._tr('storage.simple_pick_one'));
+        }
+
+        // One size for both needs one place that works.
+        const sizes = ready && p.rec === p.surv && !p.recLost && !p.survLost ? this._simpleSizes(p.rec) : [];
+        show('stSimpleSize', sizes.length > 1);
+        if (sizes.length > 1) {
+            const same = s.recordingsLimitMb === s.surveillanceLimitMb;
+            for (let i = 0; i < 3; i++) {
+                show('stSimpleSizeOpt' + i, i < sizes.length);
+                if (i >= sizes.length) continue;
+                radio('stSimpleSize' + i, same && s.recordingsLimitMb === sizes[i]);
+                this._setText('stSimpleSizeName' + i, sizes[i] ? this._fmtMb(sizes[i] * 2) : this._tr('storage.simple_full'));
+            }
+            const custom = !(same && sizes.indexOf(s.recordingsLimitMb) >= 0) && s.recordingsLimitMb > 0 && s.surveillanceLimitMb > 0;
+            this._setText('stSimpleSizeText', (custom ? this._tr('storage.simple_size_now', { size: this._fmtMb(Math.min(s.recordingsLimitMb + s.surveillanceLimitMb, Math.floor(this._simpleVolume(p.rec).total / 1000000))) }) + ' ' : '')
+                + this._tr('storage.simple_size_text'));
+        }
+
+        const cdr = this.cdrConfig, info = this.cdrInfo;
+        const cam = ready && v.sdCardAvailable && this._cdrVisible() && !!info
+            && (cdr.enabled || info.bytes > 0 || document.documentElement.getAttribute('data-od-ui') === 'advanced');
+        show('stSimpleCam', cam);
+        if (cam) {
+            radio('stSimpleCamOn', cdr.enabled, !this._cdrReady || this._cdrTogglePending || this._cdrCleanupPending
+                || this._cdrWritesPending > 0 || !!this._cdrSaveTimer);
+            if (this._cdrTogglePending) this._el('stSimpleCamOn').checked = this._el('cdrCleanupEnabled').checked;
+            this._setText('stSimpleCamText', cdr.protectedHours > 0
+                ? this._tr('storage.simple_cam_text', { hours: cdr.protectedHours }) : this._tr('storage.simple_cam_text_all'));
+        }
+        show('stSimpleRows', place || sizes.length > 1 || cam);
+        this._renderSimpleMap(state.ok || state.strip ? p : null);
+        this._reportCustom();
+    },
+
+    /** What takes the space where the drive recordings go. Hidden until every part of it is known. */
+    _renderSimpleMap(p) {
+        const type = p && p.recNow, at = type && this._simpleVolume(type), stats = this.stats;
+        const known = !!(this._loaded.settings && at && at.total > 0 && stats && stats.byVolume && !stats.warming
+            && (type !== 'SD_CARD' || this.cdrInfo));
+        this._el('stSimpleMap').hidden = !known;
+        if (!known) return;
+        const by = stats.byVolume[type] || {};
+        const parts = {
+            Sentry: by.sentry || 0,
+            Rec: (by.normal || 0) + (by.oemDashcam || 0) + (by.replay || 0) + (by.proximity || 0),
+            Cam: type === 'SD_CARD' ? this.cdrInfo.bytes : 0
+        };
+        parts.Other = Math.max(0, at.total - at.free - parts.Sentry - parts.Rec - parts.Cam);
+        Object.keys(parts).forEach(name => {
+            this._setFill('stMap' + name, Math.min(100, parts[name] * 100 / at.total));
+            this._el('stMapKey' + name).hidden = !(parts[name] > 0);
+            this._setText('stMapSize' + name, this.formatSize(parts[name]));
+        });
+    },
+
+    /** "Custom settings active": what Simple has no control for and differs from a fresh install. */
+    _reportCustom() {
+        const shell = window.OverdriveAppShell;
+        if (!shell || !shell.setCustomized || !this._loaded.settings || !this._loaded.trips) return;
+        const s = this.saved, cdr = this.cdrConfig, cam = this._cdrVisible() && this._cdrReady;
+        const restart = this._el('sdRestartEnabled');
+        shell.setCustomized('storage', [
+            [s.tripsStorageType !== 'INTERNAL', 'tripStorageTypeBtns'],
+            [s.tripsLimitMb !== 500, 'storageLimitSlider'],
+            [cam && cdr.protectedHours !== 24, 'cdrProtectedSlider'],
+            [cam && cdr.minFilesKeep !== 10, 'cdrMinKeepSlider'],
+            // One size for both can't show these.
+            [s.recordingsStorageType !== s.surveillanceStorageType && s.recordingsLimitMb !== 500, 'recLimitSlider'],
+            [s.recordingsStorageType !== s.surveillanceStorageType && s.surveillanceLimitMb !== 500, 'survLimitSlider'],
+            [restart && restart.checked && !this._sdRestartPending, 'sdRestartEnabled']
+        ].filter(c => c[0]).map(c => this._el(c[1]).closest('.setting-row')));
+    },
+
+    _simpleRetry() {
+        this._settingsFailed = false;
+        this._settingsError = '';
+        this.renderSimple();
+        this.loadTripStorage();
+        this.loadKeepUsbPower();
+        this.loadStorageStats();
+        return this.loadStorageSettings();
+    },
+
+    /**
+     * One change at a time, decided on what the car holds now: fresh read, then `plan` returns the body to send
+     * (null = nothing, or cancelled), then a new read paints what was really saved.
+     */
+    async _simpleWrite(plan) {
+        if (this._simpleBusy || this._applying || this._sdFormatPolling || !this._hydrated || !this._loaded.settings) { this.renderSimple(); return; }
+        if (this._isDirty('surveillance') || this._isDirty('recordings')) {
+            this._toast(this._tr('storage.simple_apply_first'), 'warning');
+            this.renderSimple();
+            return;
+        }
+        this._simpleBusy = true;
+        this.markChanged();
+        this.renderSimple();
+        try {
+            if (!await this.loadStorageSettings()) throw new Error(this._tr('storage.simple_not_checked'));
+            const facts = this._simpleFacts();
+            const body = await plan();
+            if (!body) return;
+            // The question may have stood for a while: the answer counts only for what it was about.
+            if (!await this.loadStorageSettings()) throw new Error(this._tr('storage.simple_not_checked'));
+            if (this._simpleFacts() !== facts) throw new Error(this._tr('storage.simple_pick_again'));
+            await this._enqueueWrite(async () => {
+                this._applying = true;
+                this._applyVersion++;
+                try {
+                    // The reply is what the car kept: right even if the read below fails.
+                    this._adoptSaved(await this._postStorageSection('recordings', '/api/settings/storage', body, 'Storage save failed: '));
+                } finally {
+                    this._applying = false;
+                }
+            });
+            this._toast(this._tr('recording.settings_applied'), 'success');
+        } catch (e) {
+            this._toast((e && e.message) || this._tr('errors.generic'), 'error');
+        } finally {
+            await this.loadStorageSettings();
+            this._simpleBusy = false;
+            this.markChanged();
+            this.renderSimple();
+            if (this._cdrVisible()) this.loadCdrConfig();
+            setTimeout(() => this.loadStorageStats(), 1000);
+        }
+    },
+
+    /** What a question is about: the places and limits, and the storage in the slot. */
+    _simpleFacts() {
+        const s = this.saved;
+        return JSON.stringify([s.recordingsStorageType, s.surveillanceStorageType, s.recordingsLimitMb, s.surveillanceLimitMb]
+            .concat(...['INTERNAL', 'SD_CARD', 'USB'].map(type => {
+                const at = this._simpleVolume(type);
+                return [at.there, at.total, this._maxFor(type)];
+            })));
+    },
+
+    _adoptSaved(data) {
+        ['surveillance', 'recordings'].forEach(section => {
+            const typeKey = this._fields[section][0], limitKey = this._fields[section][1];
+            if (data[typeKey]) this.config[typeKey] = data[typeKey];
+            if (typeof data[limitKey] === 'number') this.config[limitKey] = data[limitKey];
+            this._commit(section);
+            const active = data[typeKey + 'Active'];
+            if (active) (section === 'surveillance' ? this.survInfo : this.recInfo).activeType = active;
+        });
+    },
+
+    _simpleAsk(title, parts, confirmLabel, danger) {
+        return Promise.resolve(BYD.utils.confirmDialog({
+            title: title, body: parts.join(' '), confirmLabel: confirmLabel, cancelLabel: this._tr('common.cancel'), danger: danger
+        })).catch(() => false);
+    },
+
+    simplePlace(type) {
+        return this._simpleWrite(async () => {
+            const t = (key, vars) => this._tr('storage.simple_' + key, vars);
+            if (type !== 'INTERNAL') {
+                if (!await this.loadKeepUsbPower()) throw new Error(t('not_checked'));
+                // Its size decides the limits: a card that doesn't give one can't be judged.
+                if (!this._simpleVolume(type).there || !(this._simpleVolume(type).total > 0)) throw new Error(this._tr(type === 'SD_CARD' ? 'recording.sd_card_unavailable' : 'recording.usb_unavailable'));
+            }
+            const p = this._simplePlaces(), s = this.saved;
+            const recMoves = p.rec !== type, survMoves = p.surv !== type && !(p.blocked && type !== 'INTERNAL');
+            if (!recMoves && !survMoves) return null;
+            const limits = (recMoves ? [s.recordingsLimitMb] : []).concat(survMoves ? [s.surveillanceLimitMb] : []);
+            // The server lowers a limit the new place can't hold, for good, and the oldest go everywhere.
+            const max = this._maxFor(type), less = limits.some(mb => mb > max);
+            const parts = [t(less ? 'ask_less_room' : (type === 'SD_CARD' ? 'ask_to_sd' : 'ask_stay'))];
+            // Each limit is checked against the whole car: together they can still fill it.
+            if (type === 'INTERNAL' && (!s.recordingsLimitMb || !s.surveillanceLimitMb
+                    || (s.recordingsLimitMb + s.surveillanceLimitMb) * 1048576 > this._carRoom())) parts.push(t('ask_fills_car'));
+            if (!survMoves && p.surv !== type && this._sentryParks) parts.push(t('ask_sentry_stays'));
+            let cam = false;
+            if (type === 'SD_CARD') {
+                const data = await this._sdFormatReadJson('/api/storage/external').catch(() => ({}));
+                if (!data.ok || !data.data || !data.data.success) throw new Error(t('not_checked'));
+                cam = !!data.data.sdTurnsCleanupOn;
+                if (cam) {
+                    parts.push(t('ask_cam'));
+                    if (data.data.protectedHours > 0) parts.push(t('cam_ask_kept', { hours: data.data.protectedHours }));
+                }
+            }
+            if (!await this._simpleAsk(this._simplePlaceText('ask', type), parts, this._simplePlaceText('use', type), less || cam)) return null;
+            // One request: a lower limit goes with the place, so the car asks for its confirmation once, before anything changes.
+            const body = {}, move = (typeKey, limitKey) => {
+                body[typeKey] = type;
+                if (s[limitKey] > max) body[limitKey] = max;
+            };
+            if (recMoves) move('recordingsStorageType', 'recordingsLimitMb');
+            if (survMoves) move('surveillanceStorageType', 'surveillanceLimitMb');
+            return body;
+        });
+    },
+
+    simpleSize(index) {
+        const mb = this._simpleSizes(this.saved.recordingsStorageType)[index];
+        return this._simpleWrite(async () => {
+            const p = this._simplePlaces(), s = this.saved;
+            // Another card, or another place, since the tap: the sizes on screen are not the ones it holds.
+            if (p.rec !== p.surv || mb === undefined || this._simpleSizes(p.rec)[index] !== mb) throw new Error(this._tr('storage.simple_pick_again'));
+            const cap = value => (value === 0 ? Infinity : value);
+            if (mb === s.recordingsLimitMb && mb === s.surveillanceLimitMb) return null;
+            if (cap(mb) < cap(s.recordingsLimitMb) || cap(mb) < cap(s.surveillanceLimitMb)) {
+                const ok = await this._simpleAsk(this._tr('storage.simple_less_title'),
+                    [this._tr('storage.simple_less_text', { size: this._fmtMb(mb) })], this._tr('storage.simple_less_ok'), true);
+                if (!ok) return null;
+            }
+            return { recordingsLimitMb: mb, surveillanceLimitMb: mb };
+        });
+    },
+
+    /** The classic switch does the saving; turning it on deletes files, so this one asks first. */
+    async simpleCam(on) {
+        const toggle = this._el('cdrCleanupEnabled'), cdr = this.cdrConfig;
+        if (this._simpleBusy) { this.renderSimple(); return; }
+        if (on) {
+            this._simpleBusy = true;
+            this.markChanged();
+            this.renderSimple();
+            try {
+                // What gets deleted depends on these: never from an old read.
+                if (!await this.loadCdrConfig()) {
+                    this._toast(this._tr('storage.simple_not_checked'), 'error');
+                    return;
+                }
+                const parts = [this._tr('storage.simple_cam_ask', { size: this._fmtMb(cdr.reservedSpaceMb) })];
+                if (cdr.protectedHours > 0) parts.push(this._tr('storage.simple_cam_ask_kept', { hours: cdr.protectedHours }));
+                if (!await this._simpleAsk(this._tr('storage.simple_cam_title'), parts, this._tr('storage.simple_cam_ok'), true)) return;
+            } finally {
+                this._simpleBusy = false;
+                this.markChanged();
+                this.renderSimple();
+            }
+        }
+        if (cdr.enabled === on) { this.renderSimple(); return; }
+        toggle.checked = on;
+        await this.toggleCdrCleanup();
+        this.updateCdrUI();
+    },
+
     // ==================== Edits (staged until Apply) ====================
 
     setSurvStorageType(type) {
@@ -893,14 +1313,35 @@ BYD.storagePage = {
 
     // ==================== Apply ====================
 
-    applySettings() {
+    async applySettings() {
+        if (this._simpleOn() && this._lowersLimit()) {
+            const ok = await this._simpleAsk(this._tr('storage.simple_less_title'),
+                [this._tr('storage.simple_less_apply')], this._tr('storage.simple_less_ok'), true);
+            if (!ok) {
+                // The card with the edit may be hidden by now, and then nothing else could undo it.
+                if (document.documentElement.getAttribute('data-od-ui') === 'simple') {
+                    ['surveillance', 'recordings', 'trips'].forEach(section => this._revert(section));
+                    this.renderAll();
+                }
+                return;
+            }
+        }
         return this._enqueueWrite(() => this._applyNow());
+    },
+
+    /** A staged limit is lower than what the car has (0 = No Limit). */
+    _lowersLimit() {
+        const cap = mb => (mb === 0 ? Infinity : mb);
+        return ['surveillance', 'recordings', 'trips'].some(section => {
+            const key = this._fields[section][1];
+            return this._isDirty(section) && cap(this.config[key]) < cap(this.saved[key]);
+        });
     },
 
     async _applyNow() {
         const sections = ['surveillance', 'recordings', 'trips'].filter(s => this._isDirty(s));
         const btn = this._el('btnApply');
-        if (!sections.length || this._applying) {
+        if (!sections.length || this._applying || this._simpleBusy) {
             this.markChanged();
             return;
         }
@@ -1097,6 +1538,7 @@ BYD.storagePage = {
                 this.cdrInfo = {
                     cdrPath: data.cdrPath,
                     cdrUsage: data.cdrUsageFormatted,
+                    bytes: data.cdrUsage || 0,
                     cdrFileCount: data.cdrFileCount,
                     cdrProtected: data.cdrProtectedFormatted,
                     cdrDeletable: data.cdrDeletableFormatted,
@@ -1149,6 +1591,7 @@ BYD.storagePage = {
         this._paintCdrSlider('protectedHours', 'cdrProtected', slidersLocked);
         this._paintCdrSlider('minFilesKeep', 'cdrMinKeep', slidersLocked);
 
+        this.renderSimple();
         const info = this.cdrInfo;
         if (!info) return;
         this._setText('cdrPath', info.cdrPath || this._tr('recording.not_found'));
@@ -1229,16 +1672,18 @@ BYD.storagePage = {
                 || Object.keys(this._cdrDirty).length > 0) return;
         const enabled = toggle.checked;
         const previous = this.cdrConfig.enabled;
-        let saved = false;
+        let saved = false, failure = null;
         this._cdrTogglePending = true;
         this._cdrWriteVersion++;
         this._cdrWritesPending++;
         this.updateCdrUI();
         try {
-            const data = await this._postJson('/api/storage/external/config', { enabled: enabled });
+            const data = await this._postJson('/api/storage/external/config', { enabled: enabled }, e => { failure = e; });
             if (!data) {
                 this.cdrConfig.enabled = previous;
-                this._toast(this._tr('recording.cdr_toggle_failed'), 'error');
+                // No reply says nothing about what the car did.
+                this._toast(failure && failure.fromCar ? failure.message
+                    : (failure instanceof TypeError ? this._tr('offline.car_unreachable') : this._tr('recording.cdr_toggle_failed')), 'error');
                 return;
             }
             saved = true;
@@ -1456,6 +1901,7 @@ BYD.storagePage = {
     async _pollSdFormat(jobId) {
         if (this._sdFormatPolling) return;
         this._sdFormatPolling = true;
+        this.renderSimple();
         this._sdFormatRetryable = false;
         const retry = this._el('sdFormatRetryButton');
         if (retry) { retry.style.display = 'none'; retry.disabled = true; }
@@ -1511,6 +1957,7 @@ BYD.storagePage = {
             this._sdFormatCheckedKey = null;
             if (button) button.disabled = true;
             this.renderVolumes();
+            this.renderSimple();
         }
     },
 
