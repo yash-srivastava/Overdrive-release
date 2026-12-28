@@ -303,6 +303,8 @@ public final class RemoteAccessApiHandler {
     private static final class PhoneState {
         final JSONObject profile;
         final ProximityEvaluator evaluator;
+        final com.overdrive.app.remoteaccess.DiLink5SwitchOffVisit switchOffVisit =
+                new com.overdrive.app.remoteaccess.DiLink5SwitchOffVisit();
         final ArrayDeque<long[]> calibration = new ArrayDeque<>();
         JSONObject signal;
         String sourceInstance = "";
@@ -766,7 +768,11 @@ public final class RemoteAccessApiHandler {
             if (switchOffNear != null && switchOffNear.observe(observed, power, eligible, connected, raw,
                     phone.evaluator.nearThreshold(), settings.optLong("revision")))
                 phone.evaluator.adoptNearVisit(phone.profile.getString("address"));
-            evaluated = nativeProof
+            if (nativeProof && DiLink5Platform.isSelected()) {
+                evaluated = phone.switchOffVisit.observe(phone.evaluator, phone.profile.getString("address"),
+                        raw, observed, power, eligible, trackingEligible, connected,
+                        healthyNativeProof ? proof : null, modeGeneration, settings.optLong("revision"));
+            } else evaluated = nativeProof
                     ? phone.evaluator.observe(phone.profile.getString("address"), raw, observed,
                             connected, trackingEligible, healthyNativeProof ? proof : null)
                     : phone.evaluator.observe(phone.profile.getString("address"), raw, observed,
@@ -3350,6 +3356,7 @@ public final class RemoteAccessApiHandler {
         if (phoneDeparture) {
             for (PhoneState phone : PHONES.values()) {
                 if (!phone.profile.optBoolean("enabled")) continue;
+                if (phone.switchOffVisit.awaitingDeparture()) return false;
                 com.overdrive.app.remoteaccess.SwitchOffRadioDropCarry carry = SWITCH_OFF_CARRY.get(phone);
                 if (carry != null && carry.requiresLockGuard()
                         && !carry.lockEvidenceValid(now, lastDoorActivityElapsed)) return false;
