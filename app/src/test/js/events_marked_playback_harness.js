@@ -102,29 +102,28 @@ async function run() {
     assert.strictEqual(setup(JSON.stringify(f.stored())).controls[0].checked, true);
     assert.strictEqual(setup('{"markedOnly":"true"}').controls[0].checked, false);
 
-    // Opted-in auto-marking runs only after an auto-advancing playlist reaches its end.
-    {
-        const end = setup('{"markAllWatchedOnEnd":true}');
+    // At the end of a playlist the skipped kinds are marked too, but only when nothing else is left unwatched.
+    for (const [saved, left, marks, asked] of [
+        ['{"markAllWatchedOnEnd":true,"skipCam":true}', 'end', true, 2],
+        ['{"markAllWatchedOnEnd":true,"skipCam":true}', 'found', false, 2],
+        ['{"markAllWatchedOnEnd":true}', 'end', false, 1],
+        ['{"skipCam":true}', 'end', false, 1]
+    ]) {
+        const end = setup(saved);
         end.events._playlist.direction = 1;
         end.player.ended = true;
-        let skipConfirmation = false;
-        end.events.markAllWatched = async skip => { skipConfirmation = skip; };
-        const pending = end.events.seekPlaylist(false);
-        assert.strictEqual(end.requests.length, 1);
-        end.reply(end.requests[0], { success: true, status: 'end' });
-        await pending;
-        assert.strictEqual(skipConfirmation, true);
-    }
-    {
-        const end = setup(null);
-        end.events._playlist.direction = 1;
-        end.player.ended = true;
-        let called = false;
-        end.events.markAllWatched = async () => { called = true; };
+        let marked = false;
+        end.events.markAllWatched = async skip => { marked = skip; };
         const pending = end.events.seekPlaylist(false);
         end.reply(end.requests[0], { success: true, status: 'end' });
+        for (let i = 0; i < 5; i++) await flush();
+        assert.strictEqual(end.requests.length, asked);
+        if (asked === 2) {
+            assert.strictEqual(end.requests[1].url, '/api/recordings/adjacent?resume=1&step=-1&skip_cam_=1');
+            end.reply(end.requests[1], { success: true, status: left });
+        }
         await pending;
-        assert.strictEqual(called, false);
+        assert.strictEqual(marked, marks);
     }
 
     assert.deepStrictEqual(JSON.parse(JSON.stringify(events._markedRanges(data, 40))),
