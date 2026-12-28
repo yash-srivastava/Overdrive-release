@@ -15,7 +15,7 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
-/** An SD card whose I/O never reaches the reader is not remounted: only a head-unit restart clears it. */
+/** An SD card whose I/O never reaches the reader is not remounted: only detecting the reader again clears it. */
 public class SdStuckCardTest {
 
     // Read on a DiLink 3 car with a stuck card, before and after one `sm mount`.

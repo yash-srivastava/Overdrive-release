@@ -6,7 +6,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.LongPredicate;
 
 /**
- * Optional, off by default: once its reader stops answering, an SD card only comes back when the head unit restarts.
+ * Optional, off by default: a stuck SD card that {@link SdReaderReattach} can't bring back needs a head unit restart.
  * This decides when that may happen by itself: ten minutes after the car was switched off, at most once a day.
  */
 final class StuckCardRestart {
