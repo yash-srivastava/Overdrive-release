@@ -2011,6 +2011,8 @@
             .trip-inline-ctl:not(.trip-rate-ctl) { flex-wrap: nowrap; }
             .trip-inline-ctl:not(.trip-rate-ctl) > .trip-num-input { flex: 1 1 auto; width: auto; }
             .trip-inline-ctl:not(.trip-rate-ctl) > .btn-group { flex: 0 0 auto; width: auto; }
+            /* The fill form has more fields than fit on one row. */
+            .trip-inline-ctl.trip-fill-ctl { flex-wrap: wrap; }
         }
     </style>
 </head>
@@ -2667,7 +2669,7 @@
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/storage-budget.js?v=9"></script>
     <script src="../shared/range-calendar.js?v=3"></script>
-    <script src="../shared/trips.js?v=routebatch1-calendar1-ratesave2-metrics1-cdrstorage1-i18nlabels1-rangei18n1-signagei18n1-numfmt1-decimals1-batt1-tripdata1-csvexport1-fuelfills1"></script>
+    <script src="../shared/trips.js?v=routebatch1-calendar1-ratesave2-metrics1-cdrstorage1-i18nlabels1-rangei18n1-signagei18n1-numfmt1-decimals1-batt1-tripdata1-csvexport1-fuelfills2"></script>
     <script>
         // ES5-only — Chrome 58 / Android 7.1 head-unit floor.
         // Per-trip GPX / KML / CSV download (served on demand; no background work).

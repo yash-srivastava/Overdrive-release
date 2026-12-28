@@ -654,6 +654,7 @@ const TRIPS = {
             this.updateCurrencyIcons();
             this.updatePeriodSummary();
             this.updateCostHero();
+            this.loadFuelFills();
             // Reload the visible trips so detail breakdowns reflect new
             // tank/price values via the server's enrichTripEnergy path.
             if (this.trips && this.trips.length > 0) {
@@ -674,7 +675,10 @@ const TRIPS = {
         try {
             const resp = await fetch('/api/trips/fuel-fills?limit=10', { cache: 'no-store' });
             const data = await resp.json();
-            if (resp.ok && data && data.success) this.renderFuelFills(data);
+            if (resp.ok && data && data.success) {
+                this._fuelFills = data;
+                this.renderFuelFills(data);
+            }
         } catch (e) { console.warn('[Trips] Fuel fills load failed:', e); }
     },
 
@@ -764,6 +768,7 @@ const TRIPS = {
                 this.loadSummary(this.currentDays);
             } else {
                 this.loadTripsBetween(this.rangeFromMs, this.rangeToMs, 0);
+                this.loadSummaryRange(this.rangeFromMs, this.rangeToMs);
             }
         } catch (e) { /* the list refresh is best effort */ }
     },
@@ -866,6 +871,8 @@ const TRIPS = {
             }
         }
         if (priceUnitLbl) priceUnitLbl.textContent = this.fuelUnit === 'gal' ? '/gal' : '/L';
+        // The fill form is read in this unit too.
+        this.renderFuelFills(this._fuelFills);
     },
 
     /** Switch tank/price unit between L and gal — preserves stored litres. */
