@@ -187,6 +187,100 @@
     padding: 8px;
 }
 
+/* Searchable type picker (wrapSearchableEnumInput): the native <select> stays
+   the real field, with a search button beside it opening a fixed-position
+   search list on <body> so the card's overflow:hidden cannot clip it. */
+.form-grid .type-picker {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+}
+/* Inside the flat-row type-selector cell the wrapper takes the dropdown's
+   flex slot (the description icon keeps its own), like the select did. */
+.form-grid .row .inputs > .type-selector > .type-picker {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+.form-grid .type-picker > select {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+.form-grid .type-picker > .type-picker-search-btn {
+    flex: 0 0 auto;
+    width: 38px;
+    height: 38px;
+    margin-left: 6px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-sm);
+    color: var(--text-secondary);
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+.form-grid .type-picker > .type-picker-search-btn svg { width: 17px; height: 17px; display: block; }
+.form-grid .type-picker > .type-picker-search-btn:hover { color: var(--text-primary); }
+.form-grid .type-picker > .type-picker-search-btn:focus {
+    outline: none;
+    border-color: var(--brand-primary);
+    box-shadow: 0 0 0 2px rgba(0, 212, 170, 0.15);
+}
+[dir="rtl"] .form-grid .type-picker > .type-picker-search-btn { margin-left: 0; margin-right: 6px; }
+.type-picker-panel {
+    position: fixed;
+    z-index: 10000;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-sm);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+    box-sizing: border-box;
+    overflow: hidden;
+}
+.type-picker-panel > .type-picker-input {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 11px 12px;
+    background: var(--bg-elevated);
+    border: none;
+    border-bottom: 1px solid var(--border-default);
+    color: var(--text-primary);
+    font-size: 14px;
+    font-family: inherit;
+}
+.type-picker-panel > .type-picker-input:focus { outline: none; }
+.type-picker-list {
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding: 4px 0;
+}
+.type-picker-heading {
+    padding: 8px 12px 4px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text-secondary);
+}
+.type-picker-option {
+    padding: 10px 12px;
+    font-size: 14px;
+    line-height: 1.35;
+    color: var(--text-primary);
+    cursor: pointer;
+    word-break: break-word;
+    -webkit-tap-highlight-color: transparent;
+}
+.type-picker-option.highlighted { background: var(--bg-elevated); }
+.type-picker-option.selected { color: var(--brand-primary); font-weight: 600; }
+.type-picker-none {
+    padding: 12px;
+    font-size: 14px;
+    color: var(--text-secondary);
+}
+
 /* Native <input type=time> (createTimeInput) inherits the .form-grid input box
    above, but Chrome-58 WebKit paints the INTERNAL time chrome (digits, spin
    buttons, the clock icon) in default light-theme colours that clash with the
