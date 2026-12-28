@@ -263,7 +263,7 @@ public final class BootReasonLog {
         }
     }
 
-    private static String readBootId() {
+    static String readBootId() {
         try {
             String id = new String(Files.readAllBytes(Paths.get("/proc/sys/kernel/random/boot_id")),
                     StandardCharsets.US_ASCII).replaceAll("[^A-Za-z0-9_-]", "");
