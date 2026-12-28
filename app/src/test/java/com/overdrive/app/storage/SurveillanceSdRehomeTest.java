@@ -167,6 +167,16 @@ public class SurveillanceSdRehomeTest {
     }
 
     @Test
+    public void olderClipsMoveOnlyToACardWithPlentyOfRoom() {
+        long gb = 1L << 30;
+        assertTrue(StorageManager.hasRoomForOlderClips(20 * gb, 119 * gb));
+        // Clean-up on a card this size starts below about 2 GB and goes on to about 4 GB.
+        assertFalse(StorageManager.hasRoomForOlderClips(4 * gb, 119 * gb));
+        assertFalse(StorageManager.hasRoomForOlderClips(gb, 8 * gb));
+        assertFalse(StorageManager.hasRoomForOlderClips(0L, 0L));
+    }
+
+    @Test
     public void sentryKeepsItsFastRetryWhileOtherClipTypesWaitForWriters() {
         assertFalse(StorageManager.shouldWaitForClipWriter("surveillance"));
         assertTrue(StorageManager.shouldWaitForClipWriter("recordings"));

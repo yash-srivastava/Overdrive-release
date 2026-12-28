@@ -600,6 +600,8 @@ public class StorageManager {
     private static final long CLIP_REHOME_SETTLE_MS = 2L * 60_000L;
     private static final long SURV_REHOME_RETAIN_MS = 30L * 60_000L;
     private static final int SURV_REHOME_MAX_QUEUE = 128;
+    // Older clips join a few at a time, so one that is saved meanwhile always finds room in the queue.
+    private static final int OLDER_CLIPS_AT_ONCE = 4;
     private final java.util.concurrent.ConcurrentHashMap<String, Long> pendingSurveillanceFallbacks =
             new java.util.concurrent.ConcurrentHashMap<>();
     // The video has been published, but index insertion still needs retrying.
@@ -624,7 +626,8 @@ public class StorageManager {
     private final java.util.concurrent.ConcurrentHashMap<String, RetainedSurveillanceSource>
             retainedSurveillanceSources = new java.util.concurrent.ConcurrentHashMap<>();
     private long lastSurveillanceRetainedScanMs;
-    private long lastExistingInternalClipScanMs;
+    private long lastOlderClipScanMs;
+    private final Set<String> olderClipsTried = new HashSet<>();
     // Touched only on the single-threaded scheduled worker; rotate after failures.
     private String lastSurveillanceFallbackAttempt = "";
     private final AtomicBoolean surveillanceFallbackWorkerStarted = new AtomicBoolean(false);
@@ -7456,6 +7459,7 @@ public class StorageManager {
                     scopedLimitBytesForCategory(category));
             return !source.exists()
                     || com.overdrive.app.safekeep.SafeKeep.isLockedForEmergency(source)
+                    || com.overdrive.app.safekeep.SafeKeep.isWaitingToUpload(source)
                     || kept.contains(source.getAbsolutePath());
         } catch (Throwable t) {
             // Unknown SafeKeep state must not cost anyone their kept evidence.
@@ -7525,29 +7529,38 @@ public class StorageManager {
 
     private enum RehomeOutcome { COMPLETE, RETRY, DROP }
 
-    /** Queue settled internal clips only when their saved category already selects SD. */
-    private void queueExistingInternalSdClips(long now) {
-        if (now - lastExistingInternalClipScanMs < 60_000L) return;
-        lastExistingInternalClipScanMs = now;
-        if (recordingsStorageType != StorageType.SD_CARD
-                && surveillanceStorageType != StorageType.SD_CARD) return;
-        boolean writerBusy = recordingsStorageType == StorageType.SD_CARD
-                && isAnyClipEncoderWriting();
+    /**
+     * Clips still on internal from before SD was chosen, or whose wait for the card ran out. Each gets one try per
+     * run, newest first, while nothing is being recorded and the card has room.
+     */
+    private void queueOlderInternalClips(long now) {
+        long tick = android.os.SystemClock.elapsedRealtime();
+        if (tick - lastOlderClipScanMs < 60_000L) return;
+        lastOlderClipScanMs = tick;
+        if (!sdCardAvailable || sdCardPath == null || isWriteFaulted(StorageType.SD_CARD)
+                || pendingSurveillanceFallbacks.size() >= OLDER_CLIPS_AT_ONCE || isAnyClipEncoderWriting()
+                || !hasRoomForOlderClips(getSdCardFreeSpace(), getSdCardTotalSpace())) return;
         for (String category : new String[]{"surveillance", "recordings", "proximity"}) {
-            if (storageTypeForCategory(category) != StorageType.SD_CARD
-                    || (writerBusy && shouldWaitForClipWriter(category))) continue;
+            if (storageTypeForCategory(category) != StorageType.SD_CARD) continue;
             File dir = internalDirForCategory(category);
-            if (dir == null || !dir.isDirectory()) continue;
-            File[] files = dir.listFiles();
+            File[] files = dir == null ? null : dir.listFiles((d, name) -> isMigratableClipName(category, name));
             if (files == null) continue;
+            java.util.Arrays.sort(files, Collections.reverseOrder());
             for (File file : files) {
-                if (pendingSurveillanceFallbacks.size() >= SURV_REHOME_MAX_QUEUE) return;
-                if (file.isFile() && isSettledInternalSdFallbackClip(
-                        category, file.getName(), file.lastModified(), now)) {
-                    queueFinalizedSdFallback(file, category);
-                }
+                if (pendingSurveillanceFallbacks.size() >= OLDER_CLIPS_AT_ONCE) return;
+                String path = file.getAbsolutePath();
+                if (olderClipsTried.contains(path)
+                        || !isSettledInternalSdFallbackClip(category, file.getName(), file.lastModified(), now)
+                        || isSafeKeepProtectedClipSource(file, category)) continue;
+                olderClipsTried.add(path);
+                queueFinalizedSdFallback(file, category);
             }
         }
+    }
+
+    /** A card that fills up loses its oldest clips first, and these would be the oldest: only with plenty of room. */
+    static boolean hasRoomForOlderClips(long freeBytes, long totalBytes) {
+        return totalBytes > 0L && freeBytes >= 3L * physicalFreeEmergencyFloorBytes(totalBytes);
     }
 
     /** Rebuild only from persistent marker files, NOT every internal MP4.
@@ -7731,9 +7744,9 @@ public class StorageManager {
     private void retrySurveillanceFallbacks() {
         try {
             long wallNow = System.currentTimeMillis();
-            queueExistingInternalSdClips(wallNow);
             recoverRetainedSurveillanceSources(wallNow);
             reapRetainedSurveillanceSources(wallNow);
+            queueOlderInternalClips(wallNow);
             long now = android.os.SystemClock.elapsedRealtime();
             for (java.util.Map.Entry<String, Long> item : pendingSurveillanceFallbacks.entrySet()) {
                 String path = item.getKey();
@@ -7913,6 +7926,7 @@ public class StorageManager {
                 com.overdrive.app.server.RecordingsIndex idx =
                         com.overdrive.app.server.RecordingsIndex.getInstance();
                 if (!idx.upsert(destination)) return RehomeOutcome.RETRY;
+                idx.copyWatched(source, destination);
                 // The destination has a durable, indexed copy; remove only the
                 // old INDEX row, not the files that Telegram/photos still use.
                 idx.removeByPath(sourcePath);
