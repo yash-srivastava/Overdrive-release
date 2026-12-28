@@ -5,9 +5,8 @@ import android.content.ComponentName
 import android.content.Context
 
 /**
- * Turns the cluster's notification listener on or off from core, for cars without the notification-access screen
- * (the app crashed when it tried to open it there). The daemon, as the shell, adds or removes the service from
- * enabled_notification_listeners.
+ * Turns the cluster's notification listener on or off from core, for cars without the notification-access screen.
+ * The daemon, as the shell, adds or removes the service from enabled_notification_listeners.
  */
 object MapNotificationAccess {
     const val COMPONENT = "com.overdrive.app/com.overdrive.app.navmap.cluster.ClusterNavigationNotificationService"
