@@ -30,6 +30,17 @@ public class ParkedWifiRejoinWiringTest {
     }
 
     @Test
+    public void nothingIsScannedUnlessTheOwnerTurnedItOn() throws Exception {
+        String daemon = read(DAEMON);
+        String config = read("app/src/main/java/com/overdrive/app/config/UnifiedConfigManager.kt");
+
+        assertTrue(daemon.contains("UnifiedConfigManager.isParkedWifiRejoinEnabled();"));
+        assertTrue(daemon.contains("if (wifiRejoinEnabled) nudgeParkedWifiRejoin(transitionGeneration, parkedSinceMs);"));
+        assertTrue(config.contains("surveillance.put(\"parkedWifiRejoin\", false)"));
+        assertTrue(config.contains("optBoolean(\"parkedWifiRejoin\", false)) ?: false }"));
+    }
+
+    @Test
     public void rejoinStandsDownWhileWifiIsHeldOffAndNeverChangesTheRadio() throws Exception {
         String daemon = read(DAEMON);
         String method = daemon.substring(

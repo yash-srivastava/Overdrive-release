@@ -736,6 +736,7 @@ object UnifiedConfigManager {
         // whose data module sleeps a while after ACC OFF; elsewhere holding the bearer
         // up just costs battery and data. Read by AccSentryDaemon's keep-alive loop.
         if (!surveillance.has("mobileDataKeepAlive")) surveillance.put("mobileDataKeepAlive", false)
+        if (!surveillance.has("parkedWifiRejoin")) surveillance.put("parkedWifiRejoin", false)
         // One parked Bluetooth preference shared by Surveillance, proximity, and
         // radio automations. Migrate only an already-enabled proximity installation;
         // an unused feature's old keepBluetoothOn default must not enable the radio.
@@ -2772,6 +2773,13 @@ object UnifiedConfigManager {
     @JvmStatic
     fun isMobileDataKeepAliveEnabled(): Boolean =
         try { (loadConfig().optJSONObject("surveillance")?.optBoolean("mobileDataKeepAlive", false)) ?: false }
+        catch (t: Throwable) { false }
+
+    /** Whether a parked car looks for its saved Wi-Fi networks. Off by default: joining Wi-Fi cuts
+     *  some cars' own link to BYD, and with it the unlock. */
+    @JvmStatic
+    fun isParkedWifiRejoinEnabled(): Boolean =
+        try { (loadConfig().optJSONObject("surveillance")?.optBoolean("parkedWifiRejoin", false)) ?: false }
         catch (t: Throwable) { false }
 
     /** Single persisted preference for every OverDrive parked Bluetooth owner.

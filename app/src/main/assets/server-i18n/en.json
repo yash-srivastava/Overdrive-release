@@ -361,6 +361,7 @@
     "surveillance_accoff_mode_save_failed": "Failed to save ACC-OFF mode",
     "surveillance_usb_power_save_failed": "Failed to save USB-power setting",
     "surveillance_mobile_data_save_failed": "Failed to save mobile-data setting",
+    "surveillance_parked_wifi_save_failed": "Could not save the Wi-Fi setting",
     "surveillance_bluetooth_save_failed": "Failed to save Bluetooth setting",
     "surveillance_low_soc_cutoff_save_failed": "Failed to save low-battery cutoff",
     "surveillance_assist_off_save_failed": "Failed to save DI5 assist-off setting",

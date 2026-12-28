@@ -116,6 +116,10 @@ public class ParkedWifiRejoinTest {
         assertEquals("open", saved.get(1).security);
         assertEquals("null", saved.get(2).security);
         assertTrue(ParkedWifiRejoin.parseSaved("No networks").isEmpty());
+
+        saved = ParkedWifiRejoin.parseSaved("0            Home Net                         wpa2-psk/wpa3-sae^\n");
+        assertEquals("Home Net", saved.get(0).ssid);
+        assertEquals("wpa2-psk/wpa3-sae^", saved.get(0).security);
     }
 
     @Test

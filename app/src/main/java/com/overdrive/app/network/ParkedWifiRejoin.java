@@ -79,8 +79,8 @@ public final class ParkedWifiRejoin {
         }
     }
 
-    private static final Pattern SAVED_ROW =
-            Pattern.compile("^\\s*(\\d+)\\s+(.*?)\\s+(wpa3|wpa2|eap|owe|open|null)\\s*$");
+    /** The security column reads "wpa2" on Android 11 and "wpa2-psk/wpa3-sae^" on newer ones. */
+    private static final Pattern SAVED_ROW = Pattern.compile("^\\s*(\\d+)\\s+(.*?)\\s+(\\S+)\\s*$");
     /** Any row that starts with a network id, whatever its security column says. */
     private static final Pattern SAVED_ID_ROW = Pattern.compile("^\\s*\\d+\\s+\\S");
     private static final Pattern SCAN_ROW = Pattern.compile(

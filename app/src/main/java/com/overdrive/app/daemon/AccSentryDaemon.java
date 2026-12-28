@@ -5359,6 +5359,9 @@ public class AccSentryDaemon {
                     ? ", fail-open" : ", blind every 90 ticks"));
             long tick = 0;
             int endedParkTicks = 0;
+            // Opt-in: joining Wi-Fi cuts some cars' own link to BYD.
+            final boolean wifiRejoinEnabled =
+                    com.overdrive.app.config.UnifiedConfigManager.isParkedWifiRejoinEnabled();
             final long parkedSinceMs = android.os.SystemClock.elapsedRealtime();
             resetParkedWifiRejoin();
 
@@ -5385,7 +5388,7 @@ public class AccSentryDaemon {
                     if (!isKeepAliveCommitCurrent(transitionGeneration)) break;
                     ensureWifiEnabled(transitionGeneration, tick);
                     if (!isKeepAliveCommitCurrent(transitionGeneration)) break;
-                    nudgeParkedWifiRejoin(transitionGeneration, parkedSinceMs);
+                    if (wifiRejoinEnabled) nudgeParkedWifiRejoin(transitionGeneration, parkedSinceMs);
                     if (cellularKeepAliveArmed) {
                         if (!isKeepAliveCommitCurrent(transitionGeneration)) break;
                         ensureMobileDataEnabled(transitionGeneration, tick);
@@ -6899,7 +6902,7 @@ public class AccSentryDaemon {
      * finds no connection the gap doubles each time, up to 30 minutes, and a connected read
      * puts it back. With no saved network there is nothing to join, so nothing is scanned.
      * It never touches a saved network or the radio, and stands down while a user rule or
-     * the hotspot holds Wi-Fi off. Android 11 and up only: below it the shell user is refused
+     * the hotspot holds Wi-Fi off. Off unless the owner turned it on. Android 11 and up only: below it the shell user is refused
      * {@code cmd wifi}, so every read would be unknown and the checks would never back off.
      */
     private static void nudgeParkedWifiRejoin(long transitionGeneration, long parkedSinceMs) {

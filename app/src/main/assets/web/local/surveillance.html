@@ -497,6 +497,20 @@
                             </div>
                         </div>
 
+                        <!-- Android 11 and up; off by default. -->
+                        <div class="setting-row" data-advanced="1" id="survParkedWifiRejoinRow" style="display:none;">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="surveillance.parked_wifi_rejoin">Rejoin saved Wi-Fi while parked</div>
+                                <div class="setting-desc" data-i18n="surveillance.parked_wifi_rejoin_desc">When the car is parked and Wi-Fi is on but not connected, OverDrive looks for your saved networks, so the car gets back online. Leave this off if the BYD app or OverDrive can't unlock the car while it is on Wi-Fi: on some cars, joining Wi-Fi cuts the car's own link to BYD. Takes effect the next time the car is switched off.</div>
+                            </div>
+                            <div class="setting-control">
+                                <label class="toggle-switch">
+                                    <input type="checkbox" id="survParkedWifiRejoin" onchange="SurvSettings.toggleParkedWifiRejoin()">
+                                    <span class="toggle-slider"></span>
+                                </label>
+                            </div>
+                        </div>
+
                         <div class="setting-row" data-advanced="1">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.bluetooth_keepalive">Keep Bluetooth on while parked</div>
@@ -2164,7 +2178,7 @@
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/settings-hydration.js?v=1"></script>
     <script src="../shared/oem-dashcam-settings.js?v=3"></script>
-    <script src="../shared/surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1-assistdrive1-byd100fsentry1-custom3-flat1-recapply1-sentryname1-sentrycap1-criticaldwell1-carpower1-sentryacc1-screenfilter2-parkedslw2-parkedassist2-plainassist1-simplepage1-di5assist2-clipmeta1"></script>
+    <script src="../shared/surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1-assistdrive1-byd100fsentry1-custom3-flat1-recapply1-sentryname1-sentrycap1-criticaldwell1-carpower1-sentryacc1-screenfilter2-parkedslw2-parkedassist2-plainassist1-simplepage1-di5assist2-clipmeta1-wifirejoin1"></script>
     <script src="../shared/safe-locations.js?v=10"></script>
     <script src="../shared/roi-schedule.js?v=7"></script>
     <script src="../shared/parking-settings.js?v=8"></script>
