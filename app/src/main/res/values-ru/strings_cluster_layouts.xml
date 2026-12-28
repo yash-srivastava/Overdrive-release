@@ -48,7 +48,7 @@
     <string name="cluster_layouts_stop_to_edit">Остановите макет, прежде чем изменить или удалить его сохранённую конфигурацию</string>
     <string name="cluster_layouts_app_unavailable">Одно из выбранных приложений удалено</string>
     <string name="cluster_layouts_unavailable">Макеты недоступны на этой платформе</string>
-    <string name="cluster_layouts_di5_unavailable">Макеты недоступны в режиме DI5. Способ вывода изображения поверх интерфейса в этой прошивке не проверен.</string>
+    <string name="cluster_layouts_di5_unavailable">В режиме DiLink 5 макеты недоступны. На этой прошивке их работу ещё не проверяли.</string>
     <string name="cluster_layouts_no_apps">Установленные приложения не найдены. RoadSense по-прежнему доступен.</string>
     <string name="cluster_layouts_intro">Настройте приборную панель под приложения, которыми пользуетесь.</string>
     <string name="cluster_layouts_touch_help">Коснитесь нужного окна на копии экрана приборной панели. Кнопки «Назад», «Главный экран» и регулировки громкости будут действовать в этом окне.</string>

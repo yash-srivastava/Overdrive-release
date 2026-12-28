@@ -59,6 +59,8 @@ public final class AmbientProbe {
     private static final int OFF = 2;
 
     private static final int BRIGHTNESS_MAX = 5;
+    /** DiLink 5: BYD's slider goes 1-6 on the Sealion 7 (car-tested). */
+    private static final int DILINK5_BRIGHTNESS_MAX = 6;
 
     /** Highest colour BydDataCollector.setAmbientLightZoned will write. */
     private static final int WRITABLE_COLOUR_MAX = 31;
@@ -354,9 +356,10 @@ public final class AmbientProbe {
         if (zone.has("brightness")) {
             if (zone.has("colour")) settle();   // same zone, but still two writes in a row
             int level = clamp(zone.getInt("brightness"), 0, BRIGHTNESS_MAX);
-            // DI5 brightness commands switch the cabin on; a restore must not.
+            // DI5 brightness commands switch the cabin on; a restore must not. DI5 levels go to 6.
             r.put("brightness", com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()
-                    ? collector.restoreDiLink5AmbientLevel(zoneName, level)
+                    ? collector.restoreDiLink5AmbientLevel(zoneName,
+                            clamp(zone.getInt("brightness"), 0, DILINK5_BRIGHTNESS_MAX))
                     : collector.setAmbientBrightnessZoned(zoneName, level * 20));
         }
         return r;

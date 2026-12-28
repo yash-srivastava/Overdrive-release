@@ -23,7 +23,9 @@ import java.util.function.BooleanSupplier
  * first. This object layers a last-resort, firmware-gated OEM fallback on top: after repeated
  * closed-port observations and a settling period, and only while parked and keep-awake, it binds
  * the OEM enablement services once to try to re-open ADB. With the shipped defaults (empty
- * allowlist, switch off) the gate never allows it, so no OEM service is ever bound.
+ * allowlist, switch off) the gate never allows it, so this escalation binds no OEM service.
+ * The classic fallback ([com.overdrive.app.launcher.adb.DiLink5ClassicAdbFallback]) is separate:
+ * it binds the settings service behind the automatic restore switch.
  *
  * <p>All entry points are cheap (a few field reads and a synchronized counter update) and run on
  * the port-watch thread; they never block, never touch the shared ADB connection lock, and never

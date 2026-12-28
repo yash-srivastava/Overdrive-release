@@ -23,12 +23,27 @@ import com.overdrive.app.automation.value.StringValue;
  */
 public class SavedSeatPositionType extends StringSchemaType {
     private static final String TYPE = "savedSeatPosition";
+    /** The value of the "Any position" choice, offered only when {@code allowAny}. No store id has this form. */
+    public static final String ANY = "any";
+
+    private final boolean allowAny;
 
     /**
      * @param label An id and display name for this position selector
      */
     public SavedSeatPositionType(Label label) {
+        this(label, false);
+    }
+
+    /** @param allowAny also offer "Any position" (value {@link #ANY}), e.g. for a trigger */
+    public SavedSeatPositionType(Label label, boolean allowAny) {
         super(label, TYPE);
+        this.allowAny = allowAny;
+    }
+
+    @Override
+    protected void appendSchemaFields(org.json.JSONObject json) throws org.json.JSONException {
+        if (allowAny) json.put("any", true);
     }
 
     /**

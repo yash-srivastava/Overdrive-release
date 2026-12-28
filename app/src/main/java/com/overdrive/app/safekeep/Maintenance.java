@@ -47,6 +47,7 @@ final class Maintenance {
         SafeKeepConfig c = e.cfg;
         try {
             if (e.signals.capture(5000).clockValid) {
+                timeUnsetLoss(System.currentTimeMillis());
                 for (SafeKeepConfig.Lane lane : new SafeKeepConfig.Lane[]{SafeKeepConfig.Lane.EVIDENCE,
                         SafeKeepConfig.Lane.ARCHIVE}) {
                     List<SafeKeepConfig.Route> routes = c.routesFor(lane);
@@ -79,6 +80,29 @@ final class Maintenance {
         e.wake();
     }
 
+    /** The anchor minus the backfill, never past the 30-day floor or {@code notBefore}. */
+    static long windowStart(long anchor, int backfillDays, long now, long notBefore) {
+        return Math.max(Math.max(anchor - backfillDays * DAY, now - Math.max(30, backfillDays) * DAY), notBefore);
+    }
+
+    /** After a ledger loss, when driving footage restarts from (the loss time); 0 when never lost. */
+    private long archiveResetAt() {
+        String v = e.ledger.kv(Ledger.RESET_ARCHIVE);
+        if (v == null || v.isEmpty()) return 0L;
+        try {
+            return Long.parseLong(v);
+        } catch (NumberFormatException ex) {
+            return System.currentTimeMillis();
+        }
+    }
+
+    /** A loss that came with an unset clock is timed at the first sweep with a set one. */
+    private void timeUnsetLoss(long now) {
+        for (String key : new String[]{Ledger.RESET_ARCHIVE, Ledger.RESET_BUDGET}) {
+            if ("1".equals(e.ledger.kv(key))) e.ledger.putKv(key, Long.toString(now));
+        }
+    }
+
     /** First time this key is seen (clock already validated), so "0 days" never backfills older footage. */
     private long anchor(String key) {
         String since = e.ledger.kv(key);
@@ -98,14 +122,14 @@ final class Maintenance {
     /** Backfill window start per destination: its own first-seen time minus its route's backfill days. */
     private Map<String, Long> windows(SafeKeepConfig c, SafeKeepConfig.Lane lane, List<SafeKeepConfig.Route> routes) {
         long now = System.currentTimeMillis();
+        // Evidence is checked again over its backfill after a ledger loss; driving footage only from the loss on.
+        long notBefore = lane == SafeKeepConfig.Lane.ARCHIVE ? archiveResetAt() : 0L;
         Map<String, Long> out = new HashMap<>();
         for (SafeKeepConfig.Route r : routes) {
             for (String d : r.destIds) {
                 SafeKeepConfig.Destination dc = c.destination(d);
                 if (dc == null || !dc.enabled) continue;
-                long from = anchor("since." + lane.id + "." + d) - r.backfillDays * DAY;
-                long floor = now - Math.max(30, r.backfillDays) * DAY;
-                long w = Math.max(from, floor);
+                long w = windowStart(anchor("since." + lane.id + "." + d), r.backfillDays, now, notBefore);
                 Long prev = out.get(d);
                 out.put(d, prev == null ? w : Math.min(prev, w));
             }
@@ -177,6 +201,8 @@ final class Maintenance {
     private boolean missingFor(String destId, File anchor, boolean recent) {
         if (!e.ledger.hasRowFor(destId, Naming.fileKey(anchor.getName()))) return true;
         if (!recent) return false;
+        SafeKeepConfig.Destination d = e.cfg.destination(destId);
+        if (d != null && !d.includesMediaFile(false)) return false;
         File dir = anchor.getParentFile();
         String stem = Naming.stem(anchor.getName());
         for (String ext : SIDECARS) {
@@ -267,7 +293,7 @@ final class Maintenance {
                 }
                 checkQuota(drv, d, budget);
             } catch (DestError err) {
-                if (err.kind == DestError.Kind.AUTH_EXPIRED) e.setDestState(d.id, "needs_auth", err.getMessage(), 0);
+                if (err.kind == DestError.Kind.AUTH_EXPIRED) e.recordAuthFailure(d.id, err.getMessage(), System.currentTimeMillis());
                 logger.warn("Retention on " + d.id + " stopped: " + err.getMessage());
             } catch (Throwable t) {
                 logger.warn("Retention on " + d.id + " failed: " + t.getMessage());

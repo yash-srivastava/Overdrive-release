@@ -100,7 +100,6 @@ class GlassRoadSenseView(context: Context, env: GlassEnv, ticker: GlassTicker) :
     private val verge = Path(); private val asphalt = Path(); private val kerbL = Path(); private val kerbR = Path()
     private var roadShaders: Array<Shader>? = null
     private val postShader = LinearGradient(0f, 0f, 1f, 0f, intArrayOf(0xFFC9CFCE.toInt(), 0xFF8E9695.toInt(), 0xFF5E6564.toInt()), floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP)
-    private val m = Matrix()
     private val r = RectF()
     private var glowShader: RadialGradient? = null
     private var glowColor = 0

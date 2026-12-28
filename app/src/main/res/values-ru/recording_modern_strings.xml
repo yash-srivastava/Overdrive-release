@@ -25,7 +25,7 @@
     <string name="cd_player_mute_audio">Выключить звук</string>
     <string name="video_player_buffering">Загрузка видео</string>
     <string name="video_player_error_title">Не удалось воспроизвести запись</string>
-    <string name="video_player_error_decoder_hint">Пока OverDrive ведёт запись, в мультимедийной системе может не хватать свободных видеодекодеров. В режиме «Временная шкала» этот ролик всё равно можно посмотреть, но воспроизведение будет медленнее.</string>
+    <string name="video_player_error_decoder_hint">Пока OverDrive ведёт запись, мультимедийной системе может не хватать ресурсов для воспроизведения видео. В режиме «Временная шкала» этот ролик всё равно можно посмотреть, но воспроизведение будет медленнее.</string>
     <string name="video_player_error_body">Возможно, файл недоступен или накопитель отключён.</string>
     <string name="video_player_retry">Повторить попытку</string>
     <string name="video_player_next">Следующая запись</string>

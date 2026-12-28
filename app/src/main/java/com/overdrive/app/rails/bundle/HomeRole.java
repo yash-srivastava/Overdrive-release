@@ -13,6 +13,7 @@ import com.overdrive.rails.bundle.BundleContract;
 
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -48,6 +49,56 @@ final class HomeRole {
         } catch (RuntimeException unavailable) {
             return null;
         }
+    }
+
+    /**
+     * The default HOME of {@code userId} as "package/class", or null when Android would ask or it can't be read. In
+     * core's own user, as {@link #current(PackageManager)} reads it. Another user's (the driver's, on a head unit whose
+     * system user runs headless, while core runs in user 0) is, from Android 10, that user's HOME role holder: what
+     * {@link #set} changes for that user, read as the shell may read it. Below Android 10 there is no role to ask, and
+     * core's own user's is the answer, as before.
+     */
+    static String current(Context context, int userId) {
+        if (userId == myUserId() || Build.VERSION.SDK_INT < 29) {
+            ComponentName home = current(context.getPackageManager());
+            return home == null ? null : home.flattenToString();
+        }
+        List<String> holders = roleHolders(context, userId);
+        if (holders == null || holders.isEmpty()) return null;
+        return homeOf(holders.get(0),
+                homeComponents(com.overdrive.app.util.ShellUser.context(context, userId).getPackageManager()));
+    }
+
+    /**
+     * {@code pkg}'s HOME activity, "package/class": the launcher's HOME alias, else the first of {@code homes}
+     * ("package/class") in that package, else "package/package" (its class unknown: only whose HOME it is counts).
+     */
+    static String homeOf(String pkg, Collection<String> homes) {
+        if (BundleContract.LAUNCHER_PACKAGE.equals(pkg)) {
+            return BundleContract.LAUNCHER_PACKAGE + "/" + BundleContract.LAUNCHER_HOME_ALIAS;
+        }
+        for (String home : homes) {
+            if (home.startsWith(pkg + "/")) return home;
+        }
+        return pkg + "/" + pkg;
+    }
+
+    /** Every HOME activity {@code pm} lists, "package/class"; none when it can't say. */
+    private static List<String> homeComponents(PackageManager pm) {
+        List<String> out = new ArrayList<>();
+        try {
+            for (ResolveInfo ri : pm.queryIntentActivities(homeIntent(), PackageManager.MATCH_DEFAULT_ONLY)) {
+                if (ri.activityInfo != null) out.add(ri.activityInfo.packageName + "/" + ri.activityInfo.name);
+            }
+        } catch (RuntimeException unavailable) {
+            // None known: the package alone.
+        }
+        return out;
+    }
+
+    /** Core's own user: it runs as the shell, in user 0. */
+    private static int myUserId() {
+        return android.os.Process.myUid() / 100_000;
     }
 
     /**

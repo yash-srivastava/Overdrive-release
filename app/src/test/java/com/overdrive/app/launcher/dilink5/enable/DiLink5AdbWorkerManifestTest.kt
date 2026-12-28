@@ -170,12 +170,15 @@ class DiLink5AdbWorkerManifestTest {
         assertTrue(found == recoveryIds)
         val fragment = source("src/main/java/com/overdrive/app/ui/fragment/settings/SettingsAdbFragment.kt")
         assertTrue(fragment.contains(
-            "groupDiLink5AdbTlsAdvanced.visibility = if (tlsAvailable) View.VISIBLE else View.GONE",
+            "groupDiLink5AdbTlsAdvanced.visibility = if (availability.tls) View.VISIBLE else View.GONE",
         ))
-        assertFalse(fragment.contains(
-            "groupAdbRecovery.visibility = if (tlsAvailable)",
-        ))
-        assertTrue(fragment.contains("modeAvailable || recoveryOwned"))
+        assertFalse(fragment.contains("groupAdbRecovery.visibility = if (availability.tls)"))
+        assertTrue(fragment.contains("if (availability.recoveryVisible) View.VISIBLE else View.GONE"))
+        // #2309: the decisions live in AdbSettingsAvailability; the recovery section still shows
+        // for a recovery in progress, and the TLS one never for the BYD100F local-only scope.
+        val availability = source("src/main/java/com/overdrive/app/ui/fragment/settings/AdbSettingsAvailability.kt")
+        assertTrue(availability.contains("recoveryVisible = recovery != null || recoveryOwned"))
+        assertTrue(availability.contains("val wireless = tls && !localOnly"))
     }
 
     private fun source(path: String) = String(Files.readAllBytes(Paths.get(path)), Charsets.UTF_8)

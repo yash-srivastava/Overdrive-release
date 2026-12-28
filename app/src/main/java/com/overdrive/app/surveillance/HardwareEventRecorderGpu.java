@@ -1,5 +1,6 @@
 package com.overdrive.app.surveillance;
 
+import com.overdrive.app.diagnostics.PipelineStats;
 import com.overdrive.app.storage.removable.RemovableStorageFs;
 
 import android.graphics.ImageFormat;
@@ -854,14 +855,22 @@ public class HardwareEventRecorderGpu {
         // for stats/PTS-tracking sees the original encoder timestamp.
         long absolutePts = info.presentationTimeUs;
         info.presentationTimeUs = rebasedPts;
+        long writeStart = PipelineStats.startWrite();
         try {
             mux.writeSampleData(trackIdx, data, info);
         } catch (Exception e) {
+            PipelineStats.count(PipelineStats.WRITE_FAILED);
             info.presentationTimeUs = absolutePts;
             throw e instanceof RuntimeException
                 ? (RuntimeException) e : new RuntimeException(e);
         }
         info.presentationTimeUs = absolutePts;
+        PipelineStats.count(PipelineStats.WRITE);
+        if (firstFramePtsUs < 0) PipelineStats.count(PipelineStats.FIRST_WRITE);
+        if (writeStart != 0L) {
+            PipelineStats.timing(PipelineStats.WRITE_TIME, System.nanoTime() - writeStart);
+            if (drainUs > 0) PipelineStats.timing(PipelineStats.PACKET_AGE, writeStart - drainUs * 1000L);
+        }
         // Track REBASED PTS for duration computation. The close path uses
         // (lastFramePtsUs - firstFramePtsUs) which on a rebased timeline
         // is just lastFramePtsUs (since firstFramePtsUs == 0).
@@ -1475,7 +1484,6 @@ public class HardwareEventRecorderGpu {
     // SOTA: Background drainer thread (moves SD card I/O off GL thread)
     private volatile boolean drainerRunning = false;
     private Thread drainerThread;
-    private static final int DRAIN_INTERVAL_MS = 16;  // ~60Hz cadence, matches frame arrival rate
     // Drainer thread: block in the codec for up to 50 ms (under one frame at 15 fps),
     // so an idle wait is one codec round trip instead of 10 ms polls plus sleeps.
     // It also bounds how long a stop waits for an idle drainer: the native dequeue
@@ -1602,7 +1610,7 @@ public class HardwareEventRecorderGpu {
     // volatile, weak-memory-model devices may publish stale values to
     // these readers across thread boundaries.
     private volatile boolean recording = false;
-    private String outputPath;
+    private volatile String outputPath;
     private File tempFile;
     /** Controls who may initiate Telegram upload when this clip finalizes. */
     public enum VideoUploadPolicy {
@@ -1851,7 +1859,7 @@ public class HardwareEventRecorderGpu {
         }
     }
 
-    // ---- Geo-tagging snapshot (for v3 sidecar geo block) -----------------
+    // ---- GPS snapshot (for MP4 metadata and optional v3 sidecar geo) ------
     // Captured at triggerEventRecording start, before MediaMuxer.start().
     // Re-read on every rotation so each segment carries its own startLocation
     // matching the time it actually began. Sentinel values (Double.NaN) mean
@@ -4378,12 +4386,15 @@ public class HardwareEventRecorderGpu {
                 try {
                     muxer = RemovableStorageFs.newMuxer(new java.io.File(tempFile.getAbsolutePath()), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
 
-                    // ISO 6709 location box in the moov atom. Apple Photos,
-                    // GoPro Quik, VLC and most map-aware libraries surface
-                    // it as the recording's geotag. Wrapped: a malformed
-                    // (NaN/0) coordinate must not break the recording.
+                    // ISO 6709 location box in the moov atom. This is
+                    // independent of the JSON place-name sidecar setting.
+                    // Wrapped: a malformed (NaN/0) coordinate must not
+                    // break the recording.
                     try {
-                        if (!Double.isNaN(startGeoLat) && !Double.isNaN(startGeoLng)) {
+                        String geoFlow = inferGeocodingFlow(outputPath);
+                        if (com.overdrive.app.config.UnifiedConfigManager
+                                    .isClipLocationMetadataEnabledForFlow(geoFlow)
+                                && !Double.isNaN(startGeoLat) && !Double.isNaN(startGeoLng)) {
                             // MediaMuxer requires |lat| <= 90 and |lng| <= 180.
                             float lat = (float) Math.max(-90.0, Math.min(90.0, startGeoLat));
                             float lng = (float) Math.max(-180.0, Math.min(180.0, startGeoLng));
@@ -4682,8 +4693,9 @@ public class HardwareEventRecorderGpu {
      * once per recording (and once per rotated segment via the rotation
      * path). Wrapped in a wide catch — GPS lookup must never break recording.
      *
-     * <p>Skipped entirely when geocoding is disabled for the relevant flow
-     * (recording vs surveillance — derived from the output filename prefix).
+     * <p>Skipped entirely when both place-name tagging and embedded clip
+     * location metadata are disabled for the relevant flow (recording vs
+     * surveillance — derived from the output filename prefix).
      * The unified config check is cheap (cached map lookup) so we read it
      * on every start, which means a mid-recording toggle takes effect at
      * the next rotation boundary without any explicit invalidation.
@@ -4697,7 +4709,9 @@ public class HardwareEventRecorderGpu {
         try {
             String flow = inferGeocodingFlow(outputPath);
             if (!com.overdrive.app.config.UnifiedConfigManager
-                    .isGeocodingEnabledForFlow(flow)) {
+                        .isGeocodingEnabledForFlow(flow)
+                    && !com.overdrive.app.config.UnifiedConfigManager
+                        .isClipLocationMetadataEnabledForFlow(flow)) {
                 return;
             }
             com.overdrive.app.monitor.GpsMonitor gps =
@@ -6430,7 +6444,7 @@ public class HardwareEventRecorderGpu {
             logger.info("Encoder drainer thread started");
             // SOTA Tier-A: replace poll+sleep with the encoder's native
             // blocking dequeue. Previously we did dequeueOutputBuffer(timeout=0)
-            // + Thread.sleep(DRAIN_INTERVAL_MS=16) which added up to 16 ms of
+            // + Thread.sleep(16) which added up to 16 ms of
             // post-encode latency between every drain tick. At 15 fps the
             // per-frame budget is 66 ms, so 16 ms idle was ~24% of budget; on
             // bursty pre-record flushes the encoder's output queue saturated
@@ -7427,6 +7441,7 @@ public class HardwareEventRecorderGpu {
                     // already filtered above).
                     lastEncodedFrameMs = System.currentTimeMillis();
                     lastEncodedFrameElapsedMs = android.os.SystemClock.elapsedRealtime();
+                    PipelineStats.count(PipelineStats.CODEC_OUTPUT);
                     codedFrameCount++;
                     logEncodedFps(lastEncodedFrameElapsedMs);
                     dispatchFreshFrameListener();
@@ -7923,10 +7938,13 @@ public class HardwareEventRecorderGpu {
                 : null;
 
             // ISO 6709 geotag for the new segment (must precede start()).
-            // Same coordinate-clamping discipline as the trigger path —
-            // never let a malformed coord break rotation.
+            // The explicit per-flow preference controls MP4 metadata;
+            // JSON place tagging may be enabled independently.
             try {
-                if (!Double.isNaN(startGeoLat) && !Double.isNaN(startGeoLng)) {
+                String geoFlow = inferGeocodingFlow(outputPath);
+                if (com.overdrive.app.config.UnifiedConfigManager
+                            .isClipLocationMetadataEnabledForFlow(geoFlow)
+                        && !Double.isNaN(startGeoLat) && !Double.isNaN(startGeoLng)) {
                     float lat = (float) Math.max(-90.0, Math.min(90.0, startGeoLat));
                     float lng = (float) Math.max(-180.0, Math.min(180.0, startGeoLng));
                     newMuxer.setLocation(lat, lng);

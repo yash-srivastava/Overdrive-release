@@ -39,6 +39,8 @@ public class CaptureVariableAction extends DeclaredAction {
     private static final String SOURCE_AMBIENT_BRIGHTNESS_FRONT = "ambientBrightnessFront";
     private static final String SOURCE_AMBIENT_BRIGHTNESS_REAR = "ambientBrightnessRear";
     private static final int AMBIENT_LEVEL_MAX = 5;
+    /** DiLink 5 levels go to 6 (the Sealion 7's slider); Set Ambient Brightness maps percent back by 6. */
+    private static final int DI5_AMBIENT_LEVEL_MAX = 6;
     private static final long DI5_READ_WINDOW_MS = 2000;
     private static final long DI5_READ_RETRY_MS = 400;
 
@@ -179,6 +181,11 @@ public class CaptureVariableAction extends DeclaredAction {
         if (!brightness) return colour >= 1 ? Integer.toString(colour) : null;
         if (!z.has("brightness")) return null;
         int level = z.optInt("brightness", -1);
+        // DI5: round(level * 100 / 6) restores as the same level through round(percent / 100 * 6).
+        if (DiLink5Platform.isSelected()) {
+            if (level < 0 || level > DI5_AMBIENT_LEVEL_MAX || (level == 0 && colour < 1)) return null;
+            return Integer.toString(Math.round(level * 100f / DI5_AMBIENT_LEVEL_MAX));
+        }
         if (level < 0 || level > AMBIENT_LEVEL_MAX || (level == 0 && colour < 1)) return null;
         return Integer.toString(level * 20);
     }

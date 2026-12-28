@@ -37,4 +37,13 @@ oneway interface IBarCallback {
 
     /** Another renderer attached in this one's place (BarContract.DETACHED_*). */
     void onDetached(int reason);
+
+    /**
+     * From BarContract.VERSION_LAYER: surface's layer for its generation is mode (BarContract.LAYER_*) now, opaque from
+     * the frame asked; seq is the IRailsBar.setLayer this answers, or 0 when core sends it unasked. epoch is core's
+     * latest for the layer: it moves on once a resize core made has landed, unasked, after the onSurface with the new
+     * size (the layer stays translucent while a resize is under way). BarContract.LAYER_EPOCH_NONE: this core can't
+     * change layers on this head unit.
+     */
+    void onLayer(int surface, int generation, int epoch, int mode, int seq);
 }

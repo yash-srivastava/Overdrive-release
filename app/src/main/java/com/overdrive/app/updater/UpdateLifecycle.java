@@ -2,8 +2,11 @@ package com.overdrive.app.updater;
 
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageInfo;
+import android.os.SystemClock;
 import android.util.Log;
 
+import com.overdrive.app.byd.routing.DrivingSafetyGuard;
 import com.overdrive.app.launcher.AdbDaemonLauncher;
 import com.overdrive.app.util.ShellProcessScripts;
 
@@ -53,6 +56,10 @@ public final class UpdateLifecycle {
 
     public static final String EXTRA_POST_UPDATE = "post_update";
 
+    private static final String PREFS = "app_updater";
+    /** lastUpdateTime of the install whose daemons were last reset. */
+    private static final String KEY_RESET_INSTALL = "daemons_reset_for_install";
+
     private UpdateLifecycle() {}
 
     /** Detects whether this launch came right after a package install. */
@@ -61,11 +68,46 @@ public final class UpdateLifecycle {
         if (new File(POST_UPDATE_FILE).exists()) return true;
         if (new File(UPDATE_IN_PROGRESS_FILE).exists()) return true;
         try {
-            return ctx.getSharedPreferences("app_updater", Context.MODE_PRIVATE)
+            return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                     .getBoolean("just_updated", false);
         } catch (Exception ignored) {
             return false;
         }
+    }
+
+    /**
+     * True once after an APK was installed over this app by hand. DiLink 3 often blocks MY_PACKAGE_REPLACED then, so
+     * none of the markers above is set and the previous version's daemons keep running. Waits for a parked car: the
+     * reset stops the dashcam for about a minute. For MainActivity only: the keep-alive service must not hold the
+     * daemons back for a reset that comes when the app is opened. Asks the daemon, so not on the main thread.
+     */
+    public static boolean claimManualInstall(Context ctx) {
+        long install = installToReset(ctx);
+        return install != 0L && !DrivingSafetyGuard.isMovementBlockedViaDaemon() && rememberReset(ctx, install);
+    }
+
+    /** lastUpdateTime of the installed APK while the daemons may still be the previous version's, else 0. */
+    private static long installToReset(Context ctx) {
+        try {
+            PackageInfo info = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0);
+            long done = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong(KEY_RESET_INSTALL, 0L);
+            long bootTime = System.currentTimeMillis() - SystemClock.elapsedRealtime();
+            return needsReset(info.firstInstallTime, info.lastUpdateTime, done, bootTime) ? info.lastUpdateTime : 0L;
+        } catch (Exception e) {
+            Log.w(TAG, "install time not read: " + e.getMessage());
+            return 0L;
+        }
+    }
+
+    /** Stored before the reset: one that can't be remembered would come back at every start. */
+    private static boolean rememberReset(Context ctx, long install) {
+        return install != 0L && ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putLong(KEY_RESET_INSTALL, install).commit();
+    }
+
+    /** Installed over an earlier version since the head unit started, and its daemons haven't been reset yet. */
+    static boolean needsReset(long firstInstallTime, long lastUpdateTime, long resetFor, long bootTime) {
+        return lastUpdateTime != firstInstallTime && lastUpdateTime != resetFor && lastUpdateTime > bootTime;
     }
 
     /**
@@ -76,6 +118,7 @@ public final class UpdateLifecycle {
     public static void hardResetDaemons(Context ctx, Runnable onComplete) {
         Log.i(TAG, "post-update detected — hard-resetting daemons");
         long start = System.currentTimeMillis();
+        rememberReset(ctx, installToReset(ctx));
         String diLink5CaptureCleanup = com.overdrive.app.camera.dilink5.DiLink5CaptureStop
                 .updateKillScriptIfSelected();
         // We allocate a fresh AdbDaemonLauncher here because hardResetDaemons

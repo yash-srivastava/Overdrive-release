@@ -9,7 +9,7 @@
     <string name="wgsetup_status_connecting">Подключаемся к %1$s…</string>
     <string name="wgsetup_status_reloading">Применяем новую конфигурацию…</string>
     <string name="wgsetup_status_error">Ошибка: %1$s</string>
-    <string name="wgsetup_status_unavailable">Состояние неизвестно: служба недоступна</string>
+    <string name="wgsetup_status_unavailable">Состояние неизвестно: служба камер недоступна</string>
     <string name="wgsetup_handshake_seconds">Последний обмен ключами — %1$d с назад</string>
     <string name="wgsetup_handshake_minutes">Последний обмен ключами — %1$d мин назад</string>
     <string name="wgsetup_handshake_hours">Последний обмен ключами — %1$d ч назад</string>

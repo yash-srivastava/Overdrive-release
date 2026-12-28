@@ -19,4 +19,6 @@
     <string name="cluster_text_unavailable">클러스터 텍스트 필드를 확인할 수 없습니다. 캐스트 및 접근성 연결을 확인한 후 다시 시도하세요.</string>
     <string name="cluster_text_rejected">앱에서 텍스트를 확인하지 않았습니다. 다시 시도하기 전에 클러스터 필드를 확인하세요.</string>
     <string name="cluster_text_submit_rejected">텍스트는 전송되었지만 앱에서 Enter 입력을 수락하지 않았습니다. 클러스터 앱에서 직접 제출하세요.</string>
+    <string name="cluster_text_turning_on">클러스터 텍스트 입력 켜는 중…</string>
+    <string name="cluster_text_turn_on_failed">클러스터 텍스트 입력을 켤 수 없습니다. OverDrive가 실행 중인지 확인한 후 다시 시도하세요.</string>
 </resources>

@@ -145,12 +145,60 @@ public class AcVentControlTest {
         assertTrue(hal.writes.isEmpty());
     }
 
+    /**
+     * climate-vents: the launcher's rails read the vents in one go. Without the vent ids (the test stub) the car has
+     * none, and nothing is read; a stale reading is cleared.
+     */
+    @Test
+    public void railsReadingWithoutTheIdsSaysNoVentsAndReadsNothing() {
+        if (BydFeatureIds.isResolved(BydFeatureIds.AC_FRONT_ELECTRIC_TUYERE_SELF_STUDY_MARKER)) {
+            return; // A stub that publishes the ids is covered by the resolved-path tests.
+        }
+        FakeHal hal = new FakeHal();
+        AcVentControl.Reading r = new AcVentControl.Reading();
+        r.supported = Boolean.TRUE;
+        r.mode[0] = AcVentControl.MODE_FREE;
+        r.h[0] = 5;
+        AcVentControl.read(hal, r);
+        assertEquals(Boolean.FALSE, r.supported);
+        assertNull(r.mode[0]);
+        assertNull(r.mode[1]);
+        for (int i = 0; i < AcVentControl.VENT_COUNT; i++) {
+            assertEquals(Integer.MIN_VALUE, r.h[i]);
+            assertEquals(Integer.MIN_VALUE, r.v[i]);
+        }
+        assertTrue(hal.reads.isEmpty());
+    }
+
+    /** climate-vents: a direction command's read-back: one vent's two angles, a closed vent's raw 38 as no position. */
+    @Test
+    public void oneVentsDirectionReadsBackAsDegrees() {
+        FakeHal hal = new FakeHal();
+        hal.values.put(11, 120);
+        hal.values.put(12, 38);
+        int[] out = {1, 2};
+        assertTrue(AcVentControl.readDirection(hal, new int[] {11, 12}, out));
+        assertEquals(-8, out[0]);
+        assertEquals(Integer.MIN_VALUE, out[1]);
+        hal.values.put(12, 133);
+        assertTrue(AcVentControl.readDirection(hal, new int[] {11, 12}, out));
+        assertEquals(5, out[1]);
+        // no such vent, nowhere to put it, or an id this framework lacks
+        assertFalse(AcVentControl.readDirection(hal, 4, out));
+        assertFalse(AcVentControl.readDirection(hal, 0, new int[1]));
+        assertTrue(AcVentControl.readDirection(hal, new int[] {11, BydFeatureIds.UNRESOLVED_ID}, out));
+        assertEquals(-8, out[0]);
+        assertEquals(Integer.MIN_VALUE, out[1]);
+    }
+
     private static final class FakeHal implements AcVentControl.Hal {
         int result = 0;
         final Map<Integer, Integer> values = new HashMap<>();
         final List<String> writes = new ArrayList<>();
+        final List<Integer> reads = new ArrayList<>();
 
         @Override public int get(int featureId) {
+            reads.add(featureId);
             Integer v = values.get(featureId);
             return v == null ? Integer.MIN_VALUE : v;
         }

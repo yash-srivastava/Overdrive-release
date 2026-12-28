@@ -12,6 +12,7 @@ package com.overdrive.glasskit.card
  * @property date the Clock's date line.
  * @property amPm the Clock's AM/PM, in 12 hours.
  * @property accent the Clock's time in the accent instead of the ink.
+ * @property tile a Car value or Car control tile's own options ([CardTile]).
  */
 data class CardStyle(
     val glass: Boolean = true,
@@ -20,6 +21,7 @@ data class CardStyle(
     val date: Boolean = true,
     val amPm: Boolean = true,
     val accent: Boolean = false,
+    val tile: CardTile = CardTile.DEFAULT,
 ) {
     enum class Weight { LIGHT, REGULAR, BOLD }
 
@@ -31,5 +33,34 @@ data class CardStyle(
 
     companion object {
         @JvmField val DEFAULT = CardStyle()
+    }
+}
+
+/**
+ * A Car value or Car control tile's options (its placement's flat config): how a value draws ([style], one of
+ * com.overdrive.glasskit.car.CarValueFormat's styles; null: its reading's default), round or boxed ([circle], only at
+ * a square span), the owner's [label] instead of the reading's name (null: the name), its [decimals] (-1: the
+ * reading's own), its [unit] (null: the car's own display units; else a CarValueFormat.unitChoices wire), its glyph
+ * ([iconHidden]), a gauge or bar's own range ([min], [max], NaN: the catalog's) and the bounds past which it shows in
+ * the warning colour ([warnBelow], [warnAbove], NaN: none), all in the reading's catalog unit; for a control what a
+ * tap sends ([tap]: null toggles or steps through; "on", "off" or one of its choices sends just that) and [hold]: a
+ * hold confirms every press (a risky control always needs one).
+ */
+data class CardTile(
+    val style: String? = null,
+    val label: String? = null,
+    val decimals: Int = -1,
+    val hold: Boolean = false,
+    val circle: Boolean = false,
+    val unit: String? = null,
+    val iconHidden: Boolean = false,
+    val min: Double = Double.NaN,
+    val max: Double = Double.NaN,
+    val warnBelow: Double = Double.NaN,
+    val warnAbove: Double = Double.NaN,
+    val tap: String? = null,
+) {
+    companion object {
+        @JvmField val DEFAULT = CardTile()
     }
 }

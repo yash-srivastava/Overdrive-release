@@ -1,0 +1,96 @@
+/*
+ * One-page settings of the new interface (#1944), in Simple and Advanced (recording.html, surveillance.html):
+ * .rec-new replaces the .rec-classic blocks, the settings behind "Show advanced options" follow it, and Apply
+ * floats. Tokens only, Chrome 58 safe.
+ */
+.rec-new { display: none; }
+html[data-od-ui] .rec-new { display: block; }
+html[data-od-ui] .rec-classic { display: none !important; }
+html[data-od-ui] .main-content .page-body { display: flex; flex-direction: column; }
+html[data-od-ui] .rec-new > *,
+html[data-od-ui] .main-content .page-body > .card.card { margin: 0 0 12px; } /* outranks the folded-card gap */
+.rec-row { display: flex; align-items: center; min-height: 72px; padding: 0 20px; color: var(--on-surface); text-decoration: none; }
+label.rec-row { cursor: pointer; }
+.rec-row + .rec-row, .rec-row + div + .rec-row { box-shadow: inset 0 1px 0 var(--hairline); }
+.rec-row > svg { flex: none; width: 24px; height: 24px; margin-right: 20px; color: var(--on-surface-variant); }
+.rec-row-text { flex: 1 1 auto; min-width: 0; padding: 8px 0; font-size: var(--fs-body); font-weight: 600; line-height: 1.35; overflow-wrap: break-word; }
+.rec-new .rec-row .rec-row-text > .setting-name { display: block; margin: 0; font: inherit; }
+.rec-row > .toggle-switch { flex: none; margin-left: 16px; }
+a.rec-row > .rec-row-text { min-width: auto; } /* a long value wraps, not the label */
+.rec-row-value { flex: 0 1 auto; min-width: 0; margin-left: 16px; text-align: end; color: var(--on-surface-variant); font-size: var(--fs-body); }
+.rec-row > .rec-row-chev { width: 20px; height: 20px; margin: 0 0 0 8px; }
+.rec-main { min-height: 112px; }
+.rec-main .rec-row-text { font-size: var(--fs-title); }
+.rec-main .rec-state { display: block; margin-top: 4px; color: var(--on-surface-variant); font-size: var(--fs-body); font-weight: 400; }
+.rec-main .rec-chip { flex: none; display: flex; align-items: center; justify-content: center; width: 56px; height: 56px; margin-right: 20px; border-radius: 16px; background: var(--well-2); color: var(--on-surface-variant); }
+.is-on > .rec-main .rec-chip { background: var(--primary); color: var(--on-primary); }
+.is-on.is-fault > .rec-main .rec-chip { background: var(--danger-soft); color: var(--danger); }
+.rec-when { padding: 0 20px 16px; }
+.rec-when-title { margin: 0 0 10px; font-size: var(--fs-body); font-weight: 600; }
+.rec-when-list { display: flex; }
+.rec-when-list > label { position: relative; flex: 1 1 0; min-width: 0; cursor: pointer; }
+.rec-when-list > label + label { margin-left: 12px; }
+.rec-when-list input { position: absolute; opacity: 0; }
+.rec-when-list span { display: flex; align-items: center; justify-content: center; box-sizing: border-box; height: 100%; min-height: 58px; padding: 8px 14px; border: 2px solid transparent; border-radius: var(--radius-md); background: var(--well); font-size: var(--fs-body); font-weight: 600; line-height: 1.3; text-align: center; }
+.rec-when-list input:checked + span { border-color: var(--primary); background: var(--primary-soft); }
+.rec-when-list input:focus + span { box-shadow: 0 0 0 2px var(--primary); }
+.rec-dash:not(.is-on) > .rec-when { display: none; }
+.rec-new [hidden] { display: none !important; }
+/* What stops it, with the one button that fixes it. */
+.rec-fix { display: flex; align-items: center; margin: 0 20px 16px; padding: 12px 12px 12px 16px; border-radius: var(--radius-md); background: var(--warning-soft); font-size: var(--fs-body); line-height: 1.4; }
+.rec-fix > span { flex: 1 1 auto; min-width: 0; }
+.rec-fix > button { flex: none; margin-left: 16px; }
+/* A line under the choices, and rows that belong to the switch above them. */
+.rec-note { display: flex; align-items: center; min-height: 56px; margin-top: -16px; padding: 0 20px; color: var(--on-surface-variant); font-size: var(--fs-body); text-decoration: none; }
+.rec-note > b { flex: none; margin-left: auto; padding-left: 16px; color: var(--primary); font-weight: 600; }
+.rec-sub { width: 100%; min-height: 56px; padding-left: 64px; border: 0; background: none; text-align: start; }
+.rec-sub > .rec-row-text { font-weight: 400; }
+button.rec-sub { cursor: pointer; }
+.rec-sub > .safe-zone-icon-btn { flex: 0 0 56px; width: 56px; height: 56px; }
+button.rec-sub > .rec-row-text { color: var(--primary); font-weight: 600; }
+/* "Custom settings active" › Show: the card it reveals in Simple is open, whatever its fold. */
+html[data-od-ui="simple"] .card[data-od-reveal].is-collapsed > .card-body { max-height: none !important; opacity: 1 !important; visibility: visible; }
+html[data-od-ui="simple"] .card[data-od-reveal] .card-collapse-chevron { display: none; }
+/* A card header only this interface has: the classic page has no title there, and its card stays open. */
+html:not([data-od-ui]) .rec-head { display: none; }
+html:not([data-od-ui]) .rec-head + .card-body { max-height: none !important; padding-top: 8px; opacity: 1 !important; visibility: visible; }
+html:not([data-od-ui]) .is-collapsed > .rec-head + .card-body { padding-bottom: var(--card-pad); }
+/* Section titles of the advanced settings (the tab names of the classic page). */
+.rec-group { display: none; }
+html[data-od-ui="advanced"] .rec-group { display: block; margin: 12px 4px 10px; color: var(--on-surface-variant); font-size: var(--fs-body); font-weight: 600; }
+[dir="rtl"] .rec-row > svg, [dir="rtl"] .rec-main .rec-chip { margin-right: 0; margin-left: 20px; }
+[dir="rtl"] .rec-row > .toggle-switch, [dir="rtl"] .rec-row-value { margin-left: 0; margin-right: 16px; }
+[dir="rtl"] .rec-row > .rec-row-chev { margin: 0 8px 0 0; transform: scaleX(-1); }
+[dir="rtl"] .rec-when-list > label + label { margin-left: 0; margin-right: 12px; }
+[dir="rtl"] .rec-fix { padding: 12px 16px 12px 12px; }
+[dir="rtl"] .rec-fix > button { margin-left: 0; margin-right: 16px; }
+[dir="rtl"] .rec-note > b { margin-left: 0; margin-right: auto; padding-left: 0; padding-right: 16px; }
+[dir="rtl"] .rec-sub { padding-left: 20px; padding-right: 64px; }
+@media (max-width: 768px) {
+    .rec-when-list { display: block; }
+    .rec-when-list > label { display: block; }
+    .rec-when-list > label + label, [dir="rtl"] .rec-when-list > label + label { margin: 8px 0 0; }
+    .rec-when-list span { justify-content: flex-start; min-height: 56px; text-align: start; }
+    .rec-note { margin-top: 0; padding-bottom: 12px; }
+    .rec-fix { display: block; padding: 16px; }
+    .rec-fix > button, [dir="rtl"] .rec-fix > button { width: 100%; margin: 12px 0 0; }
+}
+/* Car: the whole Simple page fits its 548px window, 56px targets kept. */
+html[data-od-ui][data-android-embed="1"] .main-content .page-body { padding-top: 12px; padding-bottom: 12px; }
+[data-android-embed="1"] .rec-row { min-height: 58px; }
+[data-android-embed="1"] .rec-main { min-height: 84px; }
+/* No tab strip; Apply floats bottom-right, only while an advanced setting is unsaved. */
+html[data-od-ui] body.ot-tabs-on .main-content > .bottom-tabs.is-inflow { height: 0; margin: 0; padding: 0; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+html[data-od-ui] body.ot-tabs-on .bottom-tabs-track,
+html[data-od-ui] body.ot-tabs-on .bottom-tab-action #btnApply:not(.has-changes) { display: none; }
+html[data-od-ui] body.ot-tabs-on .bottom-tabs.is-inflow .bottom-tab-action { position: fixed; right: 24px; bottom: 24px; left: auto; margin: 0; padding: 0; background: none; }
+[dir="rtl"][data-od-ui] body.ot-tabs-on .bottom-tabs.is-inflow .bottom-tab-action { right: auto; left: 24px; }
+html[data-od-ui] body.ot-tabs-on .bottom-tab-action #btnApply { box-shadow: 0 6px 18px rgba(0, 0, 0, 0.24); }
+/* Simple needs that room only when "Custom settings active" can show an advanced setting. */
+html[data-od-ui="advanced"] body.ot-tabs-on .main-content .page-body,
+html[data-od-ui] body.ot-tabs-on .main-content > [data-od-custom-slot]:not(:empty) ~ .page-body { padding-bottom: 96px; }
+@media (max-width: 768px) {
+    html.has-bottom-nav[data-od-ui] body.ot-tabs-on .bottom-tabs.is-inflow .bottom-tab-action { bottom: 92px; bottom: calc(var(--bottom-nav-h) + 16px + env(safe-area-inset-bottom, 0px)); }
+}
+html[data-od-ui][data-android-embed="1"] body.ot-tabs-on .bottom-tabs.is-inflow .bottom-tab-action { right: 64px; }
+[dir="rtl"][data-od-ui][data-android-embed="1"] body.ot-tabs-on .bottom-tabs.is-inflow .bottom-tab-action { right: auto; left: 64px; }

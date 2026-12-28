@@ -43,7 +43,7 @@ function fixture() {
         const header = element();
         const body = element();
         card.id = id;
-        if (closed) card.setAttribute('data-collapse-default', 'closed');
+        if (closed) card.setAttribute('data-collapse-default', closed === true ? 'closed' : closed);
         card.querySelector = selector => selector === ':scope > .card-header' ? header
             : selector === ':scope > .card-body' ? body : null;
         return { card, header, body, toggle: () => header.click() };
@@ -51,8 +51,16 @@ function fixture() {
     const a = makeCard('a', true);
     const b = makeCard('b', true);
     const c = makeCard('c', false);
+    const d = makeCard('d', 'closed-new');
+    const html = element();
+    const listeners = {};
+    function setInterface(mode) {
+        html.setAttribute('data-od-ui', mode);
+        listeners['od:ui-mode']();
+    }
     vm.runInNewContext(source, {
         window: {
+            addEventListener: (type, handler) => { listeners[type] = handler; },
             location: { pathname: '/settings.html' },
             localStorage: {
                 getItem: key => saved.get(key) || null,
@@ -61,7 +69,8 @@ function fixture() {
         },
         document: {
             readyState: 'complete',
-            querySelectorAll: () => [a.card, b.card, c.card],
+            documentElement: html,
+            querySelectorAll: () => [a.card, b.card, c.card, d.card],
             createElement: element,
             addEventListener: () => {}
         },
@@ -84,7 +93,7 @@ function fixture() {
         }
         now = target;
     }
-    return { a, b, c, advance, timers, saved };
+    return { a, b, c, d, setInterface, advance, timers, saved };
 }
 
 // A cleanup from the first opening must not interrupt the second opening.
@@ -181,4 +190,20 @@ for (const key of [{ key: 'Enter' }, { key: ' ' }, { keyCode: 13 }, { keyCode: 3
     a.toggle();
     assert.strictEqual(a.header.getAttribute('aria-expanded'), 'true');
 }
-console.log('app_collapse_animation_harness: 9 scenarios passed');
+// "closed-new" starts closed in the new interface only, follows a live switch, and keeps the driver's own choice.
+{
+    const { a, d, setInterface, saved } = fixture();
+    assert.strictEqual(d.header.getAttribute('aria-expanded'), 'true');
+    setInterface('simple');
+    assert.strictEqual(d.header.getAttribute('aria-expanded'), 'false');
+    assert.strictEqual(saved.size, 0);
+    d.toggle();
+    a.toggle();
+    setInterface('advanced');
+    assert.strictEqual(d.header.getAttribute('aria-expanded'), 'true');
+    d.toggle();
+    setInterface('');
+    assert.strictEqual(d.header.getAttribute('aria-expanded'), 'false');
+    assert.strictEqual(a.header.getAttribute('aria-expanded'), 'true', 'other cards are left alone');
+}
+console.log('app_collapse_animation_harness: 10 scenarios passed');

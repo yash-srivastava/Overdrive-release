@@ -447,6 +447,17 @@ public class EGLCore {
         }
     }
     
+    private boolean present(EGLSurface surface) {
+        var sampler = com.overdrive.app.diagnostics.DebugTrace.sampler;
+        if (sampler == null) return EGL14.eglSwapBuffers(eglDisplay, surface);
+        long start = System.nanoTime();
+        try {
+            return EGL14.eglSwapBuffers(eglDisplay, surface);
+        } finally {
+            sampler.getSwaps().add(System.nanoTime() - start, 0, -1, -1, -1);
+        }
+    }
+
     /**
      * Swaps buffers for the specified surface.
      * 
@@ -460,7 +471,7 @@ public class EGLCore {
             throw new IllegalArgumentException("Invalid surface");
         }
         
-        if (!EGL14.eglSwapBuffers(eglDisplay, surface)) {
+        if (!present(surface)) {
             int error = EGL14.eglGetError();
             String errorMsg = String.format("swapBuffers: EGL error 0x%x", error);
             logger.error(errorMsg);
@@ -486,7 +497,7 @@ public class EGLCore {
         // Stamp the exact camera sensor timestamp onto the encoder surface
         EGLExt.eglPresentationTimeANDROID(eglDisplay, surface, timestampNs);
         
-        if (!EGL14.eglSwapBuffers(eglDisplay, surface)) {
+        if (!present(surface)) {
             int error = EGL14.eglGetError();
             String errorMsg = String.format("swapBuffers: EGL error 0x%x", error);
             logger.error(errorMsg);

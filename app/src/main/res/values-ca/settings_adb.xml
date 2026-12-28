@@ -24,9 +24,14 @@
     <string name="settings_adb_tools_unavailable">L’activació manual no està disponible per al mode actual o les eines BYD instal·lades.</string>
     <string name="settings_adb_recovery_availability">La recuperació local necessita el permís d’ajustos concedit durant la configuració d’ADB. No necessita Wi-Fi ni el mode DiLink 5.</string>
     <string name="settings_adb_details_title">Detalls de l’últim intent</string>
+    <string name="settings_adb_status_wireless">ADB funciona mitjançant la depuració sense fil</string>
+    <string name="settings_adb_wireless_note">Aquesta unitat principal manté tancat el port 5555, per això OverDrive fa servir la depuració sense fil. Necessita Wi-Fi cada vegada que s’engega la unitat principal.</string>
     <string name="settings_adb_recovery_confirm_body">La recuperació local utilitza el permís d’ajustos ja concedit, sense Wi-Fi. DiLink 5 també pot utilitzar Wi-Fi validada i una clau autoritzada prèviament. Això pot obrir o restaurar l’accés ADB de xarxa al port 5555, accessible possiblement des d’altres dispositius de la xarxa del vehicle. Continueu només en una xarxa de confiança. L’autenticació amb clau ADB continua activa.</string>
     <string name="settings_adb_recovery_permission_missing">Falta el permís d’ajustos. Si ADB tampoc està disponible, utilitza primer Activa ADB o Opcions de desenvolupador i torna a completar la configuració d’ADB.</string>
     <string name="settings_adb_recovery_setting_enabled">L’ajust d’ADB està activat. No s’ha confirmat cap connexió ADB autenticada.</string>
     <string name="settings_adb_recovery_setting_failed">No s’ha pogut activar i verificar l’ajust d’ADB. El firmware pot rebutjar el canvi.</string>
     <string name="settings_adb_recovery_save_failed">No s’ha pogut desar la preferència de recuperació automàtica. Comprova ADB i torna-ho a provar.</string>
+    <string name="settings_adb_keys_kept">Normalment, Android oblida una clau ADB que no ha fet servir el port 5555 durant una setmana. OverDrive ho ha desactivat, perquè aquesta unitat principal manté el port tancat. Tots els ordinadors que has autoritzat també continuen autoritzats.</string>
+    <string name="settings_adb_off_title">Vols desactivar la restauració automàtica?</string>
+    <string name="settings_adb_off_body">Android tornarà a oblidar les claus ADB que no hagin fet servir el port 5555 durant una setmana. La d’OverDrive pot desaparèixer de seguida, i només una nova configuració d’ADB la recupera.</string>
 </resources>

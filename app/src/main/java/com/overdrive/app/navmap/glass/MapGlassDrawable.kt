@@ -33,7 +33,7 @@ import kotlin.math.min
  * Radii are in dp; [PILL] rounds the short side fully.
  */
 class MapGlassDrawable(
-    night: Boolean,
+    theme: GlassTheme,
     val kind: Kind,
     radiusTopDp: Float,
     radiusBottomDp: Float = radiusTopDp,
@@ -43,8 +43,10 @@ class MapGlassDrawable(
     /** PANEL: cards, sheets, capsules (tint .92). KEY: a standalone round key. FIELD: a text field's pill. */
     enum class Kind { PANEL, KEY, FIELD }
 
-    var night: Boolean = night
-        set(v) { if (field != v) { field = v; bakedKey = null; invalidateSelf() } }
+    /** The glass it is drawn in: the map's ([MapGlassColors.theme]), day or night, reference or the launcher's look. */
+    var theme: GlassTheme = theme
+        set(v) { if (field !== v) { field = v; bakedKey = null; invalidateSelf() } }
+    val night: Boolean get() = theme.night
     var radiusTopDp: Float = radiusTopDp
         set(v) { if (field != v) { field = v; bakedKey = null; invalidateSelf() } }
     var radiusBottomDp: Float = radiusBottomDp
@@ -54,7 +56,7 @@ class MapGlassDrawable(
     private var focused = false
     private var pressed = false
     private var baked: Bitmap? = null
-    private var bakedKey: String? = null
+    private var bakedKey: BakeKey? = null
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
@@ -85,12 +87,11 @@ class MapGlassDrawable(
     override fun draw(canvas: Canvas) {
         val b = bounds
         if (b.width() <= 0 || b.height() <= 0) return
-        val key = "${b.width()}x${b.height()}|$night|$selected|$focused|$radiusTopDp|$radiusBottomDp"
-        if (key != bakedKey || baked?.isRecycled != false) bake(b.width(), b.height(), key)
+        if (!baked(b.width(), b.height()) || baked?.isRecycled != false) bake(b.width(), b.height())
         baked?.let { canvas.drawBitmap(it, b.left.toFloat(), b.top.toFloat(), bitmapPaint) }
         if (pressed) {
             // path is the baked shape (origin 0,0)
-            fillPaint.color = MapGlassColors.of(night).ripple
+            fillPaint.color = MapGlassColors.of(theme).ripple
             fillPaint.alpha = fillPaint.alpha * bitmapPaint.alpha / 255
             canvas.save()
             canvas.translate(b.left.toFloat(), b.top.toFloat())
@@ -100,14 +101,14 @@ class MapGlassDrawable(
     }
 
     // gradient fills only (BlurMaskFilter renders as a box on these head units); shaders allocate, so bake once
-    private fun bake(w: Int, h: Int, key: String) {
+    private fun bake(w: Int, h: Int) {
         val bmp = baked?.takeIf { !it.isRecycled && it.width == w && it.height == h }?.also { it.eraseColor(0) }
             ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { baked?.recycle() }
         baked = bmp
-        bakedKey = key
+        val t = theme
+        bakedKey = BakeKey(w, h, t, selected, focused, radiusTopDp, radiusBottomDp)
         val c = Canvas(bmp)
-        val t = GlassTheme.of(night)
-        val roles = MapGlassColors.of(night)
+        val roles = MapGlassColors.of(t)
         panel.set(0f, 0f, w.toFloat(), h.toFloat())
         val (rt, rb) = radii(panel.width(), panel.height())
         HudPaint.roundRect(path, panel, rt, rb)
@@ -131,6 +132,17 @@ class MapGlassDrawable(
             kind == Kind.PANEL && selected -> ring(c, 1f * density, roles.rimSelected, rt, rb)
             focused -> ring(c, 1.5f * density, roles.rimSelected, rt, rb)
         }
+    }
+
+    /** What one bake drew: its size, theme (by identity: the same theme is the same instance), state and radii. */
+    private class BakeKey(val w: Int, val h: Int, val theme: GlassTheme, val selected: Boolean, val focused: Boolean,
+                          val top: Float, val bottom: Float)
+
+    // no key built per draw: the last bake's is compared field by field
+    private fun baked(w: Int, h: Int): Boolean {
+        val k = bakedKey ?: return false
+        return k.w == w && k.h == h && k.theme === theme && k.selected == selected && k.focused == focused &&
+            k.top == radiusTopDp && k.bottom == radiusBottomDp
     }
 
     private fun ring(c: Canvas, sw: Float, color: Int, rt: Float, rb: Float) {

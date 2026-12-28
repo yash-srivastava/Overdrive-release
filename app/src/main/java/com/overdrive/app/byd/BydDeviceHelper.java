@@ -661,6 +661,7 @@ public final class BydDeviceHelper {
                 logger.debug("callManagerSetInt: setInt(int,int,int) unavailable");
                 return Integer.MIN_VALUE;
             }
+            CarWrites.SENT.feature(featureId, value);
             Object result = setInt.invoke(manager, deviceType, featureId, value);
             return result instanceof Number
                     ? ((Number) result).intValue() : Integer.MIN_VALUE;
@@ -726,12 +727,24 @@ public final class BydDeviceHelper {
     /**
      * Call a method with one int parameter.
      * Used for SDK methods like voiceCtlMoonRoof(int), voiceCtlSunshadePanel(int).
+     * Returns null without calling once the request deadline has passed.
      */
     public static Object callMethod(Object device, String methodName, int param1) {
         if (device == null || VehicleActuatorBridge.isDiLink5RequestExpired()) return null;
+        return callMethodPastDeadline(device, methodName, param1);
+    }
+
+    /**
+     * Call a method with one int parameter, skipping the request-deadline check. Only for a
+     * release that must reach the car after a press; the deadline may have passed during the
+     * press hold, and a press left held makes the next press do nothing.
+     */
+    public static Object callMethodPastDeadline(Object device, String methodName, int param1) {
+        if (device == null) return null;
         Method m = lookupPublicMethodCached(device.getClass(), methodName,
                 publicIntMethodCache, INT_PARAMS);
         if (m == null) return null;
+        CarWrites.SENT.method(methodName, param1);
         try {
             return m.invoke(device, param1);
         } catch (java.lang.reflect.InvocationTargetException e) {
@@ -760,6 +773,7 @@ public final class BydDeviceHelper {
             Method method = lookupPublicMethodCached(
                     device.getClass(), methodName, publicIntMethodCache, INT_PARAMS);
             if (method == null) continue;
+            CarWrites.SENT.method(methodName, value);
             try {
                 Object result = method.invoke(device, value);
                 if (result instanceof Boolean) return (Boolean) result;
@@ -791,6 +805,7 @@ public final class BydDeviceHelper {
         Method m = lookupPublicMethodCached(device.getClass(), methodName,
                 publicIntIntMethodCache, INT_INT_PARAMS);
         if (m == null) return null;
+        CarWrites.SENT.method(methodName, param1, param2);
         try {
             return m.invoke(device, param1, param2);
         } catch (java.lang.reflect.InvocationTargetException e) {
@@ -813,6 +828,7 @@ public final class BydDeviceHelper {
         Method m = lookupPublicMethodCached(device.getClass(), methodName,
                 publicInt3MethodCache, INT3_PARAMS);
         if (m == null) return null;
+        CarWrites.SENT.method(methodName, p1, p2, p3);
         try {
             return m.invoke(device, p1, p2, p3);
         } catch (java.lang.reflect.InvocationTargetException e) {
@@ -829,6 +845,7 @@ public final class BydDeviceHelper {
         Method m = lookupPublicMethodCached(device.getClass(), methodName,
                 publicInt4MethodCache, INT4_PARAMS);
         if (m == null) return null;
+        CarWrites.SENT.method(methodName, p1, p2, p3, p4);
         try {
             return m.invoke(device, p1, p2, p3, p4);
         } catch (java.lang.reflect.InvocationTargetException e) {
@@ -850,6 +867,7 @@ public final class BydDeviceHelper {
         Method m = lookupPublicMethodCached(device.getClass(), methodName,
                 publicIntArrayMethodCache, INT_ARRAY_PARAMS);
         if (m == null) return null;
+        CarWrites.SENT.method(methodName, values);
         try {
             return m.invoke(device, (Object) values.clone());
         } catch (java.lang.reflect.InvocationTargetException e) {
@@ -1393,6 +1411,33 @@ public final class BydDeviceHelper {
             logger.debug("registerRadarListener: class not available on this firmware");
         } catch (Exception e) {
             logger.debug("registerRadarListener failed: " + e.getMessage());
+        }
+        return false;
+    }
+
+    /** DiLink 5 turn-light callback (#1604): a concrete method on the typed light listener. */
+    public static boolean registerLightListener(Object device, ListenerCallback callback) {
+        if (device == null) return false;
+        ensureRuntimeSdk();
+        try {
+            android.hardware.bydauto.light.AbsBYDAutoLightListener listener =
+                    new android.hardware.bydauto.light.AbsBYDAutoLightListener() {
+                        @Override
+                        public void onTurnLightStateChanged(int value) {
+                            invokeCallback(callback, "onTurnLightStateChanged",
+                                    new Object[]{value});
+                        }
+                    };
+            Method register = findRegisterMethod(
+                    device.getClass(),
+                    android.hardware.bydauto.light.AbsBYDAutoLightListener.class);
+            if (register != null) {
+                return registerRetainedListener(device, listener, register, null);
+            }
+        } catch (LinkageError e) {
+            logger.debug("registerLightListener: class not available on this firmware");
+        } catch (Exception e) {
+            logger.debug("registerLightListener failed: " + e.getMessage());
         }
         return false;
     }
@@ -2177,6 +2222,9 @@ public final class BydDeviceHelper {
                     }
                     @Override
                     public void onRemainingBatteryPowerChanged(float kwh) {
+                        // DI5: the firmware routes property 0x21604420 (getRemainingBatteryPowerR)
+                        // here; remainKwh there takes only the EV figure above (0x21604421).
+                        if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) return;
                         invokeCallback(callback, "onRemainingBatteryPowerChanged",
                                 new Object[]{kwh});
                     }
@@ -2376,6 +2424,7 @@ public final class BydDeviceHelper {
             Object eventValue = eventValueClass.getConstructor(new Class[0]).newInstance(new Object[0]);
             eventValueClass.getField("intValue").setInt(eventValue, value);
             Method setMethod = device.getClass().getMethod("set", int[].class, eventValueClass);
+            CarWrites.SENT.feature(featureId, value);
             Object result = setMethod.invoke(device, new int[]{featureId}, eventValue);
             if (result instanceof Integer) {
                 return ((Integer) result).intValue();
@@ -2434,6 +2483,7 @@ public final class BydDeviceHelper {
                 eventValueClass.getField("intArrayValue").set(eventValue, values);
             }
             Method setMethod = device.getClass().getMethod("set", int[].class, eventValueClass);
+            CarWrites.SENT.feature(ids.length == 0 ? 0 : ids[0], values);
             Object result = setMethod.invoke(device, ids, eventValue);
             if (result instanceof Integer) {
                 return ((Integer) result).intValue();
@@ -2460,6 +2510,7 @@ public final class BydDeviceHelper {
             Object eventValue = eventValueClass.getConstructor(new Class[0]).newInstance(new Object[0]);
             eventValueClass.getField("intValue").setInt(eventValue, value);
             Method setMethod = device.getClass().getMethod("set", int[].class, eventValueClass);
+            CarWrites.SENT.feature(featureId, value);
             Object result = setMethod.invoke(device, new int[]{featureId}, eventValue);
             return result instanceof Integer ? (Integer) result : null;
         } catch (Exception e) {
@@ -2481,6 +2532,7 @@ public final class BydDeviceHelper {
             Method m = findMethodCached(device, "set", setSingleMethodCache,
                     int.class, int.class, int.class);
             if (m != null) {
+                CarWrites.SENT.feature(featureId, value);
                 Object result = m.invoke(device, deviceType, featureId, value);
                 if (result instanceof Number) return ((Number) result).intValue();
             }
@@ -2504,6 +2556,7 @@ public final class BydDeviceHelper {
             Method m = findMethodCached(device, "set", setBatchMethodCache,
                     int.class, int[].class, int[].class);
             if (m != null) {
+                CarWrites.SENT.feature(featureIds.length == 0 ? 0 : featureIds[0], values);
                 Object result = m.invoke(device, deviceType, featureIds, values);
                 if (result instanceof Number) return ((Number) result).intValue();
             }
@@ -2527,6 +2580,7 @@ public final class BydDeviceHelper {
             Method m = findMethodCached(device, "set", setBufferMethodCache,
                     int.class, int.class, byte[].class);
             if (m != null) {
+                CarWrites.SENT.feature(featureId);
                 Object result = m.invoke(device, deviceType, featureId, buffer);
                 if (result instanceof Number) return ((Number) result).intValue();
             }

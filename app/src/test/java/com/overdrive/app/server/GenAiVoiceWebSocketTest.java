@@ -4,6 +4,11 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Test;
@@ -122,5 +127,81 @@ public class GenAiVoiceWebSocketTest {
 
         assertTrue(bounded.length() <= 48_000);
         assertTrue(new JSONObject(bounded).optBoolean("truncated"));
+    }
+
+    @Test
+    public void defaultSetupsSendTheProviderDefaultVoice() throws Exception {
+        JSONObject openAi = GenAiVoiceWebSocket.openAiSetup(
+                "gpt-realtime-2.1", "grounded");
+        assertEquals("marin", openAi.getJSONObject("session")
+                .getJSONObject("audio").getJSONObject("output")
+                .getString("voice"));
+
+        JSONObject gemini = GenAiVoiceWebSocket.geminiSetup(
+                "gemini-3.1-flash-live-preview", "grounded");
+        assertEquals("Kore", gemini.getJSONObject("setup")
+                .getJSONObject("generationConfig")
+                .getJSONObject("speechConfig")
+                .getJSONObject("voiceConfig")
+                .getJSONObject("prebuiltVoiceConfig")
+                .getString("voiceName"));
+    }
+
+    @Test
+    public void chosenVoiceIsSentWithAnOtherwiseIdenticalPayload() throws Exception {
+        for (boolean farField : new boolean[] { false, true }) {
+            JSONObject openAiDefault = GenAiVoiceWebSocket.openAiSetup(
+                    "gpt-realtime-2.1", "grounded", farField);
+            JSONObject openAiChosen = GenAiVoiceWebSocket.openAiSetup(
+                    "gpt-realtime-2.1", "grounded", farField, "cedar");
+            assertEquals("cedar", openAiChosen.getJSONObject("session")
+                    .getJSONObject("audio").getJSONObject("output")
+                    .getString("voice"));
+            assertEquals(openAiDefault.toString().replace("marin", "cedar"),
+                    openAiChosen.toString());
+
+            JSONObject geminiDefault = GenAiVoiceWebSocket.geminiSetup(
+                    "gemini-3.1-flash-live-preview", "grounded", farField);
+            JSONObject geminiChosen = GenAiVoiceWebSocket.geminiSetup(
+                    "gemini-3.1-flash-live-preview", "grounded", farField,
+                    false, false, "Puck");
+            assertEquals("Puck", geminiChosen.getJSONObject("setup")
+                    .getJSONObject("generationConfig")
+                    .getJSONObject("speechConfig")
+                    .getJSONObject("voiceConfig")
+                    .getJSONObject("prebuiltVoiceConfig")
+                    .getString("voiceName"));
+            assertEquals(geminiDefault.toString().replace("Kore", "Puck"),
+                    geminiChosen.toString());
+        }
+    }
+
+    @Test
+    public void providerSessionsUseTheSavedVoice() throws Exception {
+        String source = readProjectFile(
+                "src/main/java/com/overdrive/app/server/GenAiVoiceWebSocket.java");
+        int start = source.indexOf(
+                "public void onOpen(WebSocket webSocket, Response response)");
+        assertTrue(start >= 0);
+        int end = source.indexOf("webSocket.send(setup.toString())", start);
+        assertTrue(end > start);
+        String block = source.substring(start, end).replaceAll("\\s+", "");
+        assertTrue(block.contains(
+                "briefingSetup(openAi,modelThisAttempt,instructions,briefing,config.realtimeVoiceOrDefault())"));
+        assertTrue(block.contains(
+                "openAiSetup(modelThisAttempt,instructions,farField,config.realtimeVoiceOrDefault())"));
+        assertTrue(block.contains(
+                "geminiSetup(modelThisAttempt,instructions,farField,searchThisAttempt,searchFunctionThisAttempt,config.realtimeVoiceOrDefault())"));
+    }
+
+    private static String readProjectFile(String relativePath) throws Exception {
+        Path current = Paths.get("").toAbsolutePath();
+        Path direct = current.resolve(relativePath);
+        Path file = Files.exists(direct)
+                ? direct : current.resolve("app").resolve(relativePath);
+        if (!Files.exists(file)) {
+            throw new AssertionError("Could not locate project file: " + relativePath);
+        }
+        return new String(Files.readAllBytes(file), StandardCharsets.UTF_8);
     }
 }

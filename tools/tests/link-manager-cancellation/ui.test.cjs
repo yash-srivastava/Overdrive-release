@@ -45,7 +45,7 @@ function fixture(provider = 'gdrive') {
     let nextTimer = 0;
     const start = deferred(), cancel = deferred(), finish = deferred();
     const document = {
-        body, hidden: false, createElement() { const element = new Element(); element.provider = provider; return element; },
+        body, hidden: false, documentElement: { getAttribute() { return null; } }, createElement() { const element = new Element(); element.provider = provider; return element; },
         addEventListener() {}, removeEventListener() {},
         querySelector() { return null; }, querySelectorAll() { return []; },
         getElementById(id) {
@@ -58,7 +58,7 @@ function fixture(provider = 'gdrive') {
     };
     const reply = (value, status = 200) => ({ ok: status < 400, status, text: () => Promise.resolve(JSON.stringify(value)) });
     const context = {
-        document, navigator: {}, location: { hash: '' }, console,
+        document, navigator: {}, location: { hash: '' }, console, addEventListener() {},
         BYD: { core: { toast(message, type) { warnings.push({ message, type }); } } },
         setTimeout(fn) { timers.set(++nextTimer, fn); return nextTimer; },
         clearTimeout(id) { timers.delete(id); },

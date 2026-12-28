@@ -19,13 +19,6 @@ public final class Byd100fParkedSentryGate {
     /** Boolean in the unified config's {@code surveillance} section. Default false. */
     public static final String KEY_OPT_IN = "byd100fParkedSentry";
 
-    /**
-     * Test switch, boolean in the same section, default false (#1911): with {@link #KEY_OPT_IN}
-     * on, lifts the {@link Byd100fParkedWindow} 4-min cap so testers can see whether the car
-     * still powers the cameras down at about 5-6 min. Has no effect without the opt-in.
-     */
-    public static final String KEY_NO_TIME_LIMIT = "byd100fParkedNoTimeLimit";
-
     /** One log line per parked cycle when the gate blocks. */
     public static final String BLOCKED_LOG =
             "Surveillance parked on BYD100F: camera not opened (opt-in off, #1911)";
@@ -69,16 +62,6 @@ public final class Byd100fParkedSentryGate {
     public static boolean isOptedIn() {
         try {
             return com.overdrive.app.config.UnifiedConfigManager.isByd100fParkedSentryEnabled();
-        } catch (Throwable t) {
-            return false;
-        }
-    }
-
-    /** Whether the owner turned on the test switch. Fail-closed: a read problem counts as off. */
-    public static boolean isNoTimeLimitOn() {
-        try {
-            return com.overdrive.app.config.UnifiedConfigManager
-                    .isByd100fParkedNoTimeLimitEnabled();
         } catch (Throwable t) {
             return false;
         }

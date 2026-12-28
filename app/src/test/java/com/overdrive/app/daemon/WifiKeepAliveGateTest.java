@@ -22,8 +22,8 @@ public class WifiKeepAliveGateTest {
 
     @Test
     public void skipsOnlyWhileOnOrEnablingAndOffTheBlindTicks() {
-        for (long tick = 0; tick <= 300; tick++) {
-            boolean blind = tick % 30 == 0;
+        for (long tick = 0; tick <= 400; tick++) {
+            boolean blind = tick % WifiKeepAliveGate.BLIND_EVERY_TICKS == 0;
             assertEquals(blind,
                     WifiKeepAliveGate.shouldRunEnable(WifiManager.WIFI_STATE_ENABLED, tick));
             assertEquals(blind,
@@ -32,6 +32,14 @@ public class WifiKeepAliveGateTest {
                 assertTrue(WifiKeepAliveGate.shouldRunEnable(state, tick));
             }
         }
+    }
+
+    @Test
+    public void blindRunIsEvery15MinutesAtTheTenSecondTick() {
+        assertEquals(90, WifiKeepAliveGate.BLIND_EVERY_TICKS);
+        assertTrue(WifiKeepAliveGate.shouldRunEnable(WifiManager.WIFI_STATE_ENABLED, 0));
+        assertFalse(WifiKeepAliveGate.shouldRunEnable(WifiManager.WIFI_STATE_ENABLED, 30));
+        assertTrue(WifiKeepAliveGate.shouldRunEnable(WifiManager.WIFI_STATE_ENABLED, 90));
     }
 
     @Test

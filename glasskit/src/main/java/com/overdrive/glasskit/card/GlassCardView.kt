@@ -15,6 +15,7 @@ import com.overdrive.glasskit.GlassDataSource
 import com.overdrive.glasskit.GlassShape
 import com.overdrive.glasskit.GlassSpan
 import kotlin.math.abs
+import kotlin.math.min
 
 /**
  * A home grid card: one widget kind laid out for its span ([span]) in the grid's own glass ([GlassCardTokens],
@@ -176,8 +177,14 @@ class GlassCardView internal constructor(
         laidW = w; laidH = h; laidX = pos[0]; laidY = pos[1]
         spanChanged = false
         var t = tokens
-        val radius = t.radius * unit
-        glass.layout(w.toFloat(), h.toFloat(), radius, t, unit, backdrop, pos[0], pos[1])
+        // car values: a round tile's glass is the circle in the middle of its cells
+        val round = style.tile.circle && span.cols == span.rows && (kindInfo === CardCatalog.VALUE || kindInfo === CardCatalog.CONTROL)
+        val d = min(w, h).toFloat()
+        roundDx = if (round) (w - d) / 2f else 0f
+        roundDy = if (round) (h - d) / 2f else 0f
+        val radius = if (round) d / 2f else t.radius * unit
+        if (round) glass.layout(d, d, radius, t, unit, backdrop, pos[0] + roundDx, pos[1] + roundDy)
+        else glass.layout(w.toFloat(), h.toFloat(), radius, t, unit, backdrop, pos[0], pos[1])
         val bare = this.bare
         if (bare) {
             bareLight = CardBare.lightInk(luminanceUnder(w, h), t)
@@ -241,19 +248,33 @@ class GlassCardView internal constructor(
     override fun drawLive(c: Canvas, nowMs: Long) {}
     override fun drawFront(c: Canvas) {}
 
+    // a round tile's circle offset in its cells
+    private var roundDx = 0f
+    private var roundDy = 0f
+
     override fun onDraw(c: Canvas) {
         val bare = laidBare
         if (bare) {
             bakeHalo()
             halo.draw(c)
         } else {
-            glass.drawShadow(c)
-            glass.drawBody(c)
+            if (roundDx != 0f || roundDy != 0f) {
+                c.save(); c.translate(roundDx, roundDy)
+                glass.drawShadow(c)
+                glass.drawBody(c)
+                c.restore()
+            } else {
+                glass.drawShadow(c)
+                glass.drawBody(c)
+            }
         }
         face.beginDraw()
         face.draw(c)
         face.drawCaption(c)
-        if (face.coversGlass && !bare) glass.drawEdge(c)
+        if (face.coversGlass && !bare) {
+            if (roundDx != 0f || roundDy != 0f) { c.save(); c.translate(roundDx, roundDy); glass.drawEdge(c); c.restore() }
+            else glass.drawEdge(c)
+        }
         scheduleFaceFrame()
     }
 
@@ -346,10 +367,13 @@ class GlassCardView internal constructor(
                 downId = face.hit(e.x, e.y)
                 tracking = true
                 longFired = false
-                if (downId >= 0) { face.pressedId = downId; invalidate() }
+                if (downId >= 0) { face.pressedId = downId; face.pressedAt = downAt; invalidate() }
                 // lv2-fixmisc: a key with its own long press keeps the gesture (the home's edit mode stands down)
                 if (downId >= 0 && face.takesLongPress(downId)) parent?.requestDisallowInterceptTouchEvent(true)
-                postDelayed(longPress, longPressMs)
+                // car controls: a hold to confirm runs its own time, and its ring fills meanwhile
+                val hold = if (downId >= 0) face.holdMs(downId) else 0L
+                if (hold > 0L) frames()
+                postDelayed(longPress, if (hold > 0L) hold else longPressMs)
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
@@ -394,7 +418,7 @@ class GlassCardView internal constructor(
     }
 
     private fun clearPress() {
-        if (face.pressedId >= 0) { face.pressedId = -1; invalidate() }
+        if (face.pressedId >= 0) { face.pressedId = -1; face.pressedAt = 0L; invalidate() }
         downId = -1
     }
 

@@ -155,6 +155,23 @@ async function run() {
     assert.ok(car.style.textContent.includes(C + '.od-ui-strip>button::after{content:"";position:absolute;left:0;right:0;top:-2px;bottom:-18px}'));
     assert.ok(car.style.textContent.includes(C + 'body.ot-tabs-on .bottom-tabs.is-inflow{top:48px}'));
     assert.ok(shell.includes("if (inCarApp()) window.addEventListener('overdrive:resume', syncUi);"));
+    // The on-page Advanced switch: only where a page places its slot, same setting as the menu's.
+    const here = [], input = { addEventListener: (t, f) => { input.flip = f; } };
+    const slot = { querySelector: () => input };
+    const mountHere = found => vm.runInNewContext(shell.slice(shell.indexOf('function mountAdvancedHere()'),
+        shell.indexOf('// "Custom settings active" (#1944 D3)')) + 'mountAdvancedHere();', {
+        document: { querySelector: sel => sel === '[data-od-advanced-slot]' ? found : null }, uiAdv: false,
+        i18nText: (k, f) => f,
+        applyUi: (on, adv) => here.push(['applyUi', on, adv]), saveUi: patch => here.push(['saveUi', JSON.stringify(patch)]) });
+    mountHere(null);
+    mountHere(slot);
+    assert.ok(slot.innerHTML.includes('<span data-i18n="ui_mode.show_advanced">Show advanced options</span>'));
+    assert.ok(slot.innerHTML.includes('id="odAdvHere" aria-label="Show advanced options"'));
+    input.checked = true;
+    input.flip();
+    assert.deepStrictEqual(here, [['applyUi', true, true], ['saveUi', '{"advanced":true}']]);
+    assert.ok(simple.style.textContent.includes('.od-adv-tile{display:none}'));
+    assert.ok(fs.readFileSync(path.join(web, 'local/recording.html'), 'utf8').includes('<div data-od-advanced-slot></div>'));
     // A reply older than a save is dropped, a confirmed save no longer mutes later syncs (the car
     // re-reads on resume), and the car's native rail is told after each saved or applied change.
     const replies = [], applied = [], natives = [], tick = () => new Promise(r => setImmediate(r));

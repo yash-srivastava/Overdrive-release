@@ -576,7 +576,8 @@ public class LocationSidecarService extends Service implements LocationListener 
 
         long ern = location.getElapsedRealtimeNanos();
         if (ern > 0) {
-            fixElapsedMs = ern / 1_000_000L;
+            // Some head units stamp fixes on the uptime clock; this puts them on the boot clock.
+            fixElapsedMs = com.overdrive.app.geo.FixCaptureTime.onBootClock(location.getProvider(), ern / 1_000_000L, fixUtcRaw);
         } else {
             long fixUtc = location.getTime();
             long ageByUtc = (fixUtc > 0) ? (now - fixUtc) : -1L;

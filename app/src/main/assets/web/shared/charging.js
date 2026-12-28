@@ -1138,6 +1138,8 @@ var CHARGING = {
         var mins = Number(live.timeToFullMin);
         if (!live.charging || !isFinite(mins) || mins <= 0) return null;
         mins = Math.max(1, Math.round(mins));
+        // A clock time says nothing when it is another day.
+        if (mins >= 1440) return { primary: this._fmtDuration(mins), secondary: '' };
         var completedAt = Date.now() + mins * 60000;
         var clock = '';
         try {
@@ -1877,6 +1879,25 @@ var CHARGING = {
         return this._t('charge.filter_all', 'All time');
     },
 
+    // Download finished sessions for the selected period and location as CSV.
+    // The app WebView drops downloads, so the native bridge saves into
+    // Download/OverDrive/ when present (same as the trip export).
+    exportCsv: function () {
+        var path = '/api/charging/export/sessions.csv?' + this._periodQuery();
+        if (this.locationTariffFilter) path += '&tariff=' + encodeURIComponent(this.locationTariffFilter);
+        var self = this;
+        if (window.AndroidBridge && typeof AndroidBridge.downloadToFile === 'function') {
+            setTimeout(function () {
+                var saved = '';
+                try { saved = AndroidBridge.downloadToFile('http://127.0.0.1:8080' + path, 'charging-sessions.csv'); } catch (e) { saved = ''; }
+                if (saved) self._toast(self._t('charge.export_saved', 'Saved to {path}', { path: saved }), 'success');
+                else self._toast(self._t('charge.export_failed', 'Could not save the file'), 'error');
+            }, 0);
+            return;
+        }
+        window.location.href = path;
+    },
+
     copyLocationSummary: function () {
         var tariffId = this.locationTariffFilter;
         if (!tariffId || this._locationSessions === null) return;
@@ -2260,7 +2281,7 @@ var CHARGING = {
         }
         var title = this._t('charge.quality_info_title', 'Why was this data excluded?');
         var body = this._t('charge.quality_info_body',
-            'OverDrive identified an explicit AC session whose stored peak power is at least 25 kW, which contradicts that connection type and matches a known legacy telemetry fault. The original session, samples, cost and totals remain unchanged. OverDrive only hides that session\'s charging energy, average power and peak power from the affected displays so the invalid readings are not presented as evidence.\n\nThe LFP calibration candidate badge is separate: it requires a completed charge from 10% or lower to 99% or higher and an LFP battery declared by the configured physical vehicle model. It does not make the hidden power readings valid.');
+            'OverDrive identified an explicit AC session whose stored peak power is at least 25 kW, which contradicts that connection type and matches a known fault in older charging data. The original session, samples, cost and totals remain unchanged. OverDrive only hides that session\'s charging energy, average power and peak power from the affected displays so the invalid readings are not presented as evidence.\n\nThe LFP calibration candidate badge is separate: it requires a completed charge from 10% or lower to 99% or higher and an LFP battery declared by the configured physical vehicle model. It does not make the hidden power readings valid.');
         if (window.BYD && BYD.utils && typeof BYD.utils.alertDialog === 'function') {
             return BYD.utils.alertDialog({ title: title, body: body });
         }

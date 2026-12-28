@@ -16,12 +16,15 @@ import org.json.JSONObject;
  * am broadcast -a com.overdrive.app.debug.STATUS_OVERLAY_DEMO -n com.overdrive.app/.overlay.StatusOverlayDemoReceiver \
  *     --es state rec|prox|proxrec|fault|standby|off|accoff|core [--ez mic true] [--ez trip false] \
  *     [--ez tripActive false] [--es clip idle|recording|saved|failed] \
- *     [--ez capture true] [--ez listener true] [--es voice wake|hearing]
+ *     [--ez capture true] [--ez listener true] [--es voice wake|hearing] [--es talk off|unavailable|ready] \
+ *     [--ez talkdemo true]
  * </pre>
  * {@code core} hands the pill back to core's /status. The microphone: {@code mic} is the recording's cabin audio
  * switch and {@code capture} its capture running, {@code listener} the web console's cabin listener, {@code voice}
  * the voice assistant's capture with only its wake word listening or hearing a command; with none of the last three
- * the real captures show.
+ * the real captures show. {@code talk} stands in for the voice assistant's availability as the launcher's talk buttons
+ * see it (the phase stays the overlay's), and with {@code talkdemo} a press on them plays the voice overlay's demo turn
+ * instead of the engine's: no audio, no intent. {@code core} ends both.
  */
 public final class StatusOverlayDemoReceiver extends BroadcastReceiver {
     private static final String TAG = "StatusOverlayDemo";
@@ -30,6 +33,8 @@ public final class StatusOverlayDemoReceiver extends BroadcastReceiver {
     public void onReceive(Context context, Intent intent) {
         String state = intent.getStringExtra("state");
         if (state == null || "core".equals(state)) {
+            com.overdrive.app.voice.VoiceTalkState.debugAvailability(-1);
+            com.overdrive.app.voice.VoiceTalkLink.debugPress = null;
             StatusOverlayService.debugFakeStatus(null, null, 0, false);
             Log.i(TAG, "status pill: core's /status again");
             return;
@@ -80,10 +85,20 @@ public final class StatusOverlayDemoReceiver extends BroadcastReceiver {
             if (intent.getBooleanExtra("capture", false)) micUse |= AppAudioCaptureController.MIC_RECORDING;
             if (intent.getBooleanExtra("listener", false)) micUse |= AppAudioCaptureController.MIC_LISTENER;
             if ("wake".equals(voice) || "hearing".equals(voice)) micUse |= AppAudioCaptureController.MIC_VOICE;
+            String talk = intent.getStringExtra("talk");
+            com.overdrive.app.voice.VoiceTalkState.debugAvailability(talk == null ? -1
+                    : "off".equals(talk) ? com.overdrive.rails.bar.VoiceTalk.OFF
+                    : "unavailable".equals(talk) ? com.overdrive.rails.bar.VoiceTalk.UNAVAILABLE
+                    : com.overdrive.rails.bar.VoiceTalk.IDLE);
+            Context app = context.getApplicationContext();
+            android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+            com.overdrive.app.voice.VoiceTalkLink.debugPress = intent.getBooleanExtra("talkdemo", false)
+                    ? () -> main.post(() -> com.overdrive.app.voice.VoiceOverlayDemoReceiver.play(app, () -> { }))
+                    : null;
             StatusOverlayService.debugFakeStatus(status, mic, micUse, "hearing".equals(voice));
             StatusOverlayService.startIfPermitted(context);
             Log.i(TAG, "status pill: " + state + " mic=" + mic + " micUse=" + micUse + " voice=" + voice
-                    + " clip=" + clip);
+                    + " clip=" + clip + " talk=" + talk);
         } catch (Exception e) {
             Log.w(TAG, "demo failed: " + e.getMessage());
         }

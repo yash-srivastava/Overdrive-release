@@ -34,20 +34,31 @@ class GroundTruthStore private constructor() {
     private val lock = Any()
     @Volatile private var connection: Connection? = null
     @Volatile private var initialized = false
+    // A store file that no longer opens is replaced once per process; the original stays in <db>.corrupt-<ms>/.
+    private val storeSalvage by lazy { com.overdrive.app.storage.H2StoreSalvage(DB_PATH, logger) }
+
+    /** Drops a half-open connection before its store file is replaced. */
+    private fun dropConnection() {
+        try { connection?.close() } catch (_: Exception) {}
+        connection = null
+    }
 
     fun init() {
         synchronized(lock) {
             if (initialized) return
             try {
                 Class.forName("org.h2.Driver")
-                connection = com.overdrive.app.storage.H2CommitPoint.wrap(DriverManager.getConnection(JDBC_URL))
-                // H2's default is a 16 MB page cache, which every write fills further.
-                try {
-                    connection?.createStatement()?.use { it.execute("SET CACHE_SIZE 2048") }
-                } catch (e: Exception) {
-                    logger.warn("GroundTruthStore cache size not set: " + e.message)
-                }
-                createTable()
+                connection = storeSalvage.open({
+                    connection = com.overdrive.app.storage.H2CommitPoint.wrap(DriverManager.getConnection(JDBC_URL))
+                    // H2's default is a 16 MB page cache, which every write fills further.
+                    try {
+                        connection?.createStatement()?.use { it.execute("SET CACHE_SIZE 2048") }
+                    } catch (e: Exception) {
+                        logger.warn("GroundTruthStore cache size not set: " + e.message)
+                    }
+                    createTable()
+                    connection
+                }, { dropConnection() })
                 initialized = true
                 logger.info("GroundTruthStore initialized at $DB_PATH")
             } catch (e: Exception) {
@@ -180,6 +191,7 @@ class GroundTruthStore private constructor() {
             val c = connection ?: return -1
             return try {
                 c.createStatement().use { st -> st.executeUpdate("DELETE FROM roadsense_labels;") }
+                    .also { com.overdrive.app.storage.H2StoreSalvage.deleteIncidents(DB_PATH) }
             } catch (e: Exception) {
                 -1
             } finally {

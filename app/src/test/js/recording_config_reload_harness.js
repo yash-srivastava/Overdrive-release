@@ -40,6 +40,134 @@ function fixture() {
     return { page, cards, responses, calls, onRead: fn => { beforeRead = fn; } };
 }
 
+// The new interface (#1944): one Dashcam switch and one question, each tap saved at once.
+async function newInterface() {
+    const BYD = { i18n: { t: (key, v) => key + (v ? ':' + v.n : '') }, utils: { toast: (m, kind) => toasts.push(kind) } };
+    const toasts = [], posts = [], els = {};
+    const element = value => ({ value, style: {}, textContent: '', classes: new Set(), dataset: {},
+        setAttribute() {}, classList: { add() {}, remove() {}, toggle(c, on) { if (on) this.owner.classes.add(c); else this.owner.classes.delete(c); } } });
+    const get = id => { if (!els[id]) { els[id] = element(); els[id].classList.owner = els[id]; } return els[id]; };
+    const radios = ['DRIVE_MODE', 'CONTINUOUS', 'PROXIMITY_GUARD'].map(element);
+    let ui = 'simple', reply = () => ({ success: true, status: 'ok' });
+    vm.runInNewContext(script, {
+        BYD, console: { log() {}, warn() {}, error() {} }, setTimeout() {},
+        window: { BYD, location: { pathname: '/recording.html' }, localStorage: { getItem: () => 'capture' }, OT_TABS: [{ id: 'capture' }] },
+        document: { documentElement: { getAttribute: () => ui }, getElementById: get, querySelector: () => null,
+            querySelectorAll: sel => sel === 'input[name="recWhen"]' ? radios : [] },
+        fetch: async (url, opts) => {
+            if (!opts) return { json: async () => ({ status: 'ok', success: true, mode: 'CONTINUOUS', config: { recording: { mode: 'CONTINUOUS' } } }) };
+            const body = JSON.parse(opts.body);
+            posts.push([url, body]);
+            const data = await reply(url, body);
+            return { ok: data.success !== false, status: 200, json: async () => data };
+        }
+    });
+    const page = BYD.recording;
+    for (const name of ['renderHeroSummary', 'renderActiveEstimate', 'refetchQualityOptions', 'loadOemDashcam']) page[name] = () => {};
+    const picked = () => radios.filter(r => r.checked).map(r => r.value).join();
+    const state = () => els.recDashState.textContent;
+
+    // Nothing is claimed, nor saved, before the car's mode is known.
+    page.savedConfig = clone(page.config);
+    page._hydrated = true;
+    page.renderSimple();
+    assert.equal(state(), '');
+    await page.setDashcam(true);
+    assert.deepEqual([posts, toasts, els.recDashOn.checked], [[], ['error'], false]);
+
+    // Off, then on: "While driving" the first time; the last choice after that, also kept on the car.
+    page._modeLoaded = page._unifiedLoaded = page._qualityLoaded = true;
+    page.renderSimple();
+    assert.equal(state(), 'recording.simple_state_off');
+    await page.setDashcam(true);
+    assert.deepEqual([page.savedConfig.recordingMode, picked(), state()], ['DRIVE_MODE', 'DRIVE_MODE', 'recording.simple_state_driving']);
+    await page.setMode('CONTINUOUS');
+    posts.length = 0;
+    await page.setDashcam(false);
+    assert.deepEqual(clone(posts), [['/api/recording/mode', { mode: 'NONE' }],
+        ['/api/settings/unified', { section: 'recording', data: { mode: 'NONE', lastMode: 'CONTINUOUS' } }]]);
+    assert.deepEqual([els.recDashOn.checked, els.recDash.classes.has('is-on'), picked()], [false, false, '']);
+    await page.setDashcam(true);
+    assert.equal(page.config.recordingMode, 'CONTINUOUS');
+    assert.equal(page.hasUnsavedChanges, false);
+
+    // The car's report counts for the mode on screen only.
+    const status = (configuredMode, isRecording, gear) => page.updateFromStatus({ recordingStatus: {
+        configuredMode, isRecording, modeActive: isRecording, pipelineRunning: true, gear, accOn: true } });
+    status('CONTINUOUS', true, 'D');
+    assert.equal(state(), 'recording.simple_state_recording');
+    status('DRIVE_MODE', true, 'D');
+    assert.equal(state(), 'recording.simple_state_car_on');
+    status('CONTINUOUS', false, 'D');
+    assert.deepEqual([state(), els.recDash.classes.has('is-fault')], ['recording.state_problem', true]);
+
+    // A refused save goes back to the car's mode and says so; a newer tap is not undone by it.
+    toasts.length = 0;
+    reply = () => ({ success: false });
+    await page.setMode('DRIVE_MODE');
+    assert.deepEqual([page.config.recordingMode, picked(), toasts], ['CONTINUOUS', 'CONTINUOUS', ['error']]);
+    reply = (url, body) => ({ success: (body.mode || body.data.mode) !== 'DRIVE_MODE', status: '' });
+    await Promise.all([page.setMode('DRIVE_MODE'), page.setMode('PROXIMITY_GUARD')]);
+    assert.deepEqual([page.config.recordingMode, page.savedConfig.recordingMode], ['PROXIMITY_GUARD', 'PROXIMITY_GUARD']);
+
+    // A settings read that started before the tap does not bring the old mode back.
+    reply = () => ({ success: true });
+    const reload = page._loadRecordingConfig;
+    let finish;
+    page._loadQualityConfig = () => new Promise(resolve => { finish = resolve; });
+    const reading = reload.call(page, true);
+    await page.setMode('NONE');
+    finish();
+    await reading;
+    assert.deepEqual([page.config.recordingMode, page._lastMode], ['NONE', 'PROXIMITY_GUARD']);
+
+    // One page: Apply saves every changed group, quality last (a new engine restarts the camera service).
+    reply = () => ({ success: true, status: 'ok' });
+    page.config.cameraFps = 20;
+    page.config.oemRecordingMode = 'smart';
+    page.config.proximityGuard.preRecordSeconds = 7;
+    page._pollOemDashcamUntilSettled = () => {};
+    page.markChanged();
+    assert.equal(els.btnApply.disabled, false);
+    posts.length = toasts.length = 0;
+    await page.saveSettings();
+    const urls = posts.map(p => p[0]);
+    assert.ok(urls.indexOf('/api/oem-dashcam/config') > 0);
+    assert.ok(urls.indexOf('/api/settings/quality') > urls.indexOf('/api/oem-dashcam/config'));
+    assert.deepEqual([page.hasUnsavedChanges, els.btnApply.disabled], [false, true]);
+    assert.deepEqual(toasts, ['success']);
+    // Apply does not send the mode again: it may have changed elsewhere since.
+    assert.equal(urls.includes('/api/recording/mode'), false);
+    // Part of it refused: one error, no "applied", and that group stays to be saved.
+    toasts.length = 0;
+    page.config.cameraFps = 30;
+    page.config.proximityGuard.preRecordSeconds = 9;
+    reply = url => ({ success: url !== '/api/settings/quality' });
+    await page.saveSettings();
+    assert.deepEqual([toasts, page._tabDirty().quality, page._tabDirty().capture], [['error'], true, false]);
+    reply = () => ({ success: true, status: 'ok' });
+    await page.saveSettings();
+
+    // Off then on while an earlier save still runs comes back to the mode that was on.
+    await page.setMode('CONTINUOUS');
+    posts.length = 0;
+    await Promise.all([page.setDashcam(false), page.setDashcam(true)]);
+    assert.deepEqual([page.savedConfig.recordingMode, posts[1][1].data.lastMode], ['CONTINUOUS', 'CONTINUOUS']);
+    // Off during Apply: the mode to come back to is still kept on the car.
+    page.config.proximityGuard.preRecordSeconds = 8;
+    const applying = page.saveSettings();
+    await Promise.resolve();
+    posts.length = 0;
+    await Promise.all([applying, page.setDashcam(false)]);
+    assert.deepEqual(clone(posts[posts.length - 1][1].data), { mode: 'NONE', lastMode: 'CONTINUOUS' });
+
+    // Classic keeps one tab per Apply.
+    ui = null;
+    page.config.cameraFps = 25;
+    page.markChanged();
+    assert.deepEqual([page.hasUnsavedChanges, els.btnApply.disabled], [true, true]);
+}
+
 (async () => {
     const { page, cards, responses, calls, onRead } = fixture();
     await page.loadConfig();
@@ -107,5 +235,6 @@ function fixture() {
     assert.equal(failed.page._tabLoaded('quality'), false);
     assert.equal(failed.page._tabLoaded('capture'), false);
     assert.equal(failed.page.config.recordingMode, 'CONTINUOUS');
+    await newInterface();
     console.log('Recording config hydration and reload guards passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });
