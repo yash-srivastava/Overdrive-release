@@ -1484,6 +1484,16 @@ public final class VehicleCommandRouter {
         }
     }
 
+    /** The rear fog lamp's switch. Local SDK only, and never held back while driving: fog comes on the road. */
+    public static final class RearFogLampCommand extends VehicleCommand {
+        public final boolean on;
+        public RearFogLampCommand(boolean on) { this.on = on; }
+        public String name() { return "rear-fog-lamp"; }
+        public Capability sdkCapability() { return Capability.REQUIRED; }
+        public RoutePreference defaultPreference() { return RoutePreference.SDK_ONLY; }
+        public boolean executeViaSdk(BydDataCollector c) { return c.setRearFogLamp(on); }
+    }
+
     /**
      * Hazard (double-flash) lights on/off. Local SDK only — no cloud hazard command
      * exists (the cloud "flash" is the momentary locate-flash, not a sustained toggle).

@@ -241,6 +241,8 @@ public final class BydFeatureIds {
     /** getLightStatus(6) and (7): the same ids on every bus. */
     public static final int LIGHT_FRONT_FOG_STATE = 321912846;
     public static final int LIGHT_REAR_FOG_STATE = 321912847;
+    /** Where the light ring on the stalk stands; {@link LightSwitches#onScreen} reads it. */
+    public static final int LIGHT_KNOB_CURRENT_GEAR = resolveOrFallback("Light.LIGHT_KNOB_CURRENT_GEAR", 321912867);
 
     // ==================== SPEED ====================
     // The speed device's pushes of getCurrentSpeed's and getBrakeDeepness's registers (BYDAutoSpeedDevice), bus-dependent.
@@ -256,6 +258,11 @@ public final class BydFeatureIds {
     /** OEM four-position exterior-light selector command: 1=off, 2=auto, 3=parking, 4=low beam. */
     public static final int INSTRUMENT_HEADLIGHT_CONTROL_SET = resolveOrFallback(
         "Instrument.INSTRUMENT_HEADLIGHT_CONTROL_SET", 1276153912);
+    /** The head unit's rear fog lamp switch: feedback 1=on, command 1=on, 2=off. */
+    public static final int INSTRUMENT_REAR_FOG_LAMPS_SWITCH_STATE = resolveOrFallback(
+        "Instrument.INSTRUMENT_REAR_FOG_LAMPS_SWITCH_STATE", 1011875872);
+    public static final int INSTRUMENT_REAR_FOG_LAMPS_SWITCH_SET = resolveOrFallback(
+        "Instrument.INSTRUMENT_REAR_FOG_LAMPS_SWITCH_SET", 1276153904);
     public static final int INSTRUMENT_MUSIC_STATE_SET = resolveOrFallback("Instrument.MUSIC_STATE_SET", 1138753546);
     public static final int INSTRUMENT_MUSIC_SOURCE_SET = resolveOrFallback("Instrument.MUSIC_SOURCE_SET", 871366704);
     public static final int INSTRUMENT_MUSIC_PLAYBACK_PROGRESS_SET = resolveOrFallback("Instrument.MUSIC_PLAYBACK_PROGRESS_SET", 1138753552);

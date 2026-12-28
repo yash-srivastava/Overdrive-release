@@ -96,6 +96,9 @@ public final class VehicleSnapshot implements Parcelable {
             LAMP_REAR_FOG = 1 << 3, LAMP_HAZARD = 1 << 4, LAMP_DRL = 1 << 5, LAMP_TURN_LEFT = 1 << 6,
             LAMP_TURN_RIGHT = 1 << 7;
 
+    /** lights: headlights, the head unit's headlight switch, as the car numbers its positions. */
+    public static final int HEADLIGHTS_OFF = 1, HEADLIGHTS_AUTO = 2, HEADLIGHTS_POSITION = 3, HEADLIGHTS_DIPPED = 4;
+
     /** sentryLastEventKind: the headline of the latest event. */
     public static final int EVENT_NONE = 0, EVENT_MOTION = 1, EVENT_PERSON = 2, EVENT_VEHICLE = 3, EVENT_BIKE = 4,
             EVENT_ANIMAL = 5;
@@ -312,6 +315,21 @@ public final class VehicleSnapshot implements Parcelable {
     /** LAMP_* bits that are lit, among {@link #lampsKnown}. */
     public int lamps;
     public int lampsKnown;
+    /**
+     * lights (appended on the wire): where the head unit's headlight switch stands, HEADLIGHTS_*, which is not what is
+     * lit (Auto lights them itself). Core reads the switches only while a launcher's Lights panel shows them
+     * (WidgetsContract.INTEREST_LIGHTS) and keeps the last reading otherwise; UNKNOWN before the first.
+     */
+    public int headlights;
+    /** lights: the rear fog lamp's switch is on. */
+    public int rearFog;
+    /** lights: the daytime running lights are switched on. */
+    public int daytimeLights;
+    /**
+     * lights: whether the screen switches this car's lights, as BYD's own bar decides it: YES; NO where a ring on the
+     * stalk does; UNKNOWN (the car doesn't say, or an older core). Known without a panel.
+     */
+    public int lightsOnScreen;
 
     // ── SENTRY ───────────────────────────────────────────────────────────────────────────────────────────────────
     public int sentryArmed;
@@ -434,6 +452,7 @@ public final class VehicleSnapshot implements Parcelable {
         }
         if ((groups & GROUP_LAMPS) != 0) {
             lamps = 0; lampsKnown = 0;
+            headlights = UNKNOWN; rearFog = UNKNOWN; daytimeLights = UNKNOWN; lightsOnScreen = UNKNOWN; // lights
         }
         if ((groups & GROUP_SENTRY) != 0) {
             sentryArmed = UNKNOWN; sentryEventsToday = UNKNOWN; sentryLastEventKind = UNKNOWN;
@@ -506,6 +525,8 @@ public final class VehicleSnapshot implements Parcelable {
         }
         if ((groups & GROUP_LAMPS) != 0) {
             lamps = o.lamps; lampsKnown = o.lampsKnown;
+            headlights = o.headlights; rearFog = o.rearFog; daytimeLights = o.daytimeLights; // lights
+            lightsOnScreen = o.lightsOnScreen;
         }
         if ((groups & GROUP_SENTRY) != 0) {
             sentryArmed = o.sentryArmed; sentryEventsToday = o.sentryEventsToday;
@@ -587,7 +608,8 @@ public final class VehicleSnapshot implements Parcelable {
                 || bsdRight != o.bsdRight) {
             mask |= GROUP_ADAS;
         }
-        if (lamps != o.lamps || lampsKnown != o.lampsKnown) {
+        if (lamps != o.lamps || lampsKnown != o.lampsKnown || headlights != o.headlights || rearFog != o.rearFog
+                || daytimeLights != o.daytimeLights || lightsOnScreen != o.lightsOnScreen) { // lights
             mask |= GROUP_LAMPS;
         }
         if (sentryArmed != o.sentryArmed || sentryEventsToday != o.sentryEventsToday
@@ -698,6 +720,8 @@ public final class VehicleSnapshot implements Parcelable {
                 break;
             case GROUP_LAMPS:
                 p.writeInt(lamps); p.writeInt(lampsKnown);
+                p.writeInt(headlights); p.writeInt(rearFog); p.writeInt(daytimeLights); // lights: appended
+                p.writeInt(lightsOnScreen);
                 break;
             case GROUP_SENTRY:
                 p.writeInt(sentryArmed); p.writeInt(sentryEventsToday); p.writeInt(sentryLastEventKind);
@@ -789,6 +813,8 @@ public final class VehicleSnapshot implements Parcelable {
                 break;
             case GROUP_LAMPS:
                 lamps = ParcelGroups.readInt(p, end, 0); lampsKnown = ParcelGroups.readInt(p, end, 0);
+                headlights = ParcelGroups.readInt(p, end, u); rearFog = ParcelGroups.readInt(p, end, u); // lights
+                daytimeLights = ParcelGroups.readInt(p, end, u); lightsOnScreen = ParcelGroups.readInt(p, end, u);
                 break;
             case GROUP_SENTRY:
                 sentryArmed = ParcelGroups.readInt(p, end, u); sentryEventsToday = ParcelGroups.readInt(p, end, u);

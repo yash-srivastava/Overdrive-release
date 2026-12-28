@@ -49,6 +49,15 @@ public final class VehicleCommand implements Parcelable {
      */
     public static final int SEAT_MEMORY_RECALL = 13;
     public static final int SEAT_MEMORY_SAVE = 14;
+    /**
+     * lights: the head unit's own light switches, as BYD's light panel works them. HEADLIGHTS takes the headlight
+     * switch's position in {@link #intArg} (VehicleSnapshot.HEADLIGHTS_OFF …; off only while parked, else REVERTED with
+     * BLOCKED). REAR_FOG_LAMP and DAYTIME_LIGHTS take 1 on / 0 off. CONFIRMED once the car's own switch reads so. A core
+     * older than these answers UNSUPPORTED ({@code BarContract.VERSION} 12 and later run them).
+     */
+    public static final int HEADLIGHTS = 15;
+    public static final int REAR_FOG_LAMP = 16;
+    public static final int DAYTIME_LIGHTS = 17;
 
     // ── Full climate controls (100..199) ──────────────────────────────────────────────────────────────────────────
     /** Fan speed: {@link #intArg} 1..7. */
@@ -177,6 +186,22 @@ public final class VehicleCommand implements Parcelable {
         return c;
     }
 
+    /** lights: the headlight switch to {@code position} (VehicleSnapshot.HEADLIGHTS_*). */
+    @NonNull
+    public static VehicleCommand headlights(int position) {
+        VehicleCommand c = new VehicleCommand(HEADLIGHTS);
+        c.intArg = position;
+        return c;
+    }
+
+    /** lights: a lamp of its own switch (REAR_FOG_LAMP, DAYTIME_LIGHTS). */
+    @NonNull
+    public static VehicleCommand lamp(int type, boolean on) {
+        VehicleCommand c = new VehicleCommand(type);
+        c.intArg = on ? 1 : 0;
+        return c;
+    }
+
     /** Recalls ({@code save} false) or saves the driver's seat memory position {@code position} (1 or 2). */
     @NonNull
     public static VehicleCommand seatMemory(boolean save, int position) {
@@ -245,6 +270,9 @@ public final class VehicleCommand implements Parcelable {
             case ROTATE_SCREEN: return "rotate-screen";
             case SEAT_MEMORY_RECALL: return "seat-memory-recall";
             case SEAT_MEMORY_SAVE: return "seat-memory-save";
+            case HEADLIGHTS: return "headlights";
+            case REAR_FOG_LAMP: return "rear-fog-lamp";
+            case DAYTIME_LIGHTS: return "daytime-lights";
             case CLIMATE_SET_FAN: return "climate-set-fan";
             case CLIMATE_STEP_FAN: return "climate-step-fan";
             case CLIMATE_STEP_TEMP: return "climate-step-temp";

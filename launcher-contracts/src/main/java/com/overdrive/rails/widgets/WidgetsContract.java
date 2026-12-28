@@ -21,9 +21,9 @@ public final class WidgetsContract {
      * audio sources and the one playing (WidgetsState.SECTION_AUDIO, {@link #INTEREST_AUDIO}, {@link #INTEREST_AUDIO_PICKER})
      * and the switch between them ({@link #ACTION_AUDIO_SOURCE}). 10 (updnotice): the newer OverDrive release core offers
      * for the home's update notice and its install's progress (WidgetsState.SECTION_UPDATE), and the install itself
-     * ({@link #ACTION_UPDATE}). 11 (climate-vents): {@link #INTEREST_AIR_VENTS}.
+     * ({@link #ACTION_UPDATE}). 11 (climate-vents): {@link #INTEREST_AIR_VENTS}. 12 (lights): {@link #INTEREST_LIGHTS}.
      */
-    public static final int VERSION = 11;
+    public static final int VERSION = 12;
 
     // ── Interest: what the launcher shows, so core reads those parts more often ──────────────────────────────────
     /** The charging screen is up: the session's figures every few seconds. */
@@ -105,6 +105,13 @@ public final class WidgetsContract {
      * older core ignores it.
      */
     public static final int INTEREST_AIR_VENTS = 1 << 11;
+
+    /**
+     * lights (version 12): the Lights panel is open. Core then reads the head unit's light switches (the headlight
+     * switch, the rear fog lamp, the daytime lights) into the vehicle snapshot's LAMPS section every second, and again
+     * after a light command; otherwise it reads none. An older core ignores it.
+     */
+    public static final int INTEREST_LIGHTS = 1 << 12;
 
     // the catalog's keys of each group, in the order WidgetsState carries them
     private static final String[] PEDAL_KEYS = {"accel_pct", "brake_pct", "motor_front_rpm", "motor_rear_rpm"};

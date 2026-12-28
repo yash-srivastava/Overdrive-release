@@ -345,6 +345,9 @@ public class BydVehicleData {
     // Auto-headlight (light-sensor-driven) engaged: 1=on, 0=off. The usable "it's dark"
     // proxy; there is no lux value on this platform. Read from the light device.
     public final int lightAutoStatus;
+    /** DiLink 5: the headlight switch, 1 off, 2 auto, 3 parking, 4 low beam, and the rear fog lamp's, 1 on, 0 off. */
+    public final int headlightSwitch;
+    public final int rearFogSwitch;
     public final int sunroofState;
     public final int sunroofPosition;
     public final int sunshadePercent;
@@ -528,6 +531,8 @@ public class BydVehicleData {
         this.wiperState = b.wiperState;
         this.autoWiperState = b.autoWiperState;
         this.lightAutoStatus = b.lightAutoStatus;
+        this.headlightSwitch = b.headlightSwitch;
+        this.rearFogSwitch = b.rearFogSwitch;
         this.sunroofState = b.sunroofState;
         this.sunroofPosition = b.sunroofPosition;
         this.sunshadePercent = b.sunshadePercent;
@@ -959,6 +964,8 @@ public class BydVehicleData {
             if (wiperState != UNAVAILABLE) extBody.put("wiperState", wiperState);
             if (autoWiperState != UNAVAILABLE) extBody.put("autoWiperState", autoWiperState);
             if (lightAutoStatus != UNAVAILABLE) extBody.put("lightAutoStatus", lightAutoStatus);
+            if (headlightSwitch != UNAVAILABLE) extBody.put("headlightSwitch", headlightSwitch);
+            if (rearFogSwitch != UNAVAILABLE) extBody.put("rearFogSwitch", rearFogSwitch);
             if (sunroofState != UNAVAILABLE) extBody.put("sunroofState", sunroofState);
             if (sunroofPosition != UNAVAILABLE) extBody.put("sunroofPosition", sunroofPosition);
             if (sunshadePercent != UNAVAILABLE) extBody.put("sunshadePercent", sunshadePercent);
@@ -1331,6 +1338,10 @@ public class BydVehicleData {
                         extendedBodywork.optInt("autoWiperState", UNAVAILABLE);
                 b.lightAutoStatus =
                         extendedBodywork.optInt("lightAutoStatus", UNAVAILABLE);
+                b.headlightSwitch =
+                        extendedBodywork.optInt("headlightSwitch", UNAVAILABLE);
+                b.rearFogSwitch =
+                        extendedBodywork.optInt("rearFogSwitch", UNAVAILABLE);
                 b.sunroofState =
                         extendedBodywork.optInt("sunroofState", UNAVAILABLE);
                 b.sunroofPosition =
@@ -1555,6 +1566,7 @@ public class BydVehicleData {
         b.engineCoolantLevel = engineCoolantLevel; b.oilLevel = oilLevel;
         b.engineCode = engineCode; b.wiperState = wiperState;
         b.autoWiperState = autoWiperState; b.lightAutoStatus = lightAutoStatus;
+        b.headlightSwitch = headlightSwitch; b.rearFogSwitch = rearFogSwitch;
         b.sunroofState = sunroofState; b.sunroofPosition = sunroofPosition;
         b.sunshadePercent = sunshadePercent; b.wirelessChargingStatus = wirelessChargingStatus;
         b.driftModeEnabled = driftModeEnabled;
@@ -1664,6 +1676,8 @@ public class BydVehicleData {
         int wiperState = UNAVAILABLE;
         int autoWiperState = UNAVAILABLE;
         int lightAutoStatus = UNAVAILABLE;
+        int headlightSwitch = UNAVAILABLE;
+        int rearFogSwitch = UNAVAILABLE;
         int sunroofState = UNAVAILABLE;
         int sunroofPosition = UNAVAILABLE;
         int sunshadePercent = UNAVAILABLE;
@@ -1978,6 +1992,8 @@ public class BydVehicleData {
         public Builder wiperState(int v) { wiperState = v; return this; }
         public Builder autoWiperState(int v) { autoWiperState = v; return this; }
         public Builder lightAutoStatus(int v) { lightAutoStatus = v; return this; }
+        public Builder headlightSwitch(int v) { headlightSwitch = v; return this; }
+        public Builder rearFogSwitch(int v) { rearFogSwitch = v; return this; }
         public Builder sunroofState(int v) { sunroofState = v; return this; }
         public Builder sunroofPosition(int v) { sunroofPosition = v; return this; }
         public Builder sunshadePercent(int v) { sunshadePercent = v; return this; }

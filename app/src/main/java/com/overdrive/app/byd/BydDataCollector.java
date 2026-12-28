@@ -11096,6 +11096,10 @@ public class BydDataCollector {
             }
             int autoLight = readAutoHeadlightNow();
             if (autoLight != BydVehicleData.UNAVAILABLE) b.lightAutoStatus(autoLight);
+            if (diLink5) { // the launcher's Lights panel reads DiLink 3/4's itself
+                b.headlightSwitch(readHeadlightModeNow());
+                b.rearFogSwitch(readRearFogSwitchNow());
+            }
         } catch (Exception e) {
             logger.debug("collectLight error: " + e.getMessage());
         }
@@ -19220,9 +19224,69 @@ public class BydDataCollector {
                     BydFeatureIds.INSTRUMENT_HEADLIGHT_CONTROL_FEEDBACK,
                     Integer.TYPE);
             int mode = BydDeviceHelper.getIntValue(value);
-            return isValidHeadlightMode(mode) ? mode : BydVehicleData.UNAVAILABLE;
+            if (isValidHeadlightMode(mode)) return mode;
         } catch (Exception e) {
             logger.debug("readHeadlightModeNow failed: " + e.getMessage());
+        }
+        BydVehicleData bridge = diLink5AutomationFallback();
+        return bridge != null ? bridge.headlightSwitch : BydVehicleData.UNAVAILABLE;
+    }
+
+    /**
+     * Switch the rear fog lamp as BYD's light panel does. The car decides whether it lights: most need the dipped beam
+     * for it.
+     */
+    public boolean setRearFogLamp(boolean on) {
+        if (instrumentDevice == null) {
+            logger.warn("setRearFogLamp: instrumentDevice unavailable");
+            return false;
+        }
+        int value = LightSwitches.rearFogCommand(on);
+        try {
+            if (isDiLink5Vehicle()) {
+                Object result = BydDeviceHelper.callMethod(instrumentDevice, "setRearFogLightState", value);
+                return result instanceof Number && ((Number) result).intValue() == 0;
+            }
+            return BydDeviceHelper.sendSetCommand(
+                    instrumentDevice, BydFeatureIds.INSTRUMENT_REAR_FOG_LAMPS_SWITCH_SET, value);
+        } catch (Exception e) {
+            logger.debug("setRearFogLamp failed: " + e.getMessage());
+            return false;
+        }
+    }
+
+    /** The rear fog lamp's switch (not the lamp, {@link #readFogNow}): 1 on, 0 off, or UNAVAILABLE. */
+    public int readRearFogSwitchNow() {
+        if (instrumentDevice != null) {
+            try {
+                if (isDiLink5Vehicle()) {
+                    Object value = BydDeviceHelper.callGetter(instrumentDevice, "getRearFogLightState");
+                    // DiLink 5 answers 0 while its adapter isn't connected
+                    int raw = value instanceof Number ? ((Number) value).intValue() : 0;
+                    if (raw == 1 || raw == 2) return LightSwitches.rearFog(raw);
+                } else {
+                    return LightSwitches.rearFog(BydDeviceHelper.getIntValue(BydDeviceHelper.callGet(instrumentDevice,
+                            BydFeatureIds.INSTRUMENT_REAR_FOG_LAMPS_SWITCH_STATE, Integer.TYPE)));
+                }
+            } catch (Exception e) {
+                logger.debug("readRearFogSwitchNow failed: " + e.getMessage());
+            }
+        }
+        BydVehicleData bridge = diLink5AutomationFallback();
+        return bridge != null ? bridge.rearFogSwitch : BydVehicleData.UNAVAILABLE;
+    }
+
+    /**
+     * Whether the screen switches this car's lights, as BYD's own bar decides to offer them: 1, 0 where a ring on the
+     * stalk does, or UNAVAILABLE. DiLink 3/4 only.
+     */
+    public int readLightsOnScreenNow() {
+        if (lightDevice == null || isDiLink5Vehicle()) return BydVehicleData.UNAVAILABLE;
+        try {
+            return LightSwitches.onScreen(BydDeviceHelper.getIntValue(BydDeviceHelper.callGet(
+                    lightDevice, BydFeatureIds.LIGHT_KNOB_CURRENT_GEAR, Integer.TYPE)));
+        } catch (Exception e) {
+            logger.debug("readLightsOnScreenNow failed: " + e.getMessage());
             return BydVehicleData.UNAVAILABLE;
         }
     }

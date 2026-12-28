@@ -416,6 +416,7 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
             logger.info("Widgets: a climate panel shows the air vents: the rails read them while it is open and the car is on");
         }
         com.overdrive.app.rails.host.RailsHost.setAirVentsShown(vents);
+        com.overdrive.app.rails.host.RailsHost.setLightsShown((i & WidgetsContract.INTEREST_LIGHTS) != 0); // lights
         audio.interest(i); // audiosrc: the hub follows the car while a Music card is in sight
         interest = i;
     }
