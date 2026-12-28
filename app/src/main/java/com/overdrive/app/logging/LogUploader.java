@@ -134,39 +134,50 @@ public final class LogUploader {
      * #1911: before a daemon restart the launcher moves the last run's log to
      * {@code logs/<name>-<stamp>.log} and gzips it there; without gzip, or past 5 MB, it becomes
      * {@code <log>.1}. When the current file is shorter than the budget, the rest comes from the
-     * end of the newest of those, older text first and marked, so a restart doesn't hide what led
-     * up to it. Any failure reading the previous run falls back to the current log alone.
+     * end of those, the newest first for as long as there is room (#2807: the night a car died was
+     * two restarts back), older text on top and marked, so a restart doesn't hide what led up to
+     * it. One that can't be read is left out.
      */
     static String readTailWithPrevious(String path, long maxBytes) throws Exception {
         String current = readTail(path, maxBytes);
-        long used = current == null ? 0 : current.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
-        long room = maxBytes - used - PREVIOUS_LOG_MARKER_BYTES;
-        if (room < MIN_PREVIOUS_LOG_BYTES) return current;
-        File source = previousGeneration(path);
-        if (source == null) return current;
-        String previous;
-        try {
-            previous = source.getName().endsWith(".gz")
-                    ? readGzipTail(source, room) : readTail(source.getPath(), room);
-        } catch (Throwable unreadable) {
-            return current;
+        java.util.ArrayDeque<String> parts = new java.util.ArrayDeque<>();
+        if (current != null) parts.addFirst(current);
+        long used = bytes(current);
+        String below = "current";
+        for (File source : previousLogs(path)) {
+            long room = maxBytes - used - PREVIOUS_LOG_MARKER_BYTES;
+            if (room < MIN_PREVIOUS_LOG_BYTES) break;
+            String previous;
+            try {
+                previous = source.getName().endsWith(".gz")
+                        ? readGzipTail(source, room) : readTail(source.getPath(), room);
+            } catch (Throwable unreadable) {
+                continue;
+            }
+            if (previous == null || previous.isEmpty()) continue;
+            previous = previous + (previous.endsWith("\n") ? "" : "\n")
+                    + "----- previous log above (" + source.getName() + "); " + below + " log below -----\n";
+            parts.addFirst(previous);
+            used += bytes(previous);
+            below = "next";
         }
-        if (previous == null || previous.isEmpty()) return current;
-        return previous + (previous.endsWith("\n") ? "" : "\n")
-                + "----- previous log above (" + source.getName() + "); current log below -----\n"
-                + (current == null ? "" : current);
+        return parts.isEmpty() ? null : String.join("", parts);
+    }
+
+    private static long bytes(String s) {
+        return s == null ? 0 : s.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
     }
 
     /**
-     * The newest previous generation of {@code path}: {@code <log>.1}, or an archived
+     * The previous generations of {@code path}, the newest first: {@code <log>.1}, and the archived
      * {@code logs/<name>-YYYYMMDD-HHMMSS.log[.gz]} next to it. A plain archive wins over its
-     * {@code .gz} twin, which may still be mid-compression. Null when there is none.
+     * {@code .gz} twin, which may still be mid-compression.
      */
-    static File previousGeneration(String path) {
+    private static java.util.List<File> previousLogs(String path) {
         File log = new File(path);
-        File best = null;
+        java.util.Map<File, Long> found = new java.util.HashMap<>();
         File rotated = new File(path + ".1");
-        if (rotated.isFile() && rotated.length() > 0) best = rotated;
+        if (rotated.isFile() && rotated.length() > 0) found.put(rotated, rotated.lastModified());
         String base = log.getName().endsWith(".log")
                 ? log.getName().substring(0, log.getName().length() - 4) : log.getName();
         File dir = log.getAbsoluteFile().getParentFile();
@@ -180,10 +191,12 @@ public final class LogUploader {
                         && new File(f.getParentFile(), f.getName().substring(0, f.getName().length() - 3)).isFile()) {
                     continue; // plain twin still there: gzip has not finished
                 }
-                if (best == null || f.lastModified() > best.lastModified()) best = f;
+                found.put(f, f.lastModified());
             }
         }
-        return best;
+        java.util.List<File> newestFirst = new java.util.ArrayList<>(found.keySet());
+        newestFirst.sort((a, b) -> Long.compare(found.get(b), found.get(a)));
+        return newestFirst.subList(0, Math.min(newestFirst.size(), MAX_PREVIOUS_LOGS));
     }
 
     /** Cap on decompressed bytes scanned for a gzipped tail, so a huge archive can't stall an upload. */
@@ -218,8 +231,10 @@ public final class LogUploader {
     }
 
     private static final long PREVIOUS_LOG_MARKER_BYTES = 128;
-    /** Not worth adding less than this of the previous generation. */
+    /** Not worth adding less than this of a previous generation. */
     private static final long MIN_PREVIOUS_LOG_BYTES = 16 * 1024;
+    /** A daemon that keeps restarting leaves many short ones. */
+    static final int MAX_PREVIOUS_LOGS = 30;
 
     /** Read at most {@code maxBytes} from the END of the file (UTF-8). */
     static String readTail(String path, long maxBytes) throws Exception {
