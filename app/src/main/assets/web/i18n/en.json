@@ -5597,6 +5597,8 @@
     "state_acc_off": "ACC off",
     "gate_acc_off": "The car is off, so the seat motors have no power. Apply and save will do nothing until you turn it on.",
     "gate_moving": "Not in Park — apply is off until the gear is in P. Saving and renaming still work.",
+    "gate_car_moving": "The car is moving, so seat movement is off. Saving and renaming still work.",
+    "gate_parked_powered": "Parked and powered.",
     "current": "Current position",
     "current_unavailable": "Could not read the seat",
     "unsupported": "This car does not report its seat position. Seat Positions needs a seat with memory, so positions cannot be saved or applied.",

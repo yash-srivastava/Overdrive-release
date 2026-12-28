@@ -658,28 +658,40 @@ public final class PositionsApiHandler {
         return com.overdrive.app.byd.AmbientProbe.read(ctx);
     }
 
+    /**
+     * A live-read error, with the gate state riding along. The gear state does not depend on
+     * the seats, and without it the page filled the gap with "Not in Park" on a parked car
+     * whose seats simply could not be read (#2789).
+     */
+    private static void sendLiveError(OutputStream out, int status, String error,
+                                      boolean seatUnsupported) throws Exception {
+        JSONObject err = new JSONObject().put("success", false).put("error", error);
+        if (seatUnsupported) err.put("seatUnsupported", true);
+        putGateState(err);
+        if (status == 200) HttpResponse.sendJson(out, err.toString());
+        else HttpResponse.sendJson(out, status, err.toString());
+    }
+
     private static BodyworkSeatProbe.PositionSnapshot readLive(OutputStream out) throws Exception {
         Context ctx = resolveContext();
         if (ctx == null) {
-            HttpResponse.sendJson(out, 503, new JSONObject()
-                    .put("error", Messages.get("errors.seatpos_context_unavailable")).toString());
+            sendLiveError(out, 503, Messages.get("errors.seatpos_context_unavailable"), false);
             return null;
         }
         BodyworkSeatProbe.PositionSnapshot geometry = BodyworkSeatProbe.readPositionSnapshot(ctx);
         JSONObject axes = geometry.axes;
         if (axes.length() == 0) {
-            HttpResponse.sendJsonError(out, Messages.get("errors.seatpos_geometry_unreadable"));
+            sendLiveError(out, 200, Messages.get("errors.seatpos_geometry_unreadable"), false);
             return null;
         }
         // readFullBundle fills unreadable axes with the sentinel, so it is never empty once the
         // device handle resolves — the length check above cannot catch a wholly failed read.
         // Storing that would produce a position that applies cleanly and moves nothing.
         if (allSentinel(axes)) {
-            JSONObject err = new JSONObject().put("success", false)
-                    .put("error", Messages.get("errors.seatpos_geometry_all_unavailable"));
-            // Lets the page tell a car without seat memory from a read that failed.
-            if (BodyworkSeatProbe.seatPositionUnsupported(ctx)) err.put("seatUnsupported", true);
-            HttpResponse.sendJson(out, err.toString());
+            // seatUnsupported lets the page tell a car without seat memory from a read
+            // that failed; the gate state rides along either way.
+            sendLiveError(out, 200, Messages.get("errors.seatpos_geometry_all_unavailable"),
+                    BodyworkSeatProbe.seatPositionUnsupported(ctx));
             return null;
         }
         return geometry;
