@@ -60,7 +60,7 @@ public class SurveillanceHiddenDefaultsTest {
 
     /** Keys sendConfig reads from the saved "surveillance" section with an optX fallback. */
     private static final String[] SURVEILLANCE_SECTION_KEYS = {
-            "accOffMode", "mobileDataKeepAlive", "di5CloudKeepAlive", "di5ParkedKeepAlive",
+            "accOffMode", "mobileDataKeepAlive", "parkedWifiRejoin", "di5CloudKeepAlive", "di5ParkedKeepAlive",
             "screenDeterrentDurationSeconds", "screenDeterrentMessage",
             "screenDeterrentTrigger", "screenDeterrentZone",
             "screenDeterrentMaxSessionSeconds", "screenDeterrentCooldownSeconds",
