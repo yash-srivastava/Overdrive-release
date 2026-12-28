@@ -107,12 +107,16 @@ public class NavMapApiHandler {
         }
     }
 
-    /** Current cluster-projection state, and where a map would go on the cluster (ClusterTripMap). */
+    /**
+     * Current cluster-projection state, where a map would go on the cluster (ClusterTripMap), and the cluster size in
+     * use (29 = 8.8", 30 = 12.3", 31 = 10.25"): the saved one, else what the car reports.
+     */
     private static void sendClusterStatus(OutputStream out) throws Exception {
         JSONObject response = new JSONObject();
         try {
             response.put("success", true);
             response.put("projecting", com.overdrive.app.navmap.ClusterMapProjector.isActive());
+            response.put("clusterSize", com.overdrive.app.surveillance.ClusterProjectionController.configuredSizeProfile());
             response.put("place", com.overdrive.app.launcher.layout.LayoutModeGate.layoutOwnsAdmission()
                     ? ClusterTripMap.BLOCKED : CustomLayoutsController.clusterMapPlace());
         } catch (Exception e) {

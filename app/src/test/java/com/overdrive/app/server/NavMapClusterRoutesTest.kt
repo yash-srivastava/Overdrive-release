@@ -1,6 +1,7 @@
 package com.overdrive.app.server
 
 import com.overdrive.app.launcher.layout.LayoutModeGate
+import com.overdrive.app.surveillance.ClusterSizeSeed
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -28,6 +29,7 @@ class NavMapClusterRoutesTest {
         assertTrue(free.getBoolean("success"))
         assertFalse(free.getBoolean("projecting"))
         assertEquals("free", free.getString("place"))
+        assertEquals("nothing saved here, and no car to ask", ClusterSizeSeed.SIZE_10_25, free.getInt("clusterSize"))
         whileLayoutsHasTheCluster {
             assertEquals("blocked", call("GET", "/api/navmap/cluster/status").getString("place"))
         }
