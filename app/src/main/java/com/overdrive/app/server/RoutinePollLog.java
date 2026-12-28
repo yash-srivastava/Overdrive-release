@@ -2,7 +2,7 @@ package com.overdrive.app.server;
 
 /**
  * Request-log policy for routine local polls (the Custom Layouts cluster's heartbeat and config, the map's GPS and
- * guidance, the voice runtime state, the blind-spot slot, the hazard fetches, the impact sensor status): the first one of a run logs as usual,
+ * guidance, the voice runtime state, the blind-spot slot, the hazard fetches, the impact sensor status, the trip under way): the first one of a run logs as usual,
  * the rest are counted into one line a minute, and any non-200 answer logs.
  */
 final class RoutinePollLog {
@@ -16,7 +16,8 @@ final class RoutinePollLog {
     static final int BS_SLOT = 5;
     static final int HAZARDS = 6;
     static final int IMPACT_STATUS = 7;
-    private static final String[] NAMES = {"heartbeat", "config", "gps", "guidance", "voice-runtime", "bs-slot", "hazards", "impact-status"};
+    static final int CURRENT_TRIP = 8;
+    private static final String[] NAMES = {"heartbeat", "config", "gps", "guidance", "voice-runtime", "bs-slot", "hazards", "impact-status", "current-trip"};
     /** A poll after this long without one starts a new run, which logs its first line. */
     private static final long WINDOW_MS = 60_000L;
 
@@ -39,6 +40,7 @@ final class RoutinePollLog {
         if (isPath(requestLine, "POST /api/custom-layouts/bs-slot")) return BS_SLOT;
         if (isPath(requestLine, "GET /api/roadsense/hazards")) return HAZARDS;
         if (isPath(requestLine, "POST /api/surveillance/impact/status")) return IMPACT_STATUS;
+        if (isPath(requestLine, "GET /api/trips/current")) return CURRENT_TRIP;
         return NONE;
     }
 

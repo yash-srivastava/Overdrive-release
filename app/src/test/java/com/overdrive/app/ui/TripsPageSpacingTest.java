@@ -24,6 +24,25 @@ public class TripsPageSpacingTest {
         assertTrue(ruleFor(html, "[dir=\"rtl\"] .trip-fill-list li > * + * {").contains("margin-right: 12px"));
     }
 
+    @Test
+    public void liveTripSpacingUsesPlainMargins() throws IOException {
+        String html = readRepositoryFile("app/src/main/assets/web/local/trips.html");
+        assertFalse(ruleFor(html, ".live-trip-head {").contains("gap:"));
+        assertFalse(html.contains("margin-inline-start"));
+        assertTrue(ruleFor(html, ".live-trip-dot {").contains("margin-right: 8px"));
+        assertTrue(ruleFor(html, ".live-trip-since {").contains("margin-left: auto"));
+        assertTrue(ruleFor(html, "[dir=\"rtl\"] .live-trip-since {").contains("margin-right: auto"));
+    }
+
+    @Test
+    public void liveTripCardSaysWhenTheCarIsParked() throws IOException {
+        String js = readRepositoryFile("app/src/main/assets/web/shared/trips.js");
+        assertTrue(js.contains("trip.parked === true"));
+        assertTrue(js.contains("'trip.live.title_parked'"));
+        String strings = readRepositoryFile("app/src/main/assets/web/i18n/en.json");
+        assertTrue(strings.contains("\"title_parked\": \"Parked, trip ending\""));
+    }
+
     private static String ruleFor(String css, String selector) {
         int start = css.indexOf(selector);
         if (start < 0) return "";
