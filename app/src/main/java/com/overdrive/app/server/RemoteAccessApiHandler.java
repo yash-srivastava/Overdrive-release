@@ -770,7 +770,7 @@ public final class RemoteAccessApiHandler {
                 phone.evaluator.adoptNearVisit(phone.profile.getString("address"));
             if (nativeProof && DiLink5Platform.isSelected()) {
                 evaluated = phone.switchOffVisit.observe(phone.evaluator, phone.profile.getString("address"),
-                        raw, observed, power, eligible, unlockEligible, connected,
+                        raw, observed, power, eligible, trackingEligible, connected,
                         healthyNativeProof ? proof : null, modeGeneration, settings.optLong("revision"));
             } else evaluated = nativeProof
                     ? phone.evaluator.observe(phone.profile.getString("address"), raw, observed,
