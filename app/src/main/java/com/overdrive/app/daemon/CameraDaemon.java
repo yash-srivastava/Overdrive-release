@@ -7577,8 +7577,8 @@ public class CameraDaemon {
     private static final long PARK_LATCH_WAIT_MS = 20_000L;
 
     /**
-     * A 12 V notice came in. When AccSentryDaemon ends the park over it, the latch follows a few seconds later: then shut
-     * down as "Vehicle ON only" does. The older low-battery stop latches nothing and only pauses Sentry.
+     * AccSentryDaemon ends this park over an empty 12 V battery. Its latch follows the notice by a few seconds: then shut
+     * down as "Vehicle ON only" does.
      */
     public static void endParkOnceLatched() {
         Thread end = new Thread(() -> {

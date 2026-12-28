@@ -22,6 +22,8 @@ public final class PowerNotice {
     private static final int IPC_PORT = 19877;
 
     public static final String KIND_LOW_12V_STOP = "low_12v_stop";
+    /** The park ends too: Sentry is back after the next drive. */
+    public static final String KIND_EMPTY_12V_PARK_END = "empty_12v_park_end";
     public static final String KIND_SOC_CUTOFF = "soc_cutoff";
 
     private PowerNotice() {}
