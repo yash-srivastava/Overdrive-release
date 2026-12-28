@@ -146,6 +146,37 @@ public class SurveillanceSdRehomeTest {
     }
 
     @Test
+    public void existingClipDiscoveryRequiresASettledMatchingCategory() {
+        long now = 1_800_000_000_000L;
+        long settled = now - 2L * 60_000L;
+
+        assertTrue(StorageManager.isSettledInternalSdFallbackClip(
+                "recordings", "cam_20261227_090000.mp4", settled, now));
+        assertTrue(StorageManager.isSettledInternalSdFallbackClip(
+                "surveillance", "event_20261227_090000.mp4", settled, now));
+        assertTrue(StorageManager.isSettledInternalSdFallbackClip(
+                "proximity", "proximity_20261227_090000.mp4", settled, now));
+        assertFalse(StorageManager.isSettledInternalSdFallbackClip(
+                "recordings", "event_20261227_090000.mp4", settled, now));
+        assertFalse(StorageManager.isSettledInternalSdFallbackClip(
+                "recordings", "cam_20261227_090000.mp4", now - 1L, now));
+        assertFalse(StorageManager.isSettledInternalSdFallbackClip(
+                "trips", "trip_20261227_090000.mp4", settled, now));
+        assertFalse(StorageManager.isSettledInternalSdFallbackClip(
+                "recordings", "cam_20261227_090000.mp4", 0L, now));
+    }
+
+    @Test
+    public void olderClipsMoveOnlyToACardWithPlentyOfRoom() {
+        long gb = 1L << 30;
+        assertTrue(StorageManager.hasRoomForOlderClips(20 * gb, 119 * gb));
+        // Clean-up on a card this size starts below about 2 GB and goes on to about 4 GB.
+        assertFalse(StorageManager.hasRoomForOlderClips(4 * gb, 119 * gb));
+        assertFalse(StorageManager.hasRoomForOlderClips(gb, 8 * gb));
+        assertFalse(StorageManager.hasRoomForOlderClips(0L, 0L));
+    }
+
+    @Test
     public void sentryKeepsItsFastRetryWhileOtherClipTypesWaitForWriters() {
         assertFalse(StorageManager.shouldWaitForClipWriter("surveillance"));
         assertTrue(StorageManager.shouldWaitForClipWriter("recordings"));
