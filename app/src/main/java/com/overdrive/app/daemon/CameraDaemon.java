@@ -7590,6 +7590,23 @@ public class CameraDaemon {
         requestAccTransitionReconciliation(true);
     }
 
+    /** Push and Telegram deliver a notice in the background; the shutdown waits this long for them. */
+    private static final long LATCHED_PARK_NOTICE_MS = 4_000L;
+
+    /** A battery cutoff has ended this park: shut down as "Vehicle ON only" does, once its notice is out. */
+    public static void endLatchedPark() {
+        Thread end = new Thread(() -> {
+            try {
+                Thread.sleep(LATCHED_PARK_NOTICE_MS);
+            } catch (InterruptedException e) {
+                return;
+            }
+            reconcileOperatingModeForCurrentAccState();
+        }, "LatchedParkEnd");
+        end.setDaemon(true);
+        end.start();
+    }
+
     /** Apply an automation operating-mode change to the current parked cycle. */
     public static void reconcileOperatingModeForCurrentAccState() {
         final Boolean accIsOff;

@@ -335,7 +335,13 @@ public final class SocCutoffMonitor {
         }
     }
 
-    private static void latchForThisPark() {
+    /** "Low-battery cutoff" set to Off: no battery level ends Sentry, the 12 V battery's included. */
+    public static boolean isOff() {
+        return cutoffPercent() == 0;
+    }
+
+    /** Makes the rest of this park run as "Vehicle ON only"; acc_sentry lifts it at the next switch-on. */
+    public static boolean latchForThisPark() {
         java.io.File latch = new java.io.File(
                 com.overdrive.app.ui.model.ParkedShutdown.SOC_CUTOFF_PATH);
         try (java.io.FileOutputStream out = new java.io.FileOutputStream(latch, false)) {
@@ -343,11 +349,12 @@ public final class SocCutoffMonitor {
                     .getBytes(java.nio.charset.StandardCharsets.US_ASCII));
         } catch (Throwable t) {
             logger.warn("cutoff latch write failed (" + latch.getPath() + "): " + t.getMessage());
-            return;
+            return false;
         }
         // The app UID reads it through UnifiedConfigManager.isVehicleOnOnlyMode().
         latch.setReadable(true, false);
         logger.info("cutoff latched for this park: " + latch.getPath());
+        return true;
     }
 
     // ── BYD listener registration ───────────────────────────────────
