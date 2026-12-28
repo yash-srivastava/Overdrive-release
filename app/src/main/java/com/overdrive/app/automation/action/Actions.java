@@ -1,5 +1,6 @@
 package com.overdrive.app.automation.action;
 
+import com.overdrive.app.automation.FeatureActions;
 import com.overdrive.app.automation.type.AppType;
 import com.overdrive.app.automation.type.AudioType;
 import com.overdrive.app.automation.type.StringType;
@@ -85,6 +86,13 @@ public class Actions {
         addAction(new ApiAction(
                 new Label("powerOff", "automation.power_off"), "automation.power_off_description",
                 "POST", "/api/vehicle/power-off", ""));
+        // The Vehicle control page's battery preheating.
+        addAction(new ApiAction(
+                new Label("batteryPreheat", "automation.battery_preheat"), "automation.battery_preheat_description",
+                "POST", "/api/vehicle/battery-heat", "{\"enabled\":true}"));
+        addAction(new ApiAction(
+                new Label("batteryPreheatStop", "automation.battery_preheat_stop"), "automation.battery_preheat_stop_description",
+                "POST", "/api/vehicle/battery-heat", "{\"enabled\":false}"));
         // Seal D50F (#1252): driver monitoring off now, as a fallback to the ignition opt-in.
         addAction(new ApiAction(
                 new Label("dmsOff", "automation.dms_off"), "automation.dms_off_description",
@@ -1521,6 +1529,9 @@ public class Actions {
                 new Label("mqttPublish", "automation.mqtt_publish"),
                 "automation.mqtt_publish_description"));
 
+        // Something a feature registered (FeatureActions). Listed only while one offers something, see sectionJson.
+        addAction(new FeatureAction());
+
         // Shell command — the free-text StringType variable is defined inside
         // Send a command (a package-limited broadcast, in-process) to an app.
         addAction(new AppCommandAction(
@@ -1639,6 +1650,7 @@ public class Actions {
                             .supportsHybridOnlyItemsOnCurrentVehicle();
             for (Action action : this.actions.values()) {
                 if (hidden.contains(action.getLabel().getId())) continue;
+                if (action instanceof FeatureAction && FeatureActions.options().length() == 0) continue;
                 if (!includeHybridOnly
                         && com.overdrive.app.automation.AutomationCategories.isHybridOnly(
                                 action.getLabel().getId())) {

@@ -228,6 +228,7 @@ open class MainActivity : AppCompatActivity(), com.overdrive.app.overlay.SetupGu
                 NavigationRailCatalog.PROJECTION,
                 NavigationRailCatalog.CUSTOM_LAYOUTS,
                 NavigationRailCatalog.CHARGING,
+                NavigationRailCatalog.MAINTENANCE,
             )
         ),
         RailSection(
@@ -707,6 +708,7 @@ open class MainActivity : AppCompatActivity(), com.overdrive.app.overlay.SetupGu
         val destinationId = when (target) {
             "trips" -> R.id.tripsFragment
             "charging" -> R.id.chargingFragment
+            "maintenance" -> R.id.maintenanceFragment
             "roadsense" -> R.id.roadSenseFragment
             "widgets" -> R.id.widgetsFragment
             "custom_layouts" -> R.id.customLayoutsFragment
@@ -800,7 +802,7 @@ open class MainActivity : AppCompatActivity(), com.overdrive.app.overlay.SetupGu
      * The 1-second postDelayed gives ADB / device-id sync time to settle.
      */
     private fun runDaemonStartup(intent: android.content.Intent?, fromOnCreate: Boolean) {
-        val isPostUpdate = com.overdrive.app.updater.UpdateLifecycle
+        val marked = com.overdrive.app.updater.UpdateLifecycle
             .isPostUpdateLaunch(this, intent)
         if (intent?.getBooleanExtra(
                 com.overdrive.app.updater.UpdateLifecycle.EXTRA_POST_UPDATE,
@@ -813,7 +815,7 @@ open class MainActivity : AppCompatActivity(), com.overdrive.app.overlay.SetupGu
         // Skip the postDelayed boilerplate when called from onNewIntent for
         // a non-post-update intent — daemons are already up from onCreate
         // and re-running initializeOnAppLaunch() in that case just churns.
-        if (!fromOnCreate && !isPostUpdate) {
+        if (!fromOnCreate && !marked) {
             android.util.Log.d("MainActivity",
                 "runDaemonStartup: onNewIntent without post-update marker — no-op")
             return
@@ -855,6 +857,8 @@ open class MainActivity : AppCompatActivity(), com.overdrive.app.overlay.SetupGu
                         }
                     }
 
+                    val isPostUpdate = marked || com.overdrive.app.updater.UpdateLifecycle
+                        .claimManualInstall(this)
                     if (isPostUpdate) {
                         // Watchdog: if hardResetDaemons silently drops its
                         // callback (synchronous throw inside the launcher,
@@ -1036,6 +1040,7 @@ open class MainActivity : AppCompatActivity(), com.overdrive.app.overlay.SetupGu
 
     override fun onResume() {
         super.onResume()
+        screenshotPrivacyController?.refresh()
         com.overdrive.app.diagnostics.DebugTrace.active?.event("ui", "resume", site = "ui.MainActivity#onResume")
         // PIN gate: if Settings → Security has the app lock enabled and the
         // session isn't currently unlocked (or the auto-lock timeout has
@@ -2004,6 +2009,7 @@ open class MainActivity : AppCompatActivity(), com.overdrive.app.overlay.SetupGu
                 R.id.customLayoutsFragment,
                 R.id.tripsFragment,
                 R.id.chargingFragment,
+                R.id.maintenanceFragment,
                 R.id.automationsFragment,
                 R.id.keyMappingFragment,
                 R.id.integrationsFragment,
@@ -2087,6 +2093,9 @@ open class MainActivity : AppCompatActivity(), com.overdrive.app.overlay.SetupGu
             RailItem(NavigationRailCatalog.CHARGING, R.id.railDestCharging,
                 R.id.chargingFragment,
                 R.drawable.ic_charging, R.string.rail_charging),
+            RailItem(NavigationRailCatalog.MAINTENANCE, R.id.railDestMaintenance,
+                R.id.maintenanceFragment,
+                R.drawable.ic_maintenance, R.string.rail_maintenance),
             RailItem(NavigationRailCatalog.TRIPS, R.id.railDestTrips, R.id.tripsFragment,
                 R.drawable.ic_trips, R.string.rail_trips),
             RailItem(NavigationRailCatalog.ROAD_SENSE, R.id.railDestRoadSense,

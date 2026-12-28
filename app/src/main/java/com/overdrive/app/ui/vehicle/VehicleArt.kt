@@ -16,10 +16,7 @@ object VehicleArt {
     /** @return the render for [modelId], or the generic fallback. */
     @DrawableRes
     fun drawableFor(modelId: String?): Int = when (normalize(modelId)) {
-        // seal6ev (#2095): no render or mesh of its own yet, so it shows the Seal, the same
-        // stand-in its 3D views draw (its manifest entry points at the bundled seal.glb).
-        // Qin L DM-i (#2428) also uses the Seal stand-in, the same bundled mesh as seal6ev.
-        "seal", "seal6ev", "qinldmi" -> R.drawable.vehicle_seal
+        "seal" -> R.drawable.vehicle_seal
         "sealion7" -> R.drawable.vehicle_sealion7
         // Same body as the Seal U; only the drivetrain differs. The Song Plus EV is the Seal U's
         // home-market name (#2336).
@@ -28,7 +25,9 @@ object VehicleArt {
         "atto3" -> R.drawable.vehicle_atto3
         "atto3evo" -> R.drawable.vehicle_atto3_evo
         "atto2" -> R.drawable.vehicle_atto2
-        "han" -> R.drawable.vehicle_han
+        // A Qin has no render or mesh of its own yet and shows the Han, the closest body, as its 3D views do (its
+        // manifest entries point at han.glb): the Qin L DM-i (#2428) and the Qin L EV, sold as the Seal 6 EV (#2095).
+        "han", "qin", "qinldmi", "seal6ev" -> R.drawable.vehicle_han
         "tang" -> R.drawable.vehicle_tang
         "m6" -> R.drawable.vehicle_m6
         "seagull" -> R.drawable.vehicle_seagull

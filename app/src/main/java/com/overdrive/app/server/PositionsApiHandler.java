@@ -208,6 +208,11 @@ public final class PositionsApiHandler {
         if (pathOnly.equals("/api/positions/rename"))  return handleRename(out, q, body);
         if (pathOnly.equals("/api/positions/alias"))   return handleAlias(out, q, body);
         if (pathOnly.equals("/api/positions/ambient-colour")) return handleAmbientColour(out, q, body);
+        if (pathOnly.equals("/api/positions/google-accounts") && "GET".equals(method)) {
+            HttpResponse.sendJson(out, googleAccountsJson().toString());
+            return true;
+        }
+        if (pathOnly.equals("/api/positions/google-account")) return handleGoogleAccount(out, q, body);
 
         HttpResponse.sendError(out, 404, "Unknown positions endpoint");
         return true;
@@ -544,6 +549,44 @@ public final class PositionsApiHandler {
     }
 
     /**
+     * Set or clear the driver's Google account on a position ({@code account} = an e-mail; empty
+     * clears). Like the colour, this edits the stored position only.
+     */
+    private static boolean handleGoogleAccount(OutputStream out, Map<String, String> q, String body) throws Exception {
+        String id = param(q, body, "id");
+        if (id == null) { HttpResponse.sendJsonError(out, "google-account needs an id"); return true; }
+        String account = param(q, body, "account");
+        String clean = account == null ? "" : account.trim();
+        if (!clean.isEmpty() && !PositionStore.isValidGoogleAccount(clean)) {
+            HttpResponse.sendJsonError(out, Messages.get("errors.seatpos_google_account_invalid"));
+            return true;
+        }
+        JSONObject entry = PositionStore.getInstance().setGoogleAccount(id, clean);
+        if (entry == null) { sendStoreOrOwnError(out, "errors.seatpos_save_failed", "could not update id=" + id); return true; }
+        log("google account " + id + " -> " + (clean.isEmpty() ? "(none)" : "set"));
+        HttpResponse.sendJson(out, entry.toString());
+        return true;
+    }
+
+    /** The e-mail-named accounts on this head unit ({@code dumpsys account}), as choices for the page. */
+    private static JSONObject googleAccountsJson() throws org.json.JSONException {
+        JSONArray list = new JSONArray();
+        com.overdrive.app.monitor.BoundedShell.Result r =
+                com.overdrive.app.monitor.BoundedShell.run("dumpsys account", 5_000L);
+        if (r.ok()) {
+            java.util.Set<String> names = new java.util.LinkedHashSet<>();
+            java.util.regex.Matcher m = java.util.regex.Pattern
+                    .compile("Account \\{name=([^,]+), type=[^}]+\\}").matcher(r.output);
+            while (m.find()) {
+                String n = m.group(1).trim();
+                if (PositionStore.isValidGoogleAccount(n)) names.add(n);
+            }
+            for (String n : names) list.put(n);
+        }
+        return new JSONObject().put("accounts", list);
+    }
+
+    /**
      * Set a zone's colour only when that zone was captured. Creating the zone here would
      * assert the car has it — and on a car whose rear zone never reported, an invented rear
      * block would start applying a colour to lights that do not exist.
@@ -615,28 +658,40 @@ public final class PositionsApiHandler {
         return com.overdrive.app.byd.AmbientProbe.read(ctx);
     }
 
+    /**
+     * A live-read error, with the gate state riding along. The gear state does not depend on
+     * the seats, and without it the page filled the gap with "Not in Park" on a parked car
+     * whose seats simply could not be read (#2789).
+     */
+    private static void sendLiveError(OutputStream out, int status, String error,
+                                      boolean seatUnsupported) throws Exception {
+        JSONObject err = new JSONObject().put("success", false).put("error", error);
+        if (seatUnsupported) err.put("seatUnsupported", true);
+        putGateState(err);
+        if (status == 200) HttpResponse.sendJson(out, err.toString());
+        else HttpResponse.sendJson(out, status, err.toString());
+    }
+
     private static BodyworkSeatProbe.PositionSnapshot readLive(OutputStream out) throws Exception {
         Context ctx = resolveContext();
         if (ctx == null) {
-            HttpResponse.sendJson(out, 503, new JSONObject()
-                    .put("error", Messages.get("errors.seatpos_context_unavailable")).toString());
+            sendLiveError(out, 503, Messages.get("errors.seatpos_context_unavailable"), false);
             return null;
         }
         BodyworkSeatProbe.PositionSnapshot geometry = BodyworkSeatProbe.readPositionSnapshot(ctx);
         JSONObject axes = geometry.axes;
         if (axes.length() == 0) {
-            HttpResponse.sendJsonError(out, Messages.get("errors.seatpos_geometry_unreadable"));
+            sendLiveError(out, 200, Messages.get("errors.seatpos_geometry_unreadable"), false);
             return null;
         }
         // readFullBundle fills unreadable axes with the sentinel, so it is never empty once the
         // device handle resolves — the length check above cannot catch a wholly failed read.
         // Storing that would produce a position that applies cleanly and moves nothing.
         if (allSentinel(axes)) {
-            JSONObject err = new JSONObject().put("success", false)
-                    .put("error", Messages.get("errors.seatpos_geometry_all_unavailable"));
-            // Lets the page tell a car without seat memory from a read that failed.
-            if (BodyworkSeatProbe.seatPositionUnsupported(ctx)) err.put("seatUnsupported", true);
-            HttpResponse.sendJson(out, err.toString());
+            // seatUnsupported lets the page tell a car without seat memory from a read
+            // that failed; the gate state rides along either way.
+            sendLiveError(out, 200, Messages.get("errors.seatpos_geometry_all_unavailable"),
+                    BodyworkSeatProbe.seatPositionUnsupported(ctx));
             return null;
         }
         return geometry;
@@ -703,6 +758,12 @@ public final class PositionsApiHandler {
             }
             ackPersisted = store.acknowledgeModel(model);
         }
+        // The driver's Google account, for automations triggered by this apply ("" = none, so a
+        // command built from it is not sent with the previous driver's account).
+        String googleAccount = PositionStore.googleAccount(pos);
+        com.overdrive.app.automation.Automations.update(
+                com.overdrive.app.automation.condition.BydEvent.SEAT_POSITION_GOOGLE_ACCOUNT,
+                googleAccount != null ? googleAccount : "", true);
         // The driver chose this position: automations react now, whether or not the car then
         // moves the seat (a gear or power refusal still counts as the choice).
         com.overdrive.app.automation.condition.SeatPositionAppliedTrigger.publish(id);
@@ -738,6 +799,7 @@ public final class PositionsApiHandler {
         }
 
         res.put("appliedId", id);
+        if (googleAccount != null) res.put("googleAccount", googleAccount);
         // The apply itself still went ahead — the user just acknowledged — but say so, or they
         // are silently re-prompted on every future apply.
         if (!ackPersisted) res.put("ackNotPersisted", true);

@@ -201,6 +201,8 @@ final class Maintenance {
     private boolean missingFor(String destId, File anchor, boolean recent) {
         if (!e.ledger.hasRowFor(destId, Naming.fileKey(anchor.getName()))) return true;
         if (!recent) return false;
+        SafeKeepConfig.Destination d = e.cfg.destination(destId);
+        if (d != null && !d.includesMediaFile(false)) return false;
         File dir = anchor.getParentFile();
         String stem = Naming.stem(anchor.getName());
         for (String ext : SIDECARS) {
@@ -291,7 +293,7 @@ final class Maintenance {
                 }
                 checkQuota(drv, d, budget);
             } catch (DestError err) {
-                if (err.kind == DestError.Kind.AUTH_EXPIRED) e.setDestState(d.id, "needs_auth", err.getMessage(), 0);
+                if (err.kind == DestError.Kind.AUTH_EXPIRED) e.recordAuthFailure(d.id, err.getMessage(), System.currentTimeMillis());
                 logger.warn("Retention on " + d.id + " stopped: " + err.getMessage());
             } catch (Throwable t) {
                 logger.warn("Retention on " + d.id + " failed: " + t.getMessage());

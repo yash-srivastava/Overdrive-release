@@ -1,7 +1,9 @@
 package com.overdrive.app.server;
 
+import com.overdrive.app.customlayouts.daemon.CustomLayoutsController;
 import com.overdrive.app.logging.DaemonLogger;
 import com.overdrive.app.navmap.NavMapConfig;
+import com.overdrive.app.navmap.cluster.ClusterTripMap;
 import com.overdrive.app.navmap.google.GoogleApi;
 import com.overdrive.app.navmap.google.GoogleApiState;
 import com.overdrive.app.navmap.google.GoogleKeyValidator;
@@ -64,7 +66,21 @@ public class NavMapApiHandler {
         // Cluster projection: start / stop / status for projecting the map onto
         // the driver-cluster display (a SUSTAINED holder of ClusterProjectionController).
         if (cleanPath.equals("/api/navmap/cluster/start") && method.equals("POST")) {
-            com.overdrive.app.navmap.ClusterMapProjector.startWhenSettled();
+            // A Trip Briefing's yes ("trip"): the driver's layout shows the map when it has a place for one, and loses
+            // the cluster to it for the trip only once the driver agreed to that ("takeOver").
+            JSONObject request = jsonOrEmpty(body);
+            if (request.optBoolean("trip")) {
+                CustomLayoutsController.startTripMap(request.optBoolean("takeOver"),
+                        com.overdrive.app.navmap.ClusterMapProjector::startWhenSettled);
+            } else {
+                com.overdrive.app.navmap.ClusterMapProjector.startWhenSettled();
+            }
+            sendClusterStatus(out);
+            return true;
+        }
+        // The app's word that the trip whose map went to the cluster goes on, or is over.
+        if (cleanPath.equals("/api/navmap/cluster/trip") && method.equals("POST")) {
+            CustomLayoutsController.onTrip(jsonOrEmpty(body).optBoolean("on", true));
             sendClusterStatus(out);
             return true;
         }
@@ -83,12 +99,22 @@ public class NavMapApiHandler {
         return false;
     }
 
-    /** Current cluster-projection state. */
+    private static JSONObject jsonOrEmpty(String body) {
+        try {
+            return new JSONObject(body == null ? "" : body);
+        } catch (Exception e) {
+            return new JSONObject();
+        }
+    }
+
+    /** Current cluster-projection state, and where a map would go on the cluster (ClusterTripMap). */
     private static void sendClusterStatus(OutputStream out) throws Exception {
         JSONObject response = new JSONObject();
         try {
             response.put("success", true);
             response.put("projecting", com.overdrive.app.navmap.ClusterMapProjector.isActive());
+            response.put("place", com.overdrive.app.launcher.layout.LayoutModeGate.layoutOwnsAdmission()
+                    ? ClusterTripMap.BLOCKED : CustomLayoutsController.clusterMapPlace());
         } catch (Exception e) {
             response.put("success", false);
             response.put("error", e.getMessage());

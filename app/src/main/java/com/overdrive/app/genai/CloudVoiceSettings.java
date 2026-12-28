@@ -46,6 +46,8 @@ public final class CloudVoiceSettings {
     public final String ttsInstructions;
     /** Optional chat temperature, 0 to 2; null when not set. */
     public final Double chatTemperature;
+    /** The optional web search of cloud voice; off by default. */
+    public final CloudSearchSettings search;
 
     /**
      * Validates and stores the values. A base URL is normalised the way an
@@ -59,6 +61,16 @@ public final class CloudVoiceSettings {
                        String ttsModel, String ttsVoice, String ttsBaseUrl,
                        String ttsApiKey, String ttsInstructions,
                        Double chatTemperature) {
+        this(sttModel, sttBaseUrl, sttApiKey, ttsModel, ttsVoice, ttsBaseUrl,
+                ttsApiKey, ttsInstructions, chatTemperature,
+                CloudSearchSettings.EMPTY);
+    }
+
+    /** As above, with the web search settings. */
+    CloudVoiceSettings(String sttModel, String sttBaseUrl, String sttApiKey,
+                       String ttsModel, String ttsVoice, String ttsBaseUrl,
+                       String ttsApiKey, String ttsInstructions,
+                       Double chatTemperature, CloudSearchSettings search) {
         this.sttModel = GenAiConfig.cleanModel(sttModel);
         this.sttBaseUrl = normalize(sttBaseUrl);
         this.sttApiKey = sttApiKey == null ? "" : sttApiKey;
@@ -68,6 +80,7 @@ public final class CloudVoiceSettings {
         this.ttsApiKey = ttsApiKey == null ? "" : ttsApiKey;
         this.ttsInstructions = cleanSpeakingStyle(ttsInstructions);
         this.chatTemperature = parseTemperature(chatTemperature);
+        this.search = search == null ? CloudSearchSettings.EMPTY : search;
     }
 
     /**
@@ -87,7 +100,8 @@ public final class CloudVoiceSettings {
                 lenientUrl(s.optString(TTS_BASE_URL, "")),
                 decrypt.apply(s.optString(TTS_API_KEY, "")),
                 lenientStyle(s.optString(TTS_INSTRUCTIONS, "")),
-                lenientTemperature(s.opt(CHAT_TEMPERATURE)));
+                lenientTemperature(s.opt(CHAT_TEMPERATURE)),
+                CloudSearchSettings.fromSection(s, decrypt));
     }
 
     /**
@@ -99,8 +113,9 @@ public final class CloudVoiceSettings {
      * stored ENC: value is carried through untouched unless the clear flag is
      * set, the base URL goes blank, the origin changes without a new key, or a
      * new non-blank key is typed. Only a newly typed key is encrypted (with a
-     * round-trip check). {@code sttStoredKey}/{@code ttsStoredKey} are null
-     * when a typed key could not be protected; the caller must abort the save.
+     * round-trip check). {@code sttStoredKey}/{@code ttsStoredKey}/
+     * {@code searchStoredKey} are null when a typed key could not be protected;
+     * the caller must abort the save.
      */
     public static MergeResult merge(JSONObject input, JSONObject existing,
             UnaryOperator<String> encrypt, UnaryOperator<String> decrypt) {
@@ -137,14 +152,17 @@ public final class CloudVoiceSettings {
                 "clearSttApiKey", sttBaseUrl, sttOriginMoved, encrypt, decrypt);
         String ttsStoredKey = resolveStoredKey(in, ex, TTS_API_KEY,
                 "clearTtsApiKey", ttsBaseUrl, ttsOriginMoved, encrypt, decrypt);
+        CloudSearchSettings.MergeResult search = CloudSearchSettings.merge(
+                in, ex, encrypt, decrypt);
 
         CloudVoiceSettings settings = new CloudVoiceSettings(
                 sttModel, sttBaseUrl,
                 sttStoredKey == null ? "" : decrypt.apply(sttStoredKey),
                 ttsModel, ttsVoice, ttsBaseUrl,
                 ttsStoredKey == null ? "" : decrypt.apply(ttsStoredKey),
-                ttsInstructions, chatTemperature);
-        return new MergeResult(settings, sttStoredKey, ttsStoredKey);
+                ttsInstructions, chatTemperature, search.settings);
+        return new MergeResult(settings, sttStoredKey, ttsStoredKey,
+                search.storedKey);
     }
 
     /**
@@ -218,6 +236,7 @@ public final class CloudVoiceSettings {
             }
             out.put(STT_API_KEY + "Configured", !sttApiKey.isEmpty());
             out.put(TTS_API_KEY + "Configured", !ttsApiKey.isEmpty());
+            search.writePublicJson(out);
         } catch (Exception ignored) {
         }
     }
@@ -354,12 +373,15 @@ public final class CloudVoiceSettings {
         /** null when a typed key could not be protected; the save must abort. */
         public final String sttStoredKey;
         public final String ttsStoredKey;
+        /** The web search key text; null when a typed key could not be protected. */
+        public final String searchStoredKey;
 
         MergeResult(CloudVoiceSettings settings, String sttStoredKey,
-                String ttsStoredKey) {
+                String ttsStoredKey, String searchStoredKey) {
             this.settings = settings;
             this.sttStoredKey = sttStoredKey;
             this.ttsStoredKey = ttsStoredKey;
+            this.searchStoredKey = searchStoredKey;
         }
     }
 }

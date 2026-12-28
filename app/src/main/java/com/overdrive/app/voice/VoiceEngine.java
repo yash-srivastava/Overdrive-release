@@ -3911,7 +3911,7 @@ final class VoiceEngine implements PcmSink {
                     .put("apps", new JSONArray(brief.apps));
             // Only an AI that asks the question itself gets the destination; a reply needs none of it.
             if (com.overdrive.app.genai.GenAiTripBriefing.MODE_CLUSTER.equals(mode)) {
-                b.put("line", clipText(brief.spokenLine, 300));
+                b.put("line", clipText(brief.spokenLine, 300)).put("takeover", brief.takesCluster);
             } else if (com.overdrive.app.genai.GenAiTripBriefing.MODE_ASK.equals(mode)) {
                 b.put("dest", clipText(brief.destLabel, 60))
                         .put("min", Math.max(0, brief.durationMin))

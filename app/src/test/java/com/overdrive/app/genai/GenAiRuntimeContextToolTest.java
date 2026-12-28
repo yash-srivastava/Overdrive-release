@@ -319,6 +319,134 @@ public class GenAiRuntimeContextToolTest {
     }
 
     @Test
+    public void geminiTextGroundingIsOptInAndReturnsCitationsAndSuggestions() throws Exception {
+        String html = "<div>Google Search Suggestions</div>";
+        JSONObject grounded = new JSONObject().put("id", "g1").put("steps", new JSONArray()
+                .put(new JSONObject().put("type", "google_search_result")
+                        .put("result", new JSONArray().put(new JSONObject()
+                                .put("search_suggestions", html))))
+                .put(new JSONObject().put("type", "model_output")
+                        .put("content", new JSONArray().put(new JSONObject()
+                                .put("type", "text").put("text", "It is raining in Leeds.")
+                                .put("annotations", new JSONArray().put(new JSONObject()
+                                        .put("type", "url_citation")
+                                        .put("title", "weather.example")
+                                        .put("url", "https://weather.example/leeds")))))));
+        Provider on = new Provider(GEMINI, false, (body, n) -> grounded);
+        JSONObject result = GenAiRuntime.runTurn(config(GEMINI, true), question(),
+                new JSONObject(), TASK, false, null, null, true, null, on, new Fetcher());
+        JSONArray tools = on.requests.get(0).getJSONArray("tools");
+        assertEquals("google_search", tools.getJSONObject(0).getString("type"));
+        assertEquals(TOOL, tools.getJSONObject(1).getString("name"));
+        JSONObject grounding = result.getJSONObject("grounding");
+        assertEquals("https://weather.example/leeds",
+                grounding.getJSONArray("citations").getJSONObject(0).getString("url"));
+        assertEquals(html, grounding.getJSONArray("searchSuggestions").getString(0));
+
+        Provider off = new Provider(GEMINI, false,
+                (body, n) -> fixture(GEMINI).get("answer"));
+        GenAiRuntime.runTurn(config(GEMINI), question(), new JSONObject(), TASK,
+                false, null, null, true, null, off, new Fetcher());
+        assertEquals(1, off.requests.get(0).getJSONArray("tools").length());
+        assertEquals(TOOL, off.requests.get(0).getJSONArray("tools")
+                .getJSONObject(0).getString("name"));
+    }
+
+    @Test
+    public void geminiGroundingRefusalFallsBackAndIsRemembered() throws Exception {
+        GenAiConfig config = config(GEMINI, true);
+        Provider fake = new Provider(GEMINI, false, (body, n) -> hasGoogleSearch(body)
+                ? refusal(400) : fixture(GEMINI).get("answer"));
+        JSONObject result = GenAiRuntime.runTurn(config, question(), new JSONObject(), TASK,
+                false, null, null, true, null, fake, new Fetcher());
+        assertEquals(ANSWER, result.getString("text"));
+        assertEquals(2, fake.requests.size());
+        assertFalse(hasGoogleSearch(fake.requests.get(1)));
+        assertNotNull(contextTool(GEMINI, fake.requests.get(1)));
+
+        Provider again = new Provider(GEMINI, false,
+                (body, n) -> fixture(GEMINI).get("answer"));
+        GenAiRuntime.runTurn(config, question(), new JSONObject(), TASK,
+                false, null, null, true, null, again, new Fetcher());
+        assertEquals(1, again.requests.size());
+        assertFalse(hasGoogleSearch(again.requests.get(0)));
+        assertNotNull(contextTool(GEMINI, again.requests.get(0)));
+    }
+
+    @Test
+    public void geminiCombinationRefusalDropsSearchFirstAndKeepsContextTool() throws Exception {
+        // Only the combination is refused; either tool alone would be accepted.
+        GenAiConfig config = config(GEMINI, true);
+        Provider fake = new Provider(GEMINI, false, (body, n) ->
+                hasGoogleSearch(body) && contextTool(GEMINI, body) != null
+                        ? refusal(400) : fixture(GEMINI).get("answer"));
+        JSONObject result = GenAiRuntime.runTurn(config, question(), new JSONObject(), TASK,
+                false, null, null, true, null, fake, new Fetcher());
+        assertEquals(ANSWER, result.getString("text"));
+        assertEquals(2, fake.requests.size());
+        assertFalse(hasGoogleSearch(fake.requests.get(1)));
+        assertNotNull(contextTool(GEMINI, fake.requests.get(1)));
+
+        // Search is remembered, the context tool is still offered next turn.
+        Provider again = new Provider(GEMINI, false,
+                (body, n) -> fixture(GEMINI).get("answer"));
+        GenAiRuntime.runTurn(config, question(), new JSONObject(), TASK,
+                false, null, null, true, null, again, new Fetcher());
+        assertEquals(1, again.requests.size());
+        assertFalse(hasGoogleSearch(again.requests.get(0)));
+        assertNotNull(contextTool(GEMINI, again.requests.get(0)));
+
+        // If the context tool alone is refused too, search is restored and only
+        // the context tool is remembered.
+        GenAiConfig other = config(GEMINI, true);
+        Provider contextRefused = new Provider(GEMINI, false, (body, n) ->
+                contextTool(GEMINI, body) != null
+                        ? refusal(400) : fixture(GEMINI).get("answer"));
+        GenAiRuntime.runTurn(other, question(), new JSONObject(), TASK,
+                false, null, null, true, null, contextRefused, new Fetcher());
+        assertEquals(3, contextRefused.requests.size());
+        assertTrue(hasGoogleSearch(contextRefused.requests.get(2)));
+        assertNull(contextTool(GEMINI, contextRefused.requests.get(2)));
+        Provider later = new Provider(GEMINI, false,
+                (body, n) -> fixture(GEMINI).get("answer"));
+        GenAiRuntime.runTurn(other, question(), new JSONObject(), TASK,
+                false, null, null, true, null, later, new Fetcher());
+        assertTrue(hasGoogleSearch(later.requests.get(0)));
+        assertNull(contextTool(GEMINI, later.requests.get(0)));
+    }
+
+    @Test
+    public void geminiStreamedGroundingKeepsSearchSuggestionsFromStepDelta() throws Exception {
+        String html = "<div>Google Search Suggestions</div>";
+        JSONArray events = new JSONArray()
+                .put(new JSONObject().put("event_type", "step.start").put("index", 0)
+                        .put("step", new JSONObject().put("type", "google_search_result")))
+                .put(new JSONObject().put("event_type", "step.delta").put("index", 0)
+                        .put("delta", new JSONObject().put("type", "google_search_result")
+                                .put("result", new JSONArray().put(new JSONObject()
+                                        .put("search_suggestions", html)))))
+                .put(new JSONObject().put("event_type", "step.start").put("index", 1)
+                        .put("step", new JSONObject().put("type", "model_output")))
+                .put(new JSONObject().put("event_type", "step.delta").put("index", 1)
+                        .put("delta", new JSONObject().put("type", "text")
+                                .put("text", "It is raining in Leeds.")
+                                .put("annotations", new JSONArray().put(new JSONObject()
+                                        .put("type", "url_citation")
+                                        .put("title", "weather.example")
+                                        .put("url", "https://weather.example/leeds")))))
+                .put(new JSONObject().put("event_type", "step.stop").put("index", 1)
+                        .put("step", new JSONObject().put("type", "model_output")));
+        Provider fake = new Provider(GEMINI, true, (body, n) -> events);
+        JSONObject result = GenAiRuntime.runTurn(config(GEMINI, true), question(),
+                new JSONObject(), TASK, true, null, null, true, null, fake, new Fetcher());
+        assertEquals("It is raining in Leeds.", result.getString("text"));
+        JSONObject grounding = result.getJSONObject("grounding");
+        assertEquals("https://weather.example/leeds",
+                grounding.getJSONArray("citations").getJSONObject(0).getString("url"));
+        assertEquals(html, grounding.getJSONArray("searchSuggestions").getString(0));
+    }
+
+    @Test
     public void refusedFollowUpIsAnsweredWithTheFetchedContextAttached() throws Exception {
         GenAiConfig config = config(ANTHROPIC);
         JSONObject fixture = fixture(ANTHROPIC);
@@ -526,10 +654,26 @@ public class GenAiRuntimeContextToolTest {
     }
 
     private static GenAiConfig config(String provider) {
+        return config(provider, false);
+    }
+
+    private static GenAiConfig config(String provider, boolean geminiGrounding) {
         String baseUrl = ANTHROPIC.equals(provider) ? "https://api.z.ai/api/anthropic"
                 : COMPATIBLE.equals(provider) ? "https://llm.example.com/v1" : "";
         return new GenAiConfig(true, provider, baseUrl, "model-" + MODELS.incrementAndGet(),
-                "", "test-key", 1024);
+                "", "test-key", 1024, GenAiConfig.INSIGHT_SCHEDULE_OFF,
+                GenAiConfig.DEFAULT_INSIGHT_HOUR, GenAiConfig.DEFAULT_INSIGHT_MINUTE,
+                GenAiConfig.DEFAULT_INSIGHT_DAY, GenAiConfig.DEFAULT_INSIGHT_MODE,
+                false, false, false, "", null, "", CloudVoiceSettings.EMPTY,
+                geminiGrounding);
+    }
+
+    private static boolean hasGoogleSearch(JSONObject body) throws Exception {
+        JSONArray tools = body.optJSONArray("tools");
+        for (int i = 0; tools != null && i < tools.length(); i++) {
+            if ("google_search".equals(tools.getJSONObject(i).optString("type"))) return true;
+        }
+        return false;
     }
 
     private static JSONArray question() throws Exception {

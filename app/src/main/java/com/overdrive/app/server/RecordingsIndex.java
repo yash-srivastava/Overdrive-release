@@ -2161,11 +2161,8 @@ public final class RecordingsIndex {
         buildWhere(f, where, args);
 
         // One indexed watched lookup per returned row, not an additional
-        // HTTP request per card. The fingerprint rejects a replaced file.
-        String sql = "SELECT recordings.*, EXISTS (SELECT 1 FROM recordings_watched w"
-                + " WHERE w.recording_id = recordings.recording_id"
-                + " AND w.size_bytes = recordings.size_bytes"
-                + " AND w.mp4_mtime = recordings.mp4_mtime) AS watched"
+        // HTTP request per card.
+        String sql = "SELECT recordings.*, " + watchedSql("recordings") + " AS watched"
                 + fromRecordings(f)
                 + (where.length() > 0 ? " WHERE " + where : "")
                 + " ORDER BY ts_ms DESC, root_rank ASC, recording_id ASC"
@@ -2204,10 +2201,7 @@ public final class RecordingsIndex {
             Map<String, List<JSONObject>> owned = new HashMap<>();
             // tl_* is read only through the ev_ aliases: dev stores still carry tl_* on recordings.
             try (PreparedStatement ps = connection.prepareStatement("SELECT recordings.*,"
-                    + " EXISTS (SELECT 1 FROM recordings_watched w"
-                    + " WHERE w.recording_id = recordings.recording_id"
-                    + " AND w.size_bytes = recordings.size_bytes"
-                    + " AND w.mp4_mtime = recordings.mp4_mtime) AS watched,"
+                    + " " + watchedSql("recordings") + " AS watched,"
                     + " p.leader_id AS ev_leader, ft.tl_start_ms AS ev_start, ft.tl_end_ms AS ev_end,"
                     // Another 360 clip (not the owner, nor its mirror copy: same name, its span can
                     // differ) starts after the owner and more than 1 s before this clip ends:
@@ -2398,10 +2392,7 @@ public final class RecordingsIndex {
                         + (newer ? RecordingsIndexSchema.NEWER_INDEX
                                  : RecordingsIndexSchema.SORT_INDEX) + ")"
                 : " FROM recordings";
-        String sql = "SELECT recordings.*, EXISTS (SELECT 1 FROM recordings_watched w"
-                + " WHERE w.recording_id = recordings.recording_id"
-                + " AND w.size_bytes = recordings.size_bytes"
-                + " AND w.mp4_mtime = recordings.mp4_mtime) AS watched"
+        String sql = "SELECT recordings.*, " + watchedSql("recordings") + " AS watched"
                 + from + " WHERE " + where
                 + (newer ? " ORDER BY ts_ms ASC, root_rank DESC, recording_id DESC"
                          : " ORDER BY ts_ms DESC, root_rank ASC, recording_id ASC")
@@ -2477,10 +2468,7 @@ public final class RecordingsIndex {
             args.add(prefix);
         }
         if (unwatchedOnly) {
-            appendAnd(where, "NOT EXISTS (SELECT 1 FROM recordings_watched w"
-                    + " WHERE w.recording_id = recordings.recording_id"
-                    + " AND w.size_bytes = recordings.size_bytes"
-                    + " AND w.mp4_mtime = recordings.mp4_mtime)");
+            appendAnd(where, "NOT " + watchedSql("recordings"));
         }
     }
 
@@ -2534,6 +2522,17 @@ public final class RecordingsIndex {
     }
 
     /**
+     * SQL condition: the clip in {@code row} (a table or alias) was watched, not one it replaced.
+     * The file time is left out: on SD cards and USB drives it changes for the same clip, by the
+     * 2 s rounding once the drive is mounted again and by hours with the time zone.
+     */
+    public static String watchedSql(String row) {
+        return "EXISTS (SELECT 1 FROM recordings_watched w"
+                + " WHERE w.recording_id = " + row + ".recording_id"
+                + " AND w.size_bytes = " + row + ".size_bytes)";
+    }
+
+    /**
      * Record completed playback for the exact physical file revision the
      * client displayed. A replacement at the same stable path id must not
      * inherit the previous recording's watched state.
@@ -2544,11 +2543,9 @@ public final class RecordingsIndex {
         return withRetry("markWatched", Boolean.FALSE, () -> {
             try (PreparedStatement find = connection.prepareStatement(
                     "SELECT 1 FROM recordings WHERE recording_id = ?"
-                            + " AND size_bytes = ? AND mp4_mtime = ?"
-                            + " AND is_available = TRUE")) {
+                            + " AND size_bytes = ? AND is_available = TRUE")) {
                 find.setString(1, recordingId);
                 find.setLong(2, sizeBytes);
-                find.setLong(3, mp4Mtime);
                 try (ResultSet rs = find.executeQuery()) {
                     if (!rs.next()) return Boolean.FALSE;
                 }
@@ -2563,6 +2560,23 @@ public final class RecordingsIndex {
             }
             return Boolean.TRUE;
         });
+    }
+
+    /** A clip moved to another drive has another id: its watched mark goes along. Call it once the new row is in. */
+    public synchronized void copyWatched(File from, File to) {
+        String fromId = RecordingIdentity.fromPath(from.getAbsolutePath()).recordingId;
+        long size = RemovableStorageFs.length(to);
+        Long mtime = withRetry("copyWatched", (Long) null, () -> {
+            try (PreparedStatement ps = connection.prepareStatement(
+                    "SELECT mp4_mtime FROM recordings_watched WHERE recording_id = ? AND size_bytes = ?")) {
+                ps.setString(1, fromId);
+                ps.setLong(2, size);
+                try (ResultSet rs = ps.executeQuery()) {
+                    return rs.next() ? (Long) rs.getLong(1) : null;
+                }
+            }
+        });
+        if (mtime != null) markWatched(RecordingIdentity.fromPath(to.getAbsolutePath()).recordingId, size, mtime);
     }
 
     public synchronized int queryCount(Filter f) {

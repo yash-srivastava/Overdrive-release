@@ -173,6 +173,18 @@
             android:defaultValue="/charging" />
     </fragment>
 
+    <!-- Maintenance (web canonical) -->
+    <fragment
+        android:id="@+id/maintenanceFragment"
+        android:name="com.overdrive.app.ui.fragment.WebViewFragment"
+        android:label="@string/rail_maintenance"
+        tools:layout="@layout/fragment_webview">
+        <argument
+            android:name="page_path"
+            app:argType="string"
+            android:defaultValue="/maintenance" />
+    </fragment>
+
     <!-- Automations (web canonical) -->
     <fragment
         android:id="@+id/automationsFragment"

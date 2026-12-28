@@ -1,5 +1,6 @@
 package com.overdrive.app.communication;
 
+import com.overdrive.app.config.ServiceModeFeatureGate;
 import com.overdrive.app.config.ServiceVisit;
 
 /**
@@ -12,10 +13,12 @@ public final class RemoteCommunicationAvailability {
             "Settings > Status overlay > Remote communication";
 
     /**
-     * Talk refused during a hidden Service Mode visit, and cabin listening unless the visit keeps cabin audio; shown
-     * with the catalog's service_mode.paused_hidden.
+     * Talk and cabin listening follow the selectable Service Mode pause; Hide OverDrive's Keep cabin audio choice
+     * overrides the listener pause only.
      */
     public static final String PAUSED_HIDDEN = "paused_hidden";
+    /** Shown with the catalog's service_mode.paused_hidden and service_mode.paused_feature. */
+    public static final String PAUSED_FEATURE = "paused_feature";
 
     public static final class Result {
         public final boolean ready;
@@ -38,8 +41,9 @@ public final class RemoteCommunicationAvailability {
             RemoteCommunicationSettings.Snapshot settings,
             boolean busy,
             Boolean overlayPermission) {
-        // A hidden Service Mode visit plays nothing in the cabin, whatever else holds.
+        // Hide OverDrive always blocks talk; the selectable pause blocks it in a normal visit too.
         if (ServiceVisit.isHidden()) return pausedHidden();
+        if (ServiceModeFeatureGate.isPaused("remote_communication")) return pausedFeature();
         if (carKnownOff) return carOff();
         if (settings.emergencyDisabled) return emergencyDisabled();
         if (!settings.voiceEnabled) {
@@ -78,8 +82,11 @@ public final class RemoteCommunicationAvailability {
             boolean carKnownOff,
             RemoteCommunicationSettings.Snapshot settings,
             boolean busy) {
-        // A hidden Service Mode visit opens no cabin mic unless the owner kept cabin audio for it.
+        // Hide OverDrive's keep-audio choice overrides only the listener pause.
         if (ServiceVisit.suppresses(ServiceVisit.KEEP_CABIN_AUDIO)) return pausedHidden();
+        if (!ServiceVisit.isHidden() && ServiceModeFeatureGate.isPaused("remote_communication")) {
+            return pausedFeature();
+        }
         if (carKnownOff) return carOff();
         if (settings.emergencyDisabled) return emergencyDisabled();
         if (!settings.listenerEnabled) {
@@ -102,6 +109,8 @@ public final class RemoteCommunicationAvailability {
             RemoteCommunicationSettings.Snapshot settings,
             boolean busy) {
         return !carKnownOff
+                && !ServiceVisit.isHidden()
+                && !ServiceModeFeatureGate.isPaused("remote_communication")
                 && !settings.emergencyDisabled
                 && settings.voiceEnabled
                 && !busy;
@@ -138,6 +147,13 @@ public final class RemoteCommunicationAvailability {
         return unavailable(
                 PAUSED_HIDDEN,
                 "Paused while OverDrive is hidden by Service Mode.",
+                "");
+    }
+
+    private static Result pausedFeature() {
+        return unavailable(
+                PAUSED_FEATURE,
+                "Paused by Service Mode.",
                 "");
     }
 

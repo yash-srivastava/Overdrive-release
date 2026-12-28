@@ -74,6 +74,7 @@ public class QualitySettingsApiHandler {
                 case "/api/settings/recording-layout": sendLayoutSettings(out, false); break;
                 case "/api/settings/surveillance-layout": sendLayoutSettings(out, true); break;
                 case "/api/settings/range-display": sendRangeDisplay(out); break;
+                case "/api/settings/screenshot-privacy": sendScreenshotPrivacy(out); break;
                 case "/api/settings/appearance": sendAppearance(out); break;
                 case "/api/settings/status-overlay": sendStatusOverlaySettings(out); break;
                 case "/api/settings/telegram-status": sendTelegramStatus(out); break;
@@ -92,6 +93,7 @@ public class QualitySettingsApiHandler {
                 case "/api/settings/recording-layout": handleLayoutPost(out, body, false); break;
                 case "/api/settings/surveillance-layout": handleLayoutPost(out, body, true); break;
                 case "/api/settings/range-display": handleRangeDisplayPost(out, body); break;
+                case "/api/settings/screenshot-privacy": handleScreenshotPrivacyPost(out, body); break;
                 case "/api/settings/appearance": handleAppearancePost(out, body); break;
                 case "/api/settings/status-overlay": handleStatusOverlayPost(out, body); break;
                 default: return false;
@@ -129,6 +131,37 @@ public class QualitySettingsApiHandler {
         // doesn\'t have to re-compute the same logic.
         response.put("enabled", configured && paired);
         HttpResponse.sendJson(out, response.toString());
+    }
+
+    private static void sendScreenshotPrivacy(OutputStream out) throws Exception {
+        HttpResponse.sendJson(out, new JSONObject()
+                .put("success", true)
+                .put("enabled", com.overdrive.app.config.UnifiedConfigManager.isScreenshotPrivacyModeEnabled())
+                .put("writable", !CameraDaemon.isPublicMode()).toString());
+    }
+
+    private static void handleScreenshotPrivacyPost(OutputStream out, String body) throws Exception {
+        if (CameraDaemon.isPublicMode()) {
+            HttpResponse.sendJson(out, 403, new JSONObject().put("success", false).toString());
+            return;
+        }
+        JSONObject request;
+        try {
+            request = new JSONObject(body == null ? "" : body);
+        } catch (Exception e) {
+            request = new JSONObject();
+        }
+        Object enabled = request.opt("enabled");
+        if (!(enabled instanceof Boolean)) {
+            HttpResponse.sendJson(out, 400, new JSONObject().put("success", false)
+                    .put("error", "enabled must be a boolean").toString());
+            return;
+        }
+        boolean saved = com.overdrive.app.config.UnifiedConfigManager
+                .setScreenshotPrivacyModeEnabled((Boolean) enabled);
+        JSONObject response = new JSONObject().put("success", saved);
+        if (saved) response.put("enabled", enabled);
+        HttpResponse.sendJson(out, saved ? 200 : 500, response.toString());
     }
 
     /** Both dashboards use the same persisted preference, not browser-local storage. */
@@ -580,6 +613,7 @@ public class QualitySettingsApiHandler {
             response.put("config", config);
         }
         
+        response.put("rearViewSupported", com.overdrive.app.camera.rearview.ReverseRearView.isSupported());
         HttpResponse.sendJson(out, response.toString());
     }
 
@@ -610,7 +644,7 @@ public class QualitySettingsApiHandler {
             case "bydCloud": return new String[]{"loginKey", "signPassword", "commandPwd", "rawPassword"};
             case "telegram": return new String[]{"botToken", "pairPin", "pairPinExpiry"};
             case "navMap": return new String[]{"routingApiKey", "googleApiKey"};
-            case "genAi": return new String[]{"apiKey", "sttApiKey", "ttsApiKey", "customHeaders"};
+            case "genAi": return new String[]{"apiKey", "sttApiKey", "ttsApiKey", "searchApiKey", "customHeaders"};
             case "cloudflared": return new String[]{"token"};
             case "hotspot": return new String[]{"password"};
             case "hotspotState": return new String[]{"activePassword"};
@@ -631,7 +665,9 @@ public class QualitySettingsApiHandler {
             case "telegram": return new String[]{"ownerChatId"};
             case "navMap": return new String[]{"routingEndpoint"};
             // sttBaseUrl/ttsBaseUrl decide where the stored sttApiKey/ttsApiKey are sent.
-            case "genAi": return new String[]{"provider", "baseUrl", "sttBaseUrl", "ttsBaseUrl"};
+            // searchProvider and searchBaseUrl decide where the search key and the search
+            // words are sent.
+            case "genAi": return new String[]{"provider", "baseUrl", "sttBaseUrl", "ttsBaseUrl", "searchProvider", "searchBaseUrl"};
             case "community": return new String[]{"workerUrl"};
             default: return NO_KEYS;
         }
@@ -1023,6 +1059,10 @@ public class QualitySettingsApiHandler {
                 } catch (Exception e) {
                     CameraDaemon.log("blindspot enable dispatch failed: " + e.getMessage());
                 }
+            }
+
+            if (com.overdrive.app.camera.rearview.ReverseRearViewConfig.SECTION.equals(section)) {
+                com.overdrive.app.camera.rearview.ReverseRearView.sync();
             }
 
             // Low-power-while-parked toggle (camera.surveillanceIdleThrottle): the
@@ -2603,7 +2643,8 @@ public class QualitySettingsApiHandler {
 
     /**
      * GET /api/settings/geocoding — return the full geocoding schema:
-     * {@code { recording:{enabled,allowOnline}, surveillance:{enabled,allowOnline},
+     * {@code { recording:{enabled,allowOnline,embedLocation},
+     * surveillance:{enabled,allowOnline,embedLocation},
      * advanced:{customNominatimBase} } }.
      *
      * <p>The persisted {@code nominatimCooldownUntilMs} is intentionally
@@ -2623,11 +2664,13 @@ public class QualitySettingsApiHandler {
         JSONObject recOut = new JSONObject();
         recOut.put("enabled", rec != null && rec.optBoolean("enabled", false));
         recOut.put("allowOnline", rec != null && rec.optBoolean("allowOnline", false));
+        recOut.put("embedLocation", rec != null && rec.optBoolean("embedLocation", false));
         response.put("recording", recOut);
 
         JSONObject surOut = new JSONObject();
         surOut.put("enabled", sur != null && sur.optBoolean("enabled", false));
         surOut.put("allowOnline", sur != null && sur.optBoolean("allowOnline", false));
+        surOut.put("embedLocation", sur != null && sur.optBoolean("embedLocation", false));
         response.put("surveillance", surOut);
 
         response.put("parking", parkingGeocodingView(geo));
@@ -2669,8 +2712,8 @@ public class QualitySettingsApiHandler {
     /**
      * POST /api/settings/geocoding — accept a partial delta. Body:
      * <pre>{
-     *   recording?: { enabled?: bool, allowOnline?: bool },
-     *   surveillance?: { enabled?: bool, allowOnline?: bool },
+     *   recording?: { enabled?: bool, allowOnline?: bool, embedLocation?: bool },
+     *   surveillance?: { enabled?: bool, allowOnline?: bool, embedLocation?: bool },
      *   advanced?: { customNominatimBase?: string }
      * }</pre>
      *
@@ -2730,6 +2773,10 @@ public class QualitySettingsApiHandler {
                             inRec != null && inRec.has("allowOnline")
                                     ? inRec.optBoolean("allowOnline", false)
                                     : curRec.optBoolean("allowOnline", false));
+                    outRec.put("embedLocation",
+                            inRec != null && inRec.has("embedLocation")
+                                    ? inRec.optBoolean("embedLocation", false)
+                                    : curRec.optBoolean("embedLocation", false));
                     merged.put("recording", outRec);
                 }
 
@@ -2746,6 +2793,10 @@ public class QualitySettingsApiHandler {
                             inSur != null && inSur.has("allowOnline")
                                     ? inSur.optBoolean("allowOnline", false)
                                     : curSur.optBoolean("allowOnline", false));
+                    outSur.put("embedLocation",
+                            inSur != null && inSur.has("embedLocation")
+                                    ? inSur.optBoolean("embedLocation", false)
+                                    : curSur.optBoolean("embedLocation", false));
                     merged.put("surveillance", outSur);
                 }
 
@@ -2804,9 +2855,11 @@ public class QualitySettingsApiHandler {
             JSONObject echoRec = new JSONObject();
             echoRec.put("enabled", readRec != null && readRec.optBoolean("enabled", false));
             echoRec.put("allowOnline", readRec != null && readRec.optBoolean("allowOnline", false));
+            echoRec.put("embedLocation", readRec != null && readRec.optBoolean("embedLocation", false));
             JSONObject echoSur = new JSONObject();
             echoSur.put("enabled", readSur != null && readSur.optBoolean("enabled", false));
             echoSur.put("allowOnline", readSur != null && readSur.optBoolean("allowOnline", false));
+            echoSur.put("embedLocation", readSur != null && readSur.optBoolean("embedLocation", false));
             JSONObject echoAdv = new JSONObject();
             echoAdv.put("customNominatimBase",
                     readAdv != null ? readAdv.optString("customNominatimBase", "") : "");

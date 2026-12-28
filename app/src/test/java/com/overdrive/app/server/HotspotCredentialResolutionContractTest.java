@@ -1,5 +1,6 @@
 package com.overdrive.app.server;
 
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import java.io.IOException;
@@ -24,6 +25,13 @@ public class HotspotCredentialResolutionContractTest {
         assertTrue(handler.contains("readFrameworkCredentials()"));
         // #2524: Android's own SoftAP settings first (DiLink 5 has no persist.sys.ap.* properties).
         assertTrue(handler.contains("SoftApCredentials.read()"));
+    }
+
+    @Test
+    public void stoppingAsTheShellUserNeedsTheSameSignInAsTheRestOfTheHotspot() {
+        // #2524: a route that can switch the hotspot off is never public.
+        assertFalse(AuthMiddleware.isPublicPath("/api/hotspot/stop-as-shell"));
+        assertFalse(AuthMiddleware.isPublicPath("/api/hotspot/disable"));
     }
 
     private static String read(String relativePath) throws IOException {

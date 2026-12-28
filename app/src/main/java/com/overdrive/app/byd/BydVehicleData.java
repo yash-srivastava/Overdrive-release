@@ -132,6 +132,11 @@ public class BydVehicleData {
     // Lifetime distance driven with the engine contributing (PHEV). The EV/HEV
     // split of totalMileageKm; UNAVAILABLE on a BEV or a trim without it.
     public final int hevMileageKm;
+    /**
+     * #2598: the odometer and its EV/HEV split are the DiLink 5 statistic readings, in the car's display unit,
+     * not yet converted to km. Only the app-process producer sets it; the daemon converts at ingress and clears it.
+     */
+    public final boolean mileageInCarUnit;
 
     // ==================== CHARGING ====================
     public final int chargingState;
@@ -413,6 +418,7 @@ public class BydVehicleData {
         this.fuelPercent = b.fuelPercent;
         this.bodyworkRangeKm = b.bodyworkRangeKm;
         this.rangeInCarUnit = b.rangeInCarUnit;
+        this.mileageInCarUnit = b.mileageInCarUnit;
         this.totalMileageKm = b.totalMileageKm;
         this.evMileageKm = b.evMileageKm;
         this.hevMileageKm = b.hevMileageKm;
@@ -670,6 +676,7 @@ public class BydVehicleData {
             if (totalMileageKm != UNAVAILABLE) mil.put("totalKm", totalMileageKm);
             if (evMileageKm != UNAVAILABLE) mil.put("evKm", evMileageKm);
             if (hevMileageKm != UNAVAILABLE) mil.put("hevKm", hevMileageKm);
+            if (mileageInCarUnit) mil.put("carUnit", true);
             j.put("mileage", mil);
 
             // Charging
@@ -1136,6 +1143,7 @@ public class BydVehicleData {
                 b.totalMileageKm = mileage.optInt("totalKm", UNAVAILABLE);
                 b.evMileageKm = mileage.optInt("evKm", UNAVAILABLE);
                 b.hevMileageKm = mileage.optInt("hevKm", UNAVAILABLE);
+                b.mileageInCarUnit = mileage.optBoolean("carUnit", false);
             }
             JSONObject charging = json.optJSONObject("charging");
             if (charging != null) {
@@ -1469,6 +1477,7 @@ public class BydVehicleData {
         b.fuelPercent = fuelPercent;
         b.bodyworkRangeKm = bodyworkRangeKm; b.totalMileageKm = totalMileageKm;
         b.rangeInCarUnit = rangeInCarUnit;
+        b.mileageInCarUnit = mileageInCarUnit;
         b.evMileageKm = evMileageKm; b.hevMileageKm = hevMileageKm; b.chargingState = chargingState;
         b.chargingStateAtMs = chargingStateAtMs;
         b.batteryPreheat(batteryPreheatState, batteryPreheatObservedAtMs);
@@ -1576,6 +1585,7 @@ public class BydVehicleData {
         double avgElecConPer100Km = NaN, lastElecConPer100Km = NaN;
         int elecRangeKm = UNAVAILABLE, fuelRangeKm = UNAVAILABLE, bodyworkRangeKm = UNAVAILABLE;
         boolean rangeInCarUnit;
+        boolean mileageInCarUnit;
         double fuelPercent = NaN;
         int totalMileageKm = UNAVAILABLE, evMileageKm = UNAVAILABLE, hevMileageKm = UNAVAILABLE;
         int chargingState = UNAVAILABLE, chargingGunState = UNAVAILABLE, chargerWorkState = UNAVAILABLE;
@@ -1733,6 +1743,7 @@ public class BydVehicleData {
         public Builder fuelPercent(double v) { fuelPercent = v; return this; }
         public Builder bodyworkRangeKm(int v) { bodyworkRangeKm = v; return this; }
         public Builder rangeInCarUnit(boolean v) { rangeInCarUnit = v; return this; }
+        public Builder mileageInCarUnit(boolean v) { mileageInCarUnit = v; return this; }
         public Builder totalMileageKm(int v) { totalMileageKm = v; return this; }
         public Builder evMileageKm(int v) { evMileageKm = v; return this; }
         public Builder hevMileageKm(int v) { hevMileageKm = v; return this; }

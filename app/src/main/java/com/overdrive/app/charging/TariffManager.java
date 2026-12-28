@@ -683,6 +683,20 @@ public class TariffManager {
         return resolveInCircleLoaded(lat, lng, isDc);
     }
 
+    /**
+     * The tariff whose circle holds a stored charge: the one that priced it while inside its own
+     * circle, else {@link #resolveInCircle}. A pinned default alone never owns a charge.
+     */
+    public TariffProfile ownerOf(String pricedById, double lat, double lng, int isDc) {
+        if (lat == 0 && lng == 0) return null;
+        TariffProfile priced = findById(pricedById);
+        if (priced != null && SafeLocationManager.haversine(lat, lng,
+                priced.getLatitude(), priced.getLongitude()) <= priced.getRadiusMeters()) {
+            return priced;
+        }
+        return resolveInCircle(lat, lng, isDc);
+    }
+
     public synchronized TariffProfile resolveInCircleStrict(double lat, double lng, int isDc) {
         requireFreshPricingConfig();
         return resolveInCircleLoaded(lat, lng, isDc);

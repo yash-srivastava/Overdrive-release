@@ -2939,7 +2939,6 @@
     "cluster_background_only": "OverDrive מצא את רקע לוח המחוונים. כדי לשדר נדרשת אפליקציה או תצוגת מפה גלויה. לקבלת חיצי פנייה, שלח יעד מ-RoadSense לניווט הרכב.",
     "container_unavailable": "שירות מכולת ה-OEM של DI5 אינו זמין ואין תצוגת הקרנה זמינה לשימוש",
     "select_instrument_mode": "בחר כבוי או מלא בהגדרות ניווט המחוונים של הרכב",
-    "instrument_park_only": "העבר ל-P כדי ש-OverDrive יוכל להגדיר את הניווט בלוח המחוונים למצב מלא",
     "custom_layouts_no_hdmi": "פריסות מותאמות אינן יכולות להשתמש באזור המפה של HDMI",
     "open_factory_map": "פתח את מפת הניווט של היצרן בלוח המחוונים",
     "sealion7_activation_failed": "לא ניתן היה להפעיל את תצוגת המחוונים של Sealion 7",

@@ -453,6 +453,10 @@
 
 .sp-colour-pick { display: -webkit-flex; display: flex; -webkit-flex-direction: column; flex-direction: column; margin-top: 4px; }
 .sp-colour-pick > * + * { margin-top: 10px; }
+.sp-account-pick { display: -webkit-flex; display: flex; -webkit-flex-direction: column; flex-direction: column; margin-top: 4px; }
+.sp-account-opt { display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; min-height: 44px; font-size: 16px; }
+.sp-account-opt input[type="radio"] { margin-right: 12px; width: 20px; height: 20px; }
+.sp-account-other { -webkit-flex: 1; flex: 1; min-height: 36px; font-size: 16px; }
 .sp-colour-ramp {
     position: relative;
     height: 28px;

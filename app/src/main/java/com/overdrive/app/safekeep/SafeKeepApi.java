@@ -433,7 +433,7 @@ public final class SafeKeepApi {
             throw new IllegalStateException("secure_store_failed");
         }
         JSONObject patch = new JSONObject();
-        for (String k : new String[]{"name", "enabled", "proxyMode", "layout", "retention", "encryption"}) {
+        for (String k : new String[]{"name", "enabled", "proxyMode", "layout", "retention", "encryption", "videosOnly"}) {
             if (j.has(k)) patch.put(k, j.get(k));
         }
         JSONObject pins = pinParamsOnly(j.optJSONObject("params"));
@@ -630,8 +630,13 @@ public final class SafeKeepApi {
         final Destination d = drv;
         try {
             JSONObject r = onAux(e, d::test, 30_000);
+            // Host-key discovery has not authenticated or written a test file.
+            if (r.has("hostKey") && !r.optBoolean("hostKeyPinned", true)) {
+                return json(out, new JSONObject().put("success", true).put("result", r));
+            }
             e.noteDestOk(id);
             e.setDestState(id, "ok", null, 0);
+            e.wake();
             try {
                 Destination.Quota qt = onAux(e, d::quota, 15_000);
                 e.noteQuota(id, qt);
@@ -641,7 +646,13 @@ public final class SafeKeepApi {
             r.put("route", HttpFactory.lastRoute());
             return json(out, new JSONObject().put("success", true).put("result", r));
         } catch (DestError de) {
-            if (de.kind == DestError.Kind.AUTH_EXPIRED) e.setDestState(id, "needs_auth", de.getMessage(), 0);
+            if (de.kind == DestError.Kind.AUTH_EXPIRED) {
+                e.recordAuthFailure(id, de.getMessage(), System.currentTimeMillis());
+                e.wake();
+                if ("auth_retry".equals(e.destState(id).state)) {
+                    return json(out, err("auth_retry", de.getMessage()));
+                }
+            }
             return json(out, err(de.kind.name().toLowerCase(Locale.ROOT), de.getMessage()));
         }
     }
@@ -712,7 +723,7 @@ public final class SafeKeepApi {
     private static boolean retry(Engine e, String body, OutputStream out) throws Exception {
         JSONObject j = new JSONObject(safe(body));
         int n;
-        if (j.optBoolean("all", false)) n = e.ledger.retryFailed(j.optString("dest", "").isEmpty() ? null : j.optString("dest"));
+        if (j.optBoolean("all", false)) n = e.ledger.retryFailed(e.cfg, j.optString("dest", "").isEmpty() ? null : j.optString("dest"));
         else n = e.ledger.retryItem(j.optLong("id"));
         e.wake();
         return json(out, new JSONObject().put("success", true).put("count", n));
@@ -741,7 +752,7 @@ public final class SafeKeepApi {
                 if (e.pausedUntil > now) hold = "paused_by_user";
                 else if (!d.enabled) hold = "disabled";
                 else if (!e.dests.containsKey(d.id)) hold = "dest_unavailable";
-                else hold = Engine.destHold(e.destState(d.id), now);
+                else hold = Engine.destWaitReason(e.destState(d.id), now);
                 if (hold == null && !guards.ok) hold = guards.reason;
                 if (hold == null && capHit) hold = e.mobileCapReason();
                 if (hold == null) hold = tinyBp;
@@ -1012,32 +1023,61 @@ public final class SafeKeepApi {
         return true;
     }
 
+    /**
+     * GET /api/safekeep/export/trips.csv — finished trips as a CSV download.
+     * Period params mirror the Trips page: days(N) or a custom range via
+     * from/to epoch-ms (either side may be omitted for an open end).
+     */
     private static boolean exportTripsCsv(String query, OutputStream out) throws Exception {
-        int days = 30;
-        try {
-            days = Math.max(1, Math.min(36500, Integer.parseInt(param(query, "days"))));
-        } catch (Exception ignored) {
-        }
+        long[] period = tripsCsvPeriod(query);
+        boolean range = period[0] == 1;
+        long from = period[1], to = period[2];
+        int days = (int) period[3];
         TripDatabase db = Staging.tripDb();
         if (db == null) {
             HttpResponse.sendError(out, 503, "trips unavailable");
             return true;
         }
         List<TripRecord> all = new ArrayList<>();
-        int offset = 0;
-        while (all.size() < 20000) {
-            List<TripRecord> page = db.getTrips(days, 500, offset);
-            if (page.isEmpty()) break;
-            for (TripRecord t : page) if (t.endTime > 0) all.add(t);
-            offset += page.size();
-            if (page.size() < 500) break;
+        try {
+            int offset = 0;
+            while (all.size() < 20000) {
+                // Strict readers: a failed read must be an error, not a
+                // header-only file that looks like an empty period (#2659).
+                List<TripRecord> page = range
+                        ? db.getTripsBetweenStrict(Math.max(0, from), to, 500, offset)
+                        : db.getTripsStrict(days, 500, offset);
+                if (page.isEmpty()) break;
+                for (TripRecord t : page) if (t.endTime > 0) all.add(t);
+                offset += page.size();
+                if (page.size() < 500) break;
+            }
+        } catch (Exception e) {
+            logger.error("Error exporting trips", e);
+            HttpResponse.sendError(out, 503, "trips unavailable");
+            return true;
         }
         Collections.reverse(all);
         java.util.Map<String, String> h = new java.util.HashMap<>();
-        h.put("Content-Disposition", "attachment; filename=\"trips-last-" + days + "-days.csv\"");
+        String name = range ? "trips.csv" : "trips-last-" + days + "-days.csv";
+        h.put("Content-Disposition", "attachment; filename=\"" + name + "\"");
+        // The BOM makes Excel read currency signs (e.g. \u20ac) as UTF-8.
         HttpResponse.sendBinaryNoStore(out, "text/csv; charset=utf-8",
-                TripExporter.csv(all).getBytes(StandardCharsets.UTF_8), h);
+                ("\uFEFF" + TripExporter.csv(all)).getBytes(StandardCharsets.UTF_8), h);
         return true;
+    }
+
+    /** {range?1:0, fromMs, toMs, days} for the trips CSV export query. */
+    static long[] tripsCsvPeriod(String query) {
+        long from = -1, to = -1;
+        try { from = Long.parseLong(param(query, "from")); } catch (Exception ignored) {}
+        try { to = Long.parseLong(param(query, "to")); } catch (Exception ignored) {}
+        int days = 30;
+        try {
+            days = Math.max(1, Math.min(36500, Integer.parseInt(param(query, "days"))));
+        } catch (Exception ignored) {
+        }
+        return new long[]{from >= 0 || to >= 0 ? 1 : 0, from, to, days};
     }
 
     private static boolean restoreAppliesSettings(String body) {

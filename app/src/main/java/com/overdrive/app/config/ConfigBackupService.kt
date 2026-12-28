@@ -5,6 +5,7 @@ import android.system.Os
 import android.system.OsConstants
 import android.util.Log
 import com.overdrive.app.camera.dilink5.DiLink5Platform
+import com.overdrive.app.launcher.adb.WirelessAdbHeadUnit
 import com.overdrive.app.server.Messages
 import org.json.JSONArray
 import org.json.JSONObject
@@ -453,11 +454,11 @@ object ConfigBackupService {
                         else CREDENTIAL_SECTIONS.toSet()
 
                     val toWrite = JSONObject(current.toString())
-                    // DiLink 5 keeps ADB recovery state in the app (DiLink5AdbRecoveryStateStore), so
-                    // the backup's copy is device-local there: never an On, the dialog confirm or a
-                    // journal. Only an explicit Off is handed over, as a token the app adopts. The
-                    // mode the car has after this restore decides (the same values as the staging
-                    // below); an unchanged mode works as before.
+                    // Head units with the wireless ADB restore keep its state in the app
+                    // (DiLink5AdbRecoveryStateStore), so the backup's copy is device-local there: never
+                    // an On, the dialog confirm or a journal. Only an explicit Off is handed over, as a
+                    // token the app adopts. The mode the car has after this restore decides (the same
+                    // values as the staging below); an unchanged mode works as before.
                     val modeBeforeRestore = current.optJSONObject("camera")
                         ?.takeIf { it.has("cameraMode") && !it.isNull("cameraMode") }
                         ?.let { DiLink5Platform.normalizeConfiguredMode(it.optString("cameraMode", "")) }
@@ -467,9 +468,9 @@ object ConfigBackupService {
                         ?.let { DiLink5Platform.normalizeConfiguredMode(it.optString("cameraMode", "")) }
                     val adbRecoveryLocal =
                         if (modeAfterRestore == null || modeAfterRestore == modeBeforeRestore) {
-                            DiLink5Platform.isSelected()
+                            WirelessAdbHeadUnit.isCurrent()
                         } else {
-                            DiLink5Platform.isSelected(modeAfterRestore, null)
+                            WirelessAdbHeadUnit.appliesIn(modeAfterRestore)
                         }
                     val adbSection = com.overdrive.app.launcher.adb.DiLink5AdbRecoveryStateStore.SECTION
                     // A token is this car's own hand-over: one carried in an export is never adopted.

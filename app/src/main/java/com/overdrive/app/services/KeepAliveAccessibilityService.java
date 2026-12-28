@@ -51,6 +51,11 @@ public class KeepAliveAccessibilityService extends AccessibilityService {
             new WifiDebuggingDialogController.Lifecycle(
                     () -> new WifiDebuggingDialogController(this, mainHandler));
 
+    /** Any thread: approve Android's wireless-debugging dialog if it is already open and the owner opted in. */
+    public void checkWirelessDebuggingDialog() {
+        mainHandler.post(wifiDebuggingDialogLifecycle::checkOpenDialog);
+    }
+
     /** The bound service, or null when the a11y service isn't enabled or connected. */
     public static KeepAliveAccessibilityService getInstance() {
         return instance;
@@ -138,6 +143,8 @@ public class KeepAliveAccessibilityService extends AccessibilityService {
             return;
         }
         instance = this;
+        // Android's wireless-debugging dialog may have opened before this service did.
+        mainHandler.postDelayed(wifiDebuggingDialogLifecycle::checkOpenDialog, 2_000L);
         AutoStartReapply.onServiceConnected(this);
 
         // Seed the conditional-keymap foreground cache in case the active window

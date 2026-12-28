@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="projection_app_density">DPI ของแอป</string>
+    <string name="projection_app_keyboard">แป้นพิมพ์</string>
+    <string name="projection_app_guidance">เครื่องมือของแอป</string>
+    <string name="projection_tools_select_app">กรุณาเลือกแอปที่ต้องการฉายก่อน</string>
+    <string name="projection_tools_daemon_unavailable">ระบบกล้องไม่พร้อมใช้งาน กรุณาลองใหม่อีกครั้งเมื่อเชื่อมต่อแล้ว</string>
+    <string name="projection_tools_save">บันทึก</string>
+    <string name="projection_tools_save_failed">ไม่สามารถบันทึกการตั้งค่าได้ กรุณาลองใหม่อีกครั้ง</string>
+    <string name="projection_density_description">ค่า DPI ของ %1$s ในการฉายภาพครั้งถัดไป ใช้ 0 เพื่อคงค่า DPI ของจอไว้ หรือระบุ 96–480 DPI\n\nค่านี้มีผลกับแผนที่และภาพซ้อนทั้งหมดบนจอนั้นระหว่างการฉายภาพ หลังจากหยุดแล้ว ระบบจะคืนค่าเดิมเมื่อจอพร้อมใช้งาน</string>
+    <string name="projection_density_range">กรุณาระบุ 0 หรือจำนวนเต็มตั้งแต่ 96 ถึง 480</string>
+    <string name="projection_density_saved">บันทึกแล้ว กรุณาหยุดและฉายแอปอีกครั้งเพื่อใช้ค่า DPI นี้</string>
+    <string name="projection_density_not_applied">การฉายภาพครั้งล่าสุดไม่สามารถใช้ค่า DPI นี้ได้: %1$s</string>
+    <string name="projection_guidance_di3">แถบนำทางบนหน้าปัดและกระจกหน้าของ DiLink 3 (ต้องตรวจสอบในรถ)</string>
+    <string name="projection_guidance_di5">แถบนำทางบนหน้าปัด DiLink 5 (ทดลองใช้งาน)</string>
+    <string name="projection_guidance_notifications">สิทธิ์เข้าถึงการแจ้งเตือนของแผนที่</string>
+    <string name="projection_guidance_setup">บันทึก แล้วเริ่มการนำทางใน RoadSense หากใช้ Google Maps หรือ Waze ต้องให้สิทธิ์เข้าถึงการแจ้งเตือนของแผนที่ด้วย\n\nกรุณาเปิด HUD ของ DiLink 3 ไว้ และหยุดการนำทางที่มีมากับรถ หากรถมีการตั้งค่าให้ HUD แสดงข้อมูลการนำทาง กรุณาเปิดใช้งาน ซึ่งไม่ได้มีในรถทุกรุ่น ตัวเลือกนี้ไม่ได้เปิดหรือปิด HUD และยังต้องตรวจสอบการแสดงลูกศรในรถ</string>
+    <string name="projection_guidance_setup_di5">บันทึก แล้วเริ่มการนำทางใน RoadSense หากใช้ Google Maps หรือ Waze ต้องให้สิทธิ์เข้าถึงการแจ้งเตือนของแผนที่ด้วย\n\nแถบนำทางบนหน้าปัด DiLink 5 ยังอยู่ระหว่างทดลองใช้งาน กรุณาหยุดการฉายภาพหรือแผนที่เต็มหน้าปัดก่อนทดสอบ ทั้งนี้ DiLink 5 ไม่รองรับการนำทางบนกระจกหน้า</string>
+    <string name="projection_keyboard_auto">เปิดแป้นพิมพ์ DiLink 5 อัตโนมัติเมื่อเลือกช่องข้อความบนหน้าปัด</string>
+    <string name="projection_guidance_saved">บันทึกแล้ว การนำทางบนกระจกหน้ารองรับเฉพาะ DiLink 3 ส่วนการแสดงแถบนำทางบน DiLink 5 ยังต้องตรวจสอบในรถ</string>
+    <string name="projection_tools_dialog_title">เครื่องมือการฉายภาพ</string>
+    <string name="projection_tools_description">ตั้งค่าการนำทาง ขนาดแอป และการป้อนข้อความสำหรับหน้าปัด</string>
+    <string name="projection_tools_navigation">คำแนะนำเส้นทาง</string>
+    <string name="projection_tools_navigation_description">เลือกตำแหน่งที่จะแสดงเส้นทางจาก RoadSense หรือจากการแจ้งเตือนของแผนที่</string>
+    <string name="projection_tools_density">ขนาดการแสดงผลของแอป</string>
+    <string name="projection_tools_density_description">ปรับค่า DPI ของแอปที่เลือกในการฉายภาพครั้งถัดไป</string>
+    <string name="projection_tools_keyboard_description">ป้อนข้อความในแอปที่ฉายอยู่และจัดการการเปิดแป้นพิมพ์อัตโนมัติ เฉพาะ DiLink 5</string>
+    <string name="projection_tools_density_value">DPI ของจอ</string>
+    <string name="projection_tools_density_default">0 คือคงค่า DPI ของจอไว้ · 96–480 คือกำหนดขนาดเอง</string>
+    <string name="projection_tools_di3_title">HUD และหน้าปัดของ DiLink 3</string>
+    <string name="projection_tools_di3_description">ส่งเส้นทางไปยัง HUD บนกระจกหน้าและแถบนำทางบนหน้าปัด กรุณาตรวจสอบการแสดงลูกศรในรถ</string>
+    <string name="projection_tools_di3_only">ใช้ได้ในโหมด DiLink 3</string>
+    <string name="projection_tools_di5_title">แถบนำทางบนหน้าปัด DiLink 5</string>
+    <string name="projection_tools_di5_description">แสดงเส้นทางบนแถบนำทางของหน้าปัด (ทดลองใช้งาน) โดย DiLink 5 ไม่รองรับการนำทางบนกระจกหน้า</string>
+    <string name="projection_tools_di5_only">ใช้ได้ในโหมด DiLink 5</string>
+    <string name="projection_tools_setup">เริ่มต้นใช้งาน</string>
+</resources>

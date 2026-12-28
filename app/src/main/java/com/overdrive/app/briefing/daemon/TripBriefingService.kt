@@ -11,6 +11,7 @@ import com.overdrive.app.briefing.engine.PlaceSource
 import com.overdrive.app.briefing.engine.Routine
 import com.overdrive.app.briefing.engine.RoutineKey
 import com.overdrive.app.briefing.engine.TripBriefingModel
+import com.overdrive.app.config.ServiceModeFeatureGate
 import com.overdrive.app.config.ServiceVisit
 import org.json.JSONObject
 import java.time.DayOfWeek
@@ -225,7 +226,7 @@ class TripBriefingService internal constructor(
      */
     private fun livePending(): PublishedOffer? {
         val p = pending ?: return null
-        if (ServiceVisit.isHidden()) {
+        if (ServiceVisit.isHidden() || ServiceModeFeatureGate.isPaused("navigation")) {
             withdraw(p)
             return null
         }

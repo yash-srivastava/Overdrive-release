@@ -21,6 +21,8 @@ import com.overdrive.app.daemon.CameraDaemon;
 import com.overdrive.app.launcher.ClusterDisplayReader;
 import com.overdrive.app.launcher.ClusterDisplaySnapshot;
 import com.overdrive.app.navmap.cluster.ClusterGuidanceDaemon;
+import com.overdrive.app.rails.panes.PaneCopy;
+import com.overdrive.app.rails.panes.PaneDrawing;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -319,6 +321,9 @@ public final class ClusterLayoutSurfaceHost {
         WindowManager window;
         WindowManager.LayoutParams params;
         VirtualDisplay vd;
+        /** Draws into {@link #copied} where the display must not render into a layer itself. */
+        PaneCopy copy;
+        Surface copied;
         ClusterLayoutNativeSurface nativeSurface;
         SurfaceHolder.Callback holderCallback;
         DisplayManager.DisplayListener displayListener;
@@ -431,6 +436,7 @@ public final class ClusterLayoutSurfaceHost {
             if (!admitted()) { fail("slot_generation_cancelled"); return; }
             if (surface == null || !surface.isValid() || creatingDisplay) return;
             try {
+                surface = target(surface);
                 if (vd != null) { vd.setSurface(surface); return; }
                 creatingDisplay = true;
                 VirtualDisplay.Callback callback = new VirtualDisplay.Callback() {
@@ -469,6 +475,17 @@ public final class ClusterLayoutSurfaceHost {
             }
         }
 
+        /** What the display renders into for {@code output}: itself, or what copies it there ({@link PaneDrawing}). */
+        Surface target(Surface output) {
+            if (!PaneDrawing.copies()) return output;
+            if (copy == null || copied != output) {
+                if (copy != null) copy.release();
+                copy = new PaneCopy(rect.width(), rect.height(), output, () -> { });
+                copied = output;
+            }
+            return copy.input();
+        }
+
         void publishReady() {
             if (!attaching && !creatingDisplay && virtualDisplayId > 0 && vd != null && admitted())
                 ready.countDown();
@@ -491,6 +508,7 @@ public final class ClusterLayoutSurfaceHost {
                 try { vd.release(); vd = null; }
                 catch (Throwable error) { failure = reason("slot_virtual_display_release", error); }
             }
+            if (vd == null && copy != null) { copy.release(); copy = null; copied = null; }
             if (listenerRegistered) {
                 try { manager.unregisterDisplayListener(displayListener); listenerRegistered = false; }
                 catch (Throwable error) { failure = reason("slot_display_listener_release", error); }
@@ -535,7 +553,8 @@ public final class ClusterLayoutSurfaceHost {
         try {
             Context context = base.createPackageContext(SHELL_PACKAGE, forNavigator ? 0 : Context.CONTEXT_IGNORE_SECURITY);
             if (forNavigator) verifyShellPackage(context);
-            if (forNavigator && !shellOwnsAttribution(context)) {
+            // Android 10 may hand back the creator's op package on either path; repair both.
+            if (!shellOwnsAttribution(context)) {
                 Context app = context.getApplicationContext();
                 if (app != null && SHELL_PACKAGE.equals(app.getPackageName()) && shellOwnsAttribution(app)) {
                     context = app;

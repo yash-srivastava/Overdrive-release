@@ -26,6 +26,7 @@ import com.overdrive.rails.panes.PaneSurface;
 import com.overdrive.rails.panes.PanesContract;
 import com.overdrive.rails.panes.TouchBatch;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ConcurrentHashMap;
@@ -137,6 +138,7 @@ public final class PaneHost {
             }
         };
         RailsExtensions.register(PanesContract.EXTENSION, binder);
+        handler.post(PaneDrawing::copies); // panecopy: known before the first pane needs it
         // lv2-optin: the diagnostics line runs only while there are panes (none without a launcher).
         logger.info("Panes up (injection " + (PaneInput.available() ? "in process" : "unavailable") + ")");
     }
@@ -775,11 +777,30 @@ public final class PaneHost {
         }
     }
 
+    /**
+     * panecopy: the outputs that apps draw straight into, for the watch over the screen ({@link PaneDrawing}). Also the
+     * moment a display is given one: a screen that stops takes this thread along at its next call to Android.
+     */
+    void tellDrawing() {
+        List<PaneLayers.Output> straight = new ArrayList<>();
+        for (int i = 0; !ended && i < panes.size(); i++) {
+            PaneLayers.Output o = panes.valueAt(i).drawsStraight();
+            if (o != null) straight.add(o);
+        }
+        PaneDrawing.drawsStraight(straight, () -> handler.post(this::renewStraight));
+    }
+
+    /** panecopy: the screen stopped on outputs drawn into straight, and was let go: the panes get copied ones. */
+    private void renewStraight() {
+        for (int i = 0; i < panes.size(); i++) panes.valueAt(i).renewStraight();
+    }
+
     private final Runnable watch = new Runnable() {
         @Override
         public void run() {
             if (ended || panes.size() == 0) {
                 watching = false;
+                tellDrawing(); // panecopy
                 viewUp = false; // panehealth: the next pane hears the view from its first look
                 return;
             }
@@ -789,6 +810,7 @@ public final class PaneHost {
             boolean paneFocused = isPaneDisplay(focused);
             int ime = paneFocused ? Math.max(0, PaneTasks.imeHeight()) : 0;
             for (int i = 0; i < panes.size(); i++) panes.valueAt(i).watch(roots, focused, ime, now);
+            tellDrawing(); // panecopy
             followView(roots, now); // panehealth
             fidelity(now);
             park(now);

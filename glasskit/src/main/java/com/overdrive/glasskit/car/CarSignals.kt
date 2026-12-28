@@ -162,6 +162,8 @@ object CarSignals {
         num("fuel_pct", Group.BATTERY, R.string.cv_fuel_pct, Unit.PERCENT, 0.0, 100.0, 1.0, HOME, "fuelLevel", flags = HYBRID),
         bool("is_phev", Group.BATTERY, R.string.cv_is_phev, R.string.cv_w_yes, R.string.cv_w_no, HOME),
         num("battery_soh", Group.BATTERY, R.string.cv_battery_soh, Unit.PERCENT, 0.0, 100.0, 1.0, HOME, "batterySoh"),
+        num("battery_temp", Group.BATTERY, R.string.cv_battery_temp, Unit.CELSIUS, -40.0, 90.0, 1.0, HOME),
+        bool("battery_preheat", Group.BATTERY, R.string.cv_battery_preheat, R.string.cv_w_on, R.string.cv_w_off, HOME),
         num("aux_12v_v", Group.BATTERY, R.string.cv_aux_12v_v, Unit.VOLT, 9.0, 16.0, 0.1, HOME, "aux12vVoltage", scale = 0.1),
         choice("aux_12v_state", Group.BATTERY, R.string.cv_aux_12v_state, CORE, "aux12vBattery", *LOW_NORMAL),
         choice("key_battery", Group.BATTERY, R.string.cv_key_battery, CORE, "keyBattery", *LOW_NORMAL),

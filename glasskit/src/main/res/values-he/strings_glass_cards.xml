@@ -8,6 +8,7 @@
     <string name="glass_card_dc_charging">טעינה DC</string>
     <string name="glass_card_ac_charging">טעינה AC</string>
     <string name="glass_card_plugged_in">מחובר</string>
+    <string name="glass_card_trip">נסיעה</string>
     <string name="glass_card_last_trip">נסיעה אחרונה</string>
     <string name="glass_card_this_trip">נסיעה נוכחית</string>
     <string name="glass_card_drive_live">נהיגה חיה</string>

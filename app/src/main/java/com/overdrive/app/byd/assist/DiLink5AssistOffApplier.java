@@ -11,6 +11,7 @@ import com.overdrive.app.byd.assist.DiLink5AssistOffPlan.Action;
 import com.overdrive.app.byd.assist.DiLink5AssistOffPlan.Motion;
 import com.overdrive.app.byd.assist.DiLink5AssistOffStatus.State;
 import com.overdrive.app.camera.dilink5.DiLink5Platform;
+import com.overdrive.app.config.ServiceModeFeatureGate;
 import com.overdrive.app.config.ServiceVisit;
 import com.overdrive.app.config.UnifiedConfigManager;
 import com.overdrive.app.logging.DaemonLogger;
@@ -141,9 +142,10 @@ public final class DiLink5AssistOffApplier {
         // Cheapest gates first: a volatile read off DiLink 5, one long compare when this cycle
         // was already evaluated. Neither allocates.
         if (!DiLink5Platform.isSelected() || context == null) return;
-        // A hidden Service Mode visit changes nothing on the car by itself. Asked before the cycle is marked, so a
-        // visit doesn't use it up.
-        if (ServiceVisit.isHiddenInConfig()) return;
+        // A Service Mode pause changes nothing on the car by itself. Asked before the cycle is marked, so a
+        // pause doesn't use it up.
+        if (ServiceVisit.isHiddenInConfig()
+                || ServiceModeFeatureGate.isPausedInConfig("vehicle_assistance")) return;
         synchronized (LOCK) {
             if (evaluatedCycle == cycle) return;
             evaluatedCycle = cycle;
@@ -225,8 +227,11 @@ public final class DiLink5AssistOffApplier {
          * ahead; otherwise the reason. Fail-closed: an unreadable config denies.
          */
         String denial(Control control) {
-            // A hidden Service Mode visit that started during this run: no further writes.
-            if (ServiceVisit.isHiddenInConfig()) return "paused by Service Mode";
+            // A Service Mode pause that started during this run: no further writes.
+            if (ServiceVisit.isHiddenInConfig()
+                    || ServiceModeFeatureGate.isPausedInConfig("vehicle_assistance")) {
+                return "paused by Service Mode";
+            }
             boolean selected = DiLink5Platform.isSelected();
             try {
                 JSONObject vehicle = UnifiedConfigManager.getVehicle();
@@ -272,6 +277,7 @@ public final class DiLink5AssistOffApplier {
         DiLink5AssistOffStatus status = new DiLink5AssistOffStatus(
                 cycle, accGeneration, trigger, e.modelId, System.currentTimeMillis(), e.profile);
         File statusFile = resolveStatusFile(context);
+        status.retainPreviousCycle(statusFile);
         logger.info("DI5 assist-off: cycle " + cycle + " (" + trigger + ") model=" + e.modelId
                 + " profile " + e.profile + (e.whileDriving ? " whileDriving=true" : "")
                 + (e.profile.dms ? " dms=" + e.dmsMode().label : ""));
@@ -355,6 +361,8 @@ public final class DiLink5AssistOffApplier {
             Motion motion = DiLink5AssistOffPlan.motion(speed, gear);
             String evidence = DiLink5AssistOffPlan.describeMotion(speed, gear);
             boolean whileDriving = e.whileDriving();
+            status.recordReadinessPoll(SystemClock.elapsedRealtime(), adapterReady, lastCpd,
+                    speed, gear, whileDriving);
             if (DiLink5AssistOffPlan.motionEndsRun(motion, whileDriving)) {
                 endRun(status, statusFile, evidence
                         + " during the readiness wait; no further writes this cycle");

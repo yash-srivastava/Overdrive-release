@@ -151,13 +151,17 @@ public final class CloudVoiceConversation {
     /** Builds the real steps; the server that maps the events is not part of this class. */
     public static CloudVoiceConversation create(GenAiRuntime runtime, GenAiConfig config,
             String instructions, String sessionId, String language, boolean stepUpExempt,
-            int endSilenceMs, Listener listener) {
+            boolean shareVehicleState, boolean shareLocation, int endSilenceMs,
+            Listener listener) {
         GenAiRuntime.Cancellation cancellation = new GenAiRuntime.Cancellation();
         CloudSpeech speech = new CloudSpeech(runtime, config.cloudVoice, language);
         VoiceCommandRunner commands = new VoiceCommandRunner(sessionId, language, stepUpExempt);
+        VoiceSearch search = config.cloudVoice.search.isConfigured()
+                ? new VoiceSearch(query -> runtime.cloudWebSearch(query, cancellation)) : null;
         VoiceChat chat = new VoiceChat(
                 body -> runtime.postChat(body, cancellation),
-                commands, config.model, config.maxOutputTokens,
+                commands, new VoiceContext(shareVehicleState, shareLocation), search,
+                config.model, config.maxOutputTokens,
                 config.cloudVoice.chatTemperature, instructions);
         Replier replier = new Replier() {
             @Override

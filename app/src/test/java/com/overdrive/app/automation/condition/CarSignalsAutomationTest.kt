@@ -22,9 +22,9 @@ class CarSignalsAutomationTest {
     private val notReadings = setOf("time", "day", "dayOfMonth", "month", "boot", "variable", "mqttTrigger",
         "safeKeepState", "safeKeepBacklog", "safeKeepLastError", "safeKeepClipSaved",
         // Read live from Android and other apps, not from the car.
-        "appWindow", "appRunning", "audioMode", "mediaSession", "clusterProjection",
-        // OverDrive's own seat-position apply.
-        "seatPositionApplied")
+        "appWindow", "appRunning", "audioMode", "mediaSession", "clusterProjection", "routeGuidance",
+        // OverDrive's own seat positions and their apply.
+        "seatPositionGoogleAccount", "seatPositionApplied")
 
     @Suppress("UNCHECKED_CAST")
     private fun advertised(): List<EventCondition> {

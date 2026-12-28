@@ -13,6 +13,8 @@ public class WifiDebuggingDialogControllerTest {
     public void matchingIsRestrictedToTheSystemDialogAndEventWindow() {
         assertTrue(WifiDebuggingDialogController.matches(
                 "com.android.systemui", "com.android.systemui.WifiDebuggingActivity", 7));
+        assertTrue(WifiDebuggingDialogController.matches(
+                "com.android.systemui", "android.app.Dialog", 7));
         assertFalse(WifiDebuggingDialogController.matches(
                 "other.package", "com.android.systemui.WifiDebuggingActivity", 7));
         assertFalse(WifiDebuggingDialogController.matches(
@@ -36,6 +38,36 @@ public class WifiDebuggingDialogControllerTest {
         assertTrue(fixture.window.closed);
         fixture.controller.onDialogWindow("com.android.systemui", "WifiDebuggingActivity", 7);
         assertEquals(1, fixture.scheduler.tasks.size());
+    }
+
+    @Test
+    public void aDialogThatDoesNotNameTheCurrentNetworkIsNeverPressed() {
+        for (String message : new String[] {null, "The computer's RSA key fingerprint is: 0A:1B:2C"}) {
+            Fixture fixture = new Fixture();
+            fixture.window.message = message;
+            fixture.controller.onDialogWindow("com.android.systemui", "android.app.Dialog", 7);
+            fixture.scheduler.runAll();
+            assertEquals(0, fixture.checkbox.clicks);
+            assertEquals(0, fixture.button.clicks);
+            assertEquals(0, fixture.environment.actions);
+            assertTrue(fixture.window.closed);
+        }
+    }
+
+    @Test
+    public void anAlreadyOpenDialogIsFoundWithoutAnEventAndTriedAgainWhenNothingWasPressed() {
+        Fixture fixture = new Fixture();
+        fixture.window.message = null;
+        fixture.controller.checkOpenDialog();
+        fixture.scheduler.runAll();
+        assertEquals(0, fixture.button.clicks);
+        fixture.window.message = "Wi-Fi Address (BSSID)\n00:13:10:85:fe:01";
+        fixture.controller.checkOpenDialog();
+        fixture.scheduler.runLast();
+        assertEquals(1, fixture.button.clicks);
+        assertEquals(1, fixture.environment.actions);
+        fixture.controller.checkOpenDialog();
+        assertEquals(2, fixture.scheduler.tasks.size());
     }
 
     @Test
@@ -176,6 +208,8 @@ public class WifiDebuggingDialogControllerTest {
             return () -> task.cancelled = true;
         }
 
+        void runLast() { tasks.get(tasks.size() - 1).action.run(); }
+
         void runAll() {
             for (Task task : new ArrayList<>(tasks)) {
                 if (!task.cancelled) task.action.run();
@@ -222,6 +256,14 @@ public class WifiDebuggingDialogControllerTest {
         }
 
         @Override
+        public Integer openDialogWindow() { return 7; }
+
+        @Override
+        public boolean namesCurrentNetwork(String message) {
+            return message.contains("00:13:10:85:fe:01");
+        }
+
+        @Override
         public void onDialogActionAttempted(long generation) {
             assertEquals(session.getGeneration(), generation);
             actions++;
@@ -244,6 +286,7 @@ public class WifiDebuggingDialogControllerTest {
     private static final class FakeWindow implements WifiDebuggingDialogController.DialogWindow {
         FakeNode checkbox;
         FakeNode button;
+        String message = "Wi-Fi Address (BSSID)\n00:13:10:85:fe:01";
         boolean closed;
 
         FakeWindow(FakeNode checkbox, FakeNode button) {
@@ -256,6 +299,11 @@ public class WifiDebuggingDialogControllerTest {
             if (WifiDebuggingDialogController.CHECKBOX_ID.equals(viewId)) return checkbox;
             if (WifiDebuggingDialogController.BUTTON_ID.equals(viewId)) return button;
             return null;
+        }
+
+        @Override
+        public String text(String viewId) {
+            return WifiDebuggingDialogController.MESSAGE_ID.equals(viewId) ? message : null;
         }
 
         @Override public void close() { closed = true; }

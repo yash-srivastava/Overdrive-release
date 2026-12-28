@@ -17,6 +17,7 @@ import android.view.Surface;
 import android.view.WindowManager;
 
 import com.overdrive.app.byd.routing.DrivingSafetyGuard;
+import com.overdrive.app.config.ServiceModeFeatureGate;
 import com.overdrive.app.config.ServiceVisit;
 import com.overdrive.app.config.UnifiedConfigManager;
 import com.overdrive.app.daemon.DaemonBootstrap;
@@ -493,8 +494,10 @@ public final class ScreenDeterrent {
 
     private int requestSession() {
         if (!hotCacheEnabled) return ScreenDeterrentSession.OFF;
-        // A hidden Service Mode visit: the event still records, but nothing lights the screen.
-        if (ServiceVisit.isHidden()) return ScreenDeterrentSession.OFF;
+        // A Service Mode deterrence pause: the event still records, but nothing lights the screen.
+        if (ServiceVisit.isHidden() || ServiceModeFeatureGate.isPaused("deterrence")) {
+            return ScreenDeterrentSession.OFF;
+        }
         // DI5 owner present: surveillance keeps running there, so stay quiet (logged on the edge).
         if (diLink5CarAwake) return ScreenDeterrentSession.OFF;
         if (diLink5OwnerAtCar) return ScreenDeterrentSession.OFF;
@@ -985,7 +988,7 @@ public final class ScreenDeterrent {
      * Stop predicate. Side-effect: throttled UCM gate refresh (≤1 Hz).
      */
     private boolean shouldStop() {
-        if (cancelled.get()) return true;
+        if (cancelled.get() || ServiceModeFeatureGate.isPaused("deterrence")) return true;
         // SAFETY (deterrent-while-driving): tear down the in-flight layer the
         // instant ACC reads ON, independent of the cross-process
         // screenDeterrentForceStop flag. forceStop is only written on the ACC

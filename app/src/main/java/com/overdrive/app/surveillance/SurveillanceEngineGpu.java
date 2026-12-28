@@ -1089,10 +1089,10 @@ public class SurveillanceEngineGpu {
     // post-commit event initialization, and the complete stop/finalization
     // transaction. A successor event therefore cannot inherit or be damaged
     // by the previous event's clocks, listener, timeline, actor, or native
-    // tracker cleanup. recordingStartInFlight is the claim token (guarded by
-    // the lock).
+    // tracker cleanup. recordingStartInFlight is the claim token (writes under
+    // the lock; SafeKeep reads it without locking).
     private final Object recordingLifecycleLock = new Object();
-    private boolean recordingStartInFlight = false;  // guarded by recordingLifecycleLock
+    private volatile boolean recordingStartInFlight = false;  // writes guarded by recordingLifecycleLock
     // elapsedRealtime of the impact waiting for a start to claim it, 0 = none. Time-stamped (not a
     // flag) so a start that never commits cannot leak it into a later clip; guarded by recordingLifecycleLock.
     private long impactTriggerPendingAtMs = 0L;
@@ -13423,13 +13423,18 @@ public class SurveillanceEngineGpu {
         return recording;
     }
 
+    /** True during a claimed recording start or a recording, not an unconfirmed motion candidate. */
+    public boolean isRecordingOrStarting() {
+        return recordingStartInFlight || recording;
+    }
+
     /**
      * @return true when surveillance has active motion in flight (a candidate,
      * confirmed or not) or is recording. Derived purely from the two existing
      * single-writer fields so it is automatically correct across ALL
      * firstMotionTime reset sites (no separate flag to keep in sync). Read
-     * cross-thread by RecordingModeManager for the quiet tier (#174) and by
-     * SafeKeep. The camera rate follows {@link #holdsFullRate()} instead.
+     * cross-thread by RecordingModeManager for the quiet tier (#174).
+     * The camera rate follows {@link #holdsFullRate()} instead.
      */
     public boolean hasActiveMotion() {
         return firstMotionTime != 0 || recording;

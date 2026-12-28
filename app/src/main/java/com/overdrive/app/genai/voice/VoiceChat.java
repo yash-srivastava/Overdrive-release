@@ -1,7 +1,9 @@
 package com.overdrive.app.genai.voice;
 
+import com.overdrive.app.genai.GenAiContext;
 import com.overdrive.app.genai.GenAiRuntime;
 import com.overdrive.app.genai.GenAiVoiceCommand;
+import com.overdrive.app.genai.GenAiWebSearch;
 import com.overdrive.app.logging.DaemonLogger;
 
 import org.json.JSONArray;
@@ -14,7 +16,8 @@ import java.util.Locale;
 
 /**
  * One cloud voice turn after transcription: the heard text goes to the text model, which may
- * call the car-command tool, and a short reply comes back to be spoken.
+ * call the car-command tool, ask for the weather or search the web, and a short reply comes back
+ * to be spoken.
  *
  * <p>All HTTP goes through {@link Transport} so the JVM tests can script model replies; the
  * production transport is {@link GenAiRuntime#postChat}. A command runs at most once per call
@@ -32,6 +35,15 @@ final class VoiceChat {
     /** Runs one car command and returns {@code {"status":..,"detail":..,"confirm_token"?:..}}. */
     interface Commands {
         JSONObject run(JSONObject arguments, String callId);
+
+        /** The driver spoke again: a command that waits for their yes may be confirmed now. */
+        default void driverTurn() {
+        }
+    }
+
+    /** Answers a read-only reader (the weather or a web search); it is not car work. */
+    interface Context {
+        JSONObject read(JSONObject arguments);
     }
 
     private static final DaemonLogger logger = DaemonLogger.getInstance("CloudVoice");
@@ -39,6 +51,15 @@ final class VoiceChat {
     static final int MAX_HISTORY_MESSAGES = 12;
     static final int MAX_TOOL_ROUNDS = 3;
     static final int MAX_REPLY_CHARS = 600;
+    /** Web searches per turn: more of them would spend the rounds on double-checking. */
+    static final int MAX_SEARCHES_PER_TURN = 2;
+    /** Sent with the last allowed search's result, so the model answers from what it has. */
+    static final String LAST_SEARCH_NEXT =
+            "This was the last search for this question. Answer now from the results you"
+                    + " have, and say it if they do not settle it.";
+    /** The result of a search call past the turn's limit; it is never run. */
+    static final String NO_MORE_SEARCHES_DETAIL =
+            "No more searches for this question. Answer now from the results you have.";
     /** The tool the model calls, alone, to end the conversation. */
     static final String END_TOOL_NAME = "end_conversation";
     /** A failure that took longer than this is not sent again: the driver has waited long enough. */
@@ -48,6 +69,10 @@ final class VoiceChat {
 
     private final Transport transport;
     private final Commands commands;
+    /** The weather tool's reader; null when the tool is not offered. */
+    private final Context context;
+    /** The web search's reader; null when it is not offered. */
+    private final Context search;
     private final String model;
     private final int maxTokens;
     /** The optional chat temperature; the key is omitted when it is null. */
@@ -63,6 +88,8 @@ final class VoiceChat {
     private boolean endedThisTurn;
     /** A request was already sent a second time in the current reply(). */
     private boolean retriedThisTurn;
+    /** Web searches run in the current reply(); reset on every reply(). */
+    private int searchesThisTurn;
     /** The statuses of every command run in the current reply(), for the failure note. */
     private final List<String> turnStatuses = new ArrayList<>();
     /** Goes up on every reply(), so a command id is unique even when provider ids repeat. */
@@ -80,8 +107,20 @@ final class VoiceChat {
 
     VoiceChat(Transport transport, Commands commands, String model, int maxTokens,
               Double temperature, String instructions) {
+        this(transport, commands, null, model, maxTokens, temperature, instructions);
+    }
+
+    VoiceChat(Transport transport, Commands commands, Context context, String model,
+              int maxTokens, Double temperature, String instructions) {
+        this(transport, commands, context, null, model, maxTokens, temperature, instructions);
+    }
+
+    VoiceChat(Transport transport, Commands commands, Context context, Context search,
+              String model, int maxTokens, Double temperature, String instructions) {
         this.transport = transport;
         this.commands = commands;
+        this.context = context;
+        this.search = search;
         this.model = model == null ? "" : model;
         this.maxTokens = maxTokens;
         this.temperature = temperature;
@@ -94,11 +133,13 @@ final class VoiceChat {
         commandRanThisTurn = false;
         endedThisTurn = false;
         retriedThisTurn = false;
+        searchesThisTurn = 0;
         lastToolRoundStatuses.clear();
         turnStatuses.clear();
         int turn = ++turnCounter;
         String heardText = heard == null ? "" : heard.trim();
         if (heardText.isEmpty()) return "";
+        commands.driverTurn();
         history.add(textMessage("user", heardText));
         trimHistory();
         int requests = 0;
@@ -128,7 +169,7 @@ final class VoiceChat {
                 }
                 List<String> historyIds = toolCallIds(toolCalls, turn, round);
                 history.add(assistantToolMessage(message, toolCalls, historyIds));
-                if (hasNonEndCall(toolCalls)) lastToolRoundStatuses.clear();
+                if (hasCarWork(toolCalls)) lastToolRoundStatuses.clear();
                 List<String> answeredIds = new ArrayList<>();
                 for (int i = 0; i < toolCalls.length(); i++) {
                     JSONObject call = toolCalls.optJSONObject(i);
@@ -141,8 +182,9 @@ final class VoiceChat {
                     ToolOutcome outcome = runTool(name, generatedId(turn, round, i), rawArgs,
                             providerId, answeredIds);
                     String status = outcome.result.optString("status", "");
-                    // The end call is not car work: it never decides whether the job is done.
-                    if (!END_TOOL_NAME.equals(name)) lastToolRoundStatuses.add(status);
+                    // An end call or a reader call (weather, search) is not car work: it never
+                    // decides job done.
+                    if (isCarWork(name)) lastToolRoundStatuses.add(status);
                     if (outcome.ran) {
                         commandRanThisTurn = true;
                         turnStatuses.add(status);
@@ -287,14 +329,50 @@ final class VoiceChat {
                             + "result first.";
             return new ToolOutcome(refused(detail), false);
         }
+        Context reader = readerFor(name);
+        if (reader != null) {
+            // A read (the weather or a web search) is read-only and never counted as car work.
+            JSONObject arguments = parseArguments(rawArgs);
+            if (arguments == null) {
+                return new ToolOutcome(refused("Arguments were not valid JSON."), false);
+            }
+            boolean weather = GenAiContext.REALTIME_TOOL_NAME.equals(name);
+            boolean nowSearch = GenAiWebSearch.TOOL_NAME.equals(name);
+            // A blank query is refused before a search counts, so it never uses one up.
+            boolean blankQuery = nowSearch && GenAiWebSearch.query(arguments).isEmpty();
+            if (nowSearch && !blankQuery && searchesThisTurn >= MAX_SEARCHES_PER_TURN) {
+                // The rounds must not all go on double-checking; the model answers now.
+                // "rejected" is the search reader's own status for a call it would not run.
+                return new ToolOutcome(result("rejected", NO_MORE_SEARCHES_DETAIL), false);
+            }
+            boolean lastSearch = nowSearch && !blankQuery
+                    && searchesThisTurn + 1 >= MAX_SEARCHES_PER_TURN;
+            if (nowSearch && !blankQuery) searchesThisTurn++;
+            long startedAt = System.nanoTime();
+            JSONObject result;
+            try {
+                result = reader.read(arguments);
+            } catch (RuntimeException e) {
+                result = null;
+            }
+            if (result == null) {
+                result = failed(weather
+                        ? "The weather could not be read."
+                        : "The search could not be completed.");
+            }
+            // The last allowed search says so, whether it worked or failed. withNext copies,
+            // so a reader's own object never gains the field.
+            if (lastSearch) result = withNext(result, LAST_SEARCH_NEXT);
+            long tookMs = (System.nanoTime() - startedAt) / 1_000_000L;
+            logger.info("Voice chat read call: tool=" + (weather ? "weather" : "search")
+                    + " status=" + result.optString("status", "") + " ms=" + tookMs);
+            return new ToolOutcome(result, false);
+        }
         if (!GenAiVoiceCommand.TOOL_NAME.equals(name)) {
             return new ToolOutcome(refused("Unknown tool."), false);
         }
-        JSONObject arguments;
-        try {
-            arguments = rawArgs == null || rawArgs.trim().isEmpty()
-                    ? new JSONObject() : new JSONObject(rawArgs);
-        } catch (JSONException e) {
+        JSONObject arguments = parseArguments(rawArgs);
+        if (arguments == null) {
             return new ToolOutcome(refused("Arguments were not valid JSON."), false);
         }
         JSONObject result;
@@ -309,6 +387,35 @@ final class VoiceChat {
         logger.info("Voice chat tool call: intent=" + (intent == null ? "unknown" : intent)
                 + " status=" + result.optString("status", ""));
         return new ToolOutcome(result, true);
+    }
+
+    /**
+     * The tool call's arguments; a blank value is an empty object, and invalid JSON is null, so
+     * the caller refuses it the same way for every tool.
+     */
+    private static JSONObject parseArguments(String rawArgs) {
+        try {
+            return rawArgs == null || rawArgs.trim().isEmpty()
+                    ? new JSONObject() : new JSONObject(rawArgs);
+        } catch (JSONException e) {
+            return null;
+        }
+    }
+
+    /**
+     * Whether a tool call is car work. The end call and a read-only call (the weather, a web
+     * search) are not: none of them decides whether the job is done.
+     */
+    private boolean isCarWork(String name) {
+        if (END_TOOL_NAME.equals(name)) return false;
+        return readerFor(name) == null;
+    }
+
+    /** The reader of a read-only tool, or null when that tool is not offered here. */
+    private Context readerFor(String name) {
+        if (GenAiContext.REALTIME_TOOL_NAME.equals(name)) return context;
+        if (GenAiWebSearch.TOOL_NAME.equals(name)) return search;
+        return null;
     }
 
     /**
@@ -372,9 +479,10 @@ final class VoiceChat {
 
     /**
      * The realtime tool declaration in chat-completions shape, keeping name, text and schema.
-     * With {@code intentOnly}, a copy of the schema requires only {@code intent}.
+     * With {@code intentOnly}, a copy of the schema requires only {@code intent}. The weather
+     * tool is added next, and the web search last, each only when its reader was given.
      */
-    private static JSONArray chatTools(boolean intentOnly) throws JSONException {
+    private JSONArray chatTools(boolean intentOnly) throws JSONException {
         JSONObject tool = GenAiVoiceCommand.openAiTool();
         JSONObject parameters = tool.optJSONObject("parameters");
         if (intentOnly && parameters != null) {
@@ -388,6 +496,8 @@ final class VoiceChat {
                         .put("description", tool.optString("description", ""))
                         .put("parameters", parameters == null ? new JSONObject() : parameters)));
         tools.put(endTool());
+        if (context != null) tools.put(VoiceContext.tool());
+        if (search != null) tools.put(GenAiWebSearch.chatTool());
         return tools;
     }
 
@@ -435,14 +545,12 @@ final class VoiceChat {
         return arguments.optString("goodbye", "").trim();
     }
 
-    /** Whether the answer holds at least one call that is not the end call. */
-    private static boolean hasNonEndCall(JSONArray toolCalls) {
+    /** Whether the answer holds at least one call that is car work. */
+    private boolean hasCarWork(JSONArray toolCalls) {
         for (int i = 0; i < toolCalls.length(); i++) {
             JSONObject call = toolCalls.optJSONObject(i);
             JSONObject function = call == null ? null : call.optJSONObject("function");
-            if (function != null && !END_TOOL_NAME.equals(function.optString("name", ""))) {
-                return true;
-            }
+            if (function != null && isCarWork(function.optString("name", ""))) return true;
         }
         return false;
     }
@@ -524,6 +632,15 @@ final class VoiceChat {
 
     private static JSONObject refused(String detail) {
         return result(GenAiVoiceCommand.STATUS_REFUSED, detail);
+    }
+
+    /** A copy of {@code toolResult} with the last-search note, so the reader's own object stays as it is. */
+    private static JSONObject withNext(JSONObject toolResult, String next) {
+        try {
+            return new JSONObject(toolResult.toString()).put("next", next);
+        } catch (JSONException e) {
+            return toolResult;
+        }
     }
 
     private static JSONObject failed(String detail) {

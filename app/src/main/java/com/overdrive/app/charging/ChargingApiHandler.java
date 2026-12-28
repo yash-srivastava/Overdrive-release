@@ -14,6 +14,7 @@ import com.overdrive.app.monitor.ChargingStateData;
 import com.overdrive.app.monitor.DrivingRangeData;
 import com.overdrive.app.monitor.SocHistoryDatabase;
 import com.overdrive.app.monitor.VehicleDataMonitor;
+import com.overdrive.app.server.HttpResponse;
 import com.overdrive.app.server.Messages;
 import com.overdrive.app.trips.TripAnalyticsManager;
 import com.overdrive.app.trips.TripConfig;
@@ -22,7 +23,12 @@ import com.overdrive.app.util.AnalyticsResponses;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
 import java.util.regex.Matcher;
@@ -1508,6 +1514,69 @@ public class ChargingApiHandler {
             logger.error("Error building clear history response", e);
         }
         return response;
+    }
+
+    /**
+     * GET /api/charging/export/sessions.csv — finished sessions as a CSV
+     * download, mirroring /api/safekeep/export/trips.csv. Honors the same
+     * period params as the session list: days(N, 0 = all time) or from/to
+     * epoch-ms; tariff=id keeps the page's selected location. Binary response,
+     * so HttpServer routes here before the JSON handler; auth is the shared
+     * middleware gate every /api/charging route already passes.
+     */
+    public boolean handleCsvExport(String uri, String method, OutputStream out) throws Exception {
+        if (!"GET".equals(method)) return false;
+        int queryStart = uri.indexOf('?');
+        String path = queryStart >= 0 ? uri.substring(0, queryStart) : uri;
+        if (!"/api/charging/export/sessions.csv".equals(path)) return false;
+        Map<String, String> params = new HashMap<>();
+        if (queryStart >= 0) parseQueryParams(uri.substring(queryStart + 1), params);
+        HistoryPeriod period = new HistoryPeriod(params);
+        String tariffId = params.get("tariff");
+        byte[] csv;
+        try {
+            // Page through the same strict readers the list endpoint uses, oldest
+            // first in the file (the readers return newest first).
+            List<JSONObject> all = new ArrayList<>();
+            int offset = 0;
+            while (all.size() < 20000) {
+                JSONArray page = period.isRange()
+                        ? db().getChargingSessionsV2RangeStrict(period.fromMs, period.toMs, 500, offset)
+                        : db().getChargingSessionsV2Strict(period.days, 500, offset);
+                if (page.length() == 0) break;
+                for (int i = 0; i < page.length(); i++) {
+                    JSONObject s = page.optJSONObject(i);
+                    if (s != null && isAtTariff(s, tariffId)) all.add(s);
+                }
+                offset += page.length();
+                if (page.length() < 500) break;
+            }
+            Collections.reverse(all);
+            JSONArray sessions = new JSONArray();
+            for (JSONObject s : all) sessions.put(s);
+            // The BOM makes Excel read place names as UTF-8.
+            csv = ("\uFEFF" + ChargingCsvExporter.csv(sessions)).getBytes(StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            // Not a 200 with an error body: the app would save that as the file.
+            logger.error("Error exporting charging sessions", e);
+            HttpResponse.sendError(out, 503, Messages.get("errors.charging_analytics_not_initialized"));
+            return true;
+        }
+        String name = period.isRange()
+                ? "charging-sessions.csv"
+                : "charging-sessions-last-" + period.days + "-days.csv";
+        Map<String, String> headers = new HashMap<>();
+        headers.put("Content-Disposition", "attachment; filename=\"" + name + "\"");
+        HttpResponse.sendBinaryNoStore(out, "text/csv; charset=utf-8", csv, headers);
+        return true;
+    }
+
+    /** The page's location filter (charging.js _sessionTariffOwner): no id keeps every session. */
+    private static boolean isAtTariff(JSONObject s, String tariffId) {
+        if (tariffId == null || tariffId.isEmpty()) return true;
+        TariffProfile owner = TariffManager.getInstance().ownerOf(s.optString("tariffId", ""),
+                s.optDouble("lat", 0), s.optDouble("lng", 0), s.optBoolean("isDc", false) ? 1 : 0);
+        return owner != null && owner.getId().equals(tariffId);
     }
 
     // ==================== HELPERS ====================

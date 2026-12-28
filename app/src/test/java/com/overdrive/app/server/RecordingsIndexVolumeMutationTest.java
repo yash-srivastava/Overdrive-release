@@ -261,6 +261,33 @@ public class RecordingsIndexVolumeMutationTest {
     }
 
     @Test
+    public void watchedClipStaysWatchedWhenTheCardReportsAnotherFileTime() throws Exception {
+        RecordingsIndex index = newIndex("rounded_time");
+        File file = write(temporaryFolder.newFolder("rounded").toPath().resolve(
+                "event_20260810_120000.mp4"));
+        long written = 1_786_363_201_000L;
+        assertTrue(file.setLastModified(written));
+        assertTrue(index.upsert(file));
+        RecordingsIndex.Filter filter = new RecordingsIndex.Filter();
+        JSONObject row = index.queryRecordings(filter, 10, 0).get(0);
+        assertTrue(index.markWatched(row.getString("id"), row.getLong("size"),
+                row.getLong("mp4Mtime")));
+
+        // Mounted again after a restart (2 s steps), then read with summer time on.
+        for (long time : new long[]{written - 1_000L, written - 3_600_000L}) {
+            assertTrue(file.setLastModified(time));
+            assertTrue(index.upsert(file));
+            assertEquals(time, index.queryRecordings(filter, 10, 0).get(0).getLong("mp4Mtime"));
+            assertTrue(index.queryRecordings(filter, 10, 0).get(0).getBoolean("watched"));
+            assertEquals(RecordingsIndex.AdjacentResult.Status.END, index.queryPlaylistRecording(filter,
+                    null, -1, true, false, Collections.emptySet()).status);
+        }
+        // A page loaded before the restart still sends the old time.
+        assertTrue(index.markWatched(row.getString("id"), row.getLong("size"),
+                row.getLong("mp4Mtime")));
+    }
+
+    @Test
     public void staleIndexCannotOverwriteTheDurableFileRevision() throws Exception {
         RecordingsIndex index = newIndex("stale_mirror");
         File file = write(Files.createTempDirectory("recordings-stale").resolve(

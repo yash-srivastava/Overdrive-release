@@ -120,7 +120,33 @@ public class AbrpTelemetryServicePowerTest {
     }
 
     @Test
-    public void nonChargingTelemetryNeverSelectsNegativePower() {
+    public void regenIsNegativePowerOnlyWhileMovingWithoutACable() {
+        long now = 5_000_000L;
+        ChargingStateData idle =
+                new ChargingStateData(ChargingStateData.CHARGING_BATTERY_STATE_IDLE);
+        BydVehicleData braking = new BydVehicleData.Builder()
+                .chargingState(15)
+                .chargingGunState(1)
+                .speedKmh(60.0)
+                .enginePowerKw(-48.0)
+                .enginePowerAtMs(now)
+                .build();
+
+        assertFalse(AbrpTelemetryService.isChargingForTelemetry(idle, braking));
+        assertEquals(-48.0, AbrpTelemetryService.selectTelemetryPower(
+                braking, idle, now, true, false), 0.0);
+        assertEquals(0.0, AbrpTelemetryService.selectTelemetryPower(
+                braking, idle, now, false, false), 0.0);
+        assertEquals(0.0, AbrpTelemetryService.selectTelemetryPower(
+                braking, idle, now + 15_001L, true, false), 0.0);
+        assertEquals(0.0, AbrpTelemetryService.selectTelemetryPower(
+                braking.toBuilder().speedKmh(0.0).build(), idle, now, true, false), 0.0);
+        assertEquals(0.0, AbrpTelemetryService.selectTelemetryPower(
+                braking.toBuilder().chargingGunState(2).build(), idle, now, true, false), 0.0);
+    }
+
+    @Test
+    public void parkedTelemetryNeverSelectsNegativePowerWithoutACharge() {
         long now = 4_000_000L;
         ChargingStateData[] terminalStates = {
                 new ChargingStateData(ChargingStateData.CHARGING_BATTERY_STATE_READY),

@@ -267,6 +267,15 @@
       "severity": "auto",
       "defaultClickUrl": "/muse.html",
       "note": "When a connected agent such as Muse changes something on the car, and when someone keeps trying an invalid agent token (at most once every 10 minutes)."
+    },
+    {
+      "id": "vehicle.maintenance.due",
+      "label": "Maintenance due",
+      "group": "Vehicle",
+      "defaultEnabled": true,
+      "severity": "warn",
+      "defaultClickUrl": "/maintenance.html",
+      "note": "Fires once when a maintenance item you added reaches its km or date interval"
     }
   ]
 }

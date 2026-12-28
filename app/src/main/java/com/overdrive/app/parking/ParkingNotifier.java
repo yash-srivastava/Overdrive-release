@@ -153,6 +153,7 @@ public final class ParkingNotifier {
      * "1.24 kWh used (−1.5% SoC)" / "+8.60 kWh charged (+10.5% SoC)" — the BMS
      * kWh leads when the pack reports it (trips' direct measurement); a
      * SoC-only trim gets "≈0.8 kWh used (−1% SoC)" from the capacity estimate.
+     * A rise without a charge is "+3% battery": the gauge moved, nothing was charged.
      * Null when no bookends exist or the change sits under the source's noise
      * floor, so a short stop adds no noise.
      */
@@ -162,6 +163,13 @@ public final class ParkingNotifier {
         double kwh = s.energyDeltaKwh();
         double soc = s.socDeltaPercent();
         boolean charged = s.chargedWhileParked;
+        if (!charged && s.energyRose()) {
+            if (Double.isNaN(soc) || soc < ParkingSession.MIN_SOC_DELTA_PERCENT) return null;
+            String rise = fmtSoc(loc, soc);
+            return !ownKey("parking.notify.energy_rose_soc") && ownKey("parking.notify.energy_soc_delta")
+                    ? msg("parking.notify.energy_soc_delta", "({0}% battery)", "+" + rise)
+                    : msg("parking.notify.energy_rose_soc", "+{0}% battery", rise);
+        }
         // The SoC suffix only when the gauge itself moved: the BMS kWh can show a
         // real draw while the whole-percent SoC sits flat, and "(−0% SoC)" is noise.
         String socPart = Double.isNaN(soc) || Math.abs(soc) < ParkingSession.MIN_SOC_DELTA_PERCENT ? ""

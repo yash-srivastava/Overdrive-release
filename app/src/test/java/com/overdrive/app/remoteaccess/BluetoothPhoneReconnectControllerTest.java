@@ -38,6 +38,7 @@ public class BluetoothPhoneReconnectControllerTest {
         int state;
         int priority = 100;
         boolean accepted = true;
+        boolean atOnce;
         boolean queryFailure;
         RuntimeException busyFailure;
         RuntimeException stateFailure;
@@ -50,7 +51,7 @@ public class BluetoothPhoneReconnectControllerTest {
         List<String> requestedAddresses = new ArrayList<>();
         Runnable duringPriority;
 
-        @Override public Collection<?> busyDevices() throws Exception {
+        @Override public Collection<?> busyDevices(String address) throws Exception {
             if (busyFailure != null) throw busyFailure;
             if (queryFailure) throw new Exception("Native service unavailable");
             return busy;
@@ -73,6 +74,7 @@ public class BluetoothPhoneReconnectControllerTest {
             if (connectFailure != null) throw connectFailure;
             return accepted;
         }
+        @Override public boolean connectsAtOnce() { return atOnce; }
     }
 
     private static final class FakePlatform implements BluetoothPhoneReconnectController.Platform {
@@ -848,6 +850,20 @@ public class BluetoothPhoneReconnectControllerTest {
         f.clock.now = 18_000;
         f.controller.tick(PHONE, false);
         assertEquals(3, f.profile.connects);
+    }
+
+    @Test public void requestThatConnectsAtOnceIsOverWhenItNoLongerShows() {
+        Fixture f = new Fixture(Collections.singletonList(PHONE));
+        f.profile.atOnce = true;
+        f.ready();
+        f.controller.tick(PHONE, false);
+        f.clock.now = 2_000;
+        f.controller.tick(PHONE, false);
+        assertEquals("the phone refused it before anyone looked", "connection_failed",
+                f.controller.snapshot(PHONE).reason);
+        f.clock.now = 3_000;
+        f.controller.tick(PHONE, false);
+        assertEquals(2, f.profile.connects);
     }
 
     @Test public void initialDisconnectedStateAndMissedConnectingRetainTheFullGrace() {

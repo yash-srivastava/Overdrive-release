@@ -24,9 +24,14 @@
     <string name="settings_adb_tools_unavailable">मौजूदा मोड या स्थापित BYD टूल के लिए मैन्युअल सक्रियण उपलब्ध नहीं है।</string>
     <string name="settings_adb_recovery_availability">स्थानीय बहाली के लिए ADB सेटअप के दौरान मिली सेटिंग बदलने की अनुमति चाहिए। Wi-Fi या DiLink 5 मोड आवश्यक नहीं है।</string>
     <string name="settings_adb_details_title">पिछले प्रयास का विवरण</string>
+    <string name="settings_adb_status_wireless">ADB वायरलेस डीबगिंग के ज़रिए काम कर रहा है</string>
+    <string name="settings_adb_wireless_note">यह हेड यूनिट पोर्ट 5555 को बंद रखती है, इसलिए OverDrive वायरलेस डीबगिंग का उपयोग करता है। हेड यूनिट के हर बार शुरू होने पर इसके लिए Wi-Fi ज़रूरी है।</string>
     <string name="settings_adb_recovery_confirm_body">स्थानीय बहाली पहले से मिली सेटिंग बदलने की अनुमति का उपयोग करती है; Wi-Fi आवश्यक नहीं है। DiLink 5 सत्यापित Wi-Fi और पहले अधिकृत कुंजी का भी उपयोग कर सकता है। यह पोर्ट 5555 पर नेटवर्क ADB खोल या बहाल कर सकता है, जिसे वाहन नेटवर्क के अन्य डिवाइस पहुँच सकते हैं। केवल विश्वसनीय नेटवर्क पर जारी रखें। ADB कुंजी प्रमाणीकरण चालू रहेगा।</string>
     <string name="settings_adb_recovery_permission_missing">सेटिंग बदलने की अनुमति नहीं है। यदि ADB भी उपलब्ध नहीं है, तो पहले ADB सक्षम करें या डेवलपर विकल्पों का उपयोग करें, फिर ADB सेटअप दोबारा पूरा करें।</string>
     <string name="settings_adb_recovery_setting_enabled">ADB की सेटिंग सक्षम है। प्रमाणित ADB कनेक्शन की पुष्टि नहीं हुई है।</string>
     <string name="settings_adb_recovery_setting_failed">ADB की सेटिंग सक्षम करके सत्यापित नहीं की जा सकी। फ़र्मवेयर यह बदलाव अस्वीकार कर सकता है।</string>
     <string name="settings_adb_recovery_save_failed">स्वचालित बहाली की प्राथमिकता सहेजी नहीं जा सकी। ADB जाँचें और फिर प्रयास करें।</string>
+    <string name="settings_adb_keys_kept">आम तौर पर Android उस ADB कुंजी को भूल जाता है जिसने एक हफ़्ते से पोर्ट 5555 का उपयोग नहीं किया। OverDrive ने इसे बंद कर दिया है, क्योंकि यह हेड यूनिट पोर्ट को बंद रखती है। आपके अनुमति दिए हर कंप्यूटर की अनुमति भी बनी रहती है।</string>
+    <string name="settings_adb_off_title">अपने-आप पुनर्स्थापना बंद करें?</string>
+    <string name="settings_adb_off_body">तब Android फिर से उन ADB कुंजियों को भूल जाएगा जिन्होंने एक हफ़्ते से पोर्ट 5555 का उपयोग नहीं किया। OverDrive की कुंजी तुरंत हट सकती है, और वह केवल नए ADB सेटअप से वापस मिलेगी।</string>
 </resources>

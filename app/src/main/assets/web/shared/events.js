@@ -11,10 +11,20 @@ BYD.events = {
     currentFilter: 'all',
     recordings: [],
     _thumbnailBatch: null,
+    // The car makes missing thumbnails one by one and queues 17; a card gives up after about 30 s.
+    _THUMBS_AT_ONCE: 24,
     totalCount: 0,
     datesWithRecordings: new Map(),
     currentPage: 1,
-    pageSize: 12,
+    // Per-page choices; 200 is the server cap (RecordingsApiHandler.pageSize).
+    _PAGE_SIZES: [12, 24, 48, 96, 200],
+    _PAGE_SIZE_LS: 'byd.events.pageSize',
+    pageSize: (() => {
+        try {
+            const saved = parseInt(localStorage.getItem('byd.events.pageSize'), 10);
+            return [12, 24, 48, 96, 200].indexOf(saved) >= 0 ? saved : 12;
+        } catch (_) { return 12; }
+    })(),
     totalPages: 1,
     
     // Watched state is stored on the daemon, not in per-browser localStorage.
@@ -118,7 +128,7 @@ BYD.events = {
     _recordingNavBoundary: { '-1': false, '1': false },
     _timelineSeq: 0,
     // Off by default: continuing to the next clip is an opt-in (it streams over tunnels too).
-    _playlist: { direction: 0, skipDvr: false, skipDvrOn: false, skipEvent: false, skipCam: false, unwatchedOnly: false },
+    _playlist: { direction: 0, skipDvr: false, skipDvrOn: false, skipEvent: false, skipCam: false, unwatchedOnly: false, markedOnly: false },
     _playlistRequest: null,
     _PLAYLIST_LS_KEY: 'byd.events.playlist',
 
@@ -129,7 +139,7 @@ BYD.events = {
             const saved = JSON.parse(localStorage.getItem(this._PLAYLIST_LS_KEY));
             if (saved) {
                 if ([-1, 0, 1].includes(saved.direction)) this._playlist.direction = saved.direction;
-                for (const key of ['skipDvr', 'skipDvrOn', 'skipEvent', 'skipCam', 'unwatchedOnly']) {
+                for (const key of ['skipDvr', 'skipDvrOn', 'skipEvent', 'skipCam', 'unwatchedOnly', 'markedOnly']) {
                     if (typeof saved[key] === 'boolean') this._playlist[key] = saved[key];
                 }
             }
@@ -149,6 +159,11 @@ BYD.events = {
             const key = control.dataset.playlistOption;
             this._playlist[key] = control.type === 'checkbox' ? control.checked : Number(control.value);
             this._cancelPlaylistRequest();
+            if (key === 'markedOnly' && this._markedPlayback) {
+                this._markedPlayback.finished = false;
+                this._markedPlayback.skip = false;
+                this._updateMarkedPlayback(player);
+            }
             sync();
             try { localStorage.setItem(this._PLAYLIST_LS_KEY, JSON.stringify(this._playlist)); }
             catch (error) { /* private mode */ }
@@ -156,7 +171,124 @@ BYD.events = {
         sync();
         document.getElementById('eventsPlaylistResume').addEventListener('click', () => this.seekPlaylist(true));
         player.addEventListener('ended', () => {
-            if (player.ended) this.seekPlaylist(false);
+            if (!player.ended) return;
+            this._markedWatched();
+            this.seekPlaylist(false);
+        });
+        ['loadedmetadata', 'durationchange', 'playing', 'timeupdate', 'seeked'].forEach(type => {
+            player.addEventListener(type, () => this._updateMarkedPlayback(player));
+        });
+        player.addEventListener('seeking', () => {
+            if (this._markedPlayback) this._markedPlayback.finished = false;
+        });
+        player.addEventListener('play', () => {
+            const state = this._markedPlayback;
+            if (state && state.finished) {
+                state.finished = false;
+                player.currentTime = state.ranges[0][0];
+            }
+            this._updateMarkedPlayback(player);
+        });
+    },
+
+    // Use the same duration ratio as the colored timeline. Point markers get
+    // one second of context on either side; alone they never enable skipping.
+    _markedRanges(data, duration) {
+        if (!data || !Array.isArray(data.events) || !Number.isFinite(duration) || duration <= 0) return [];
+        const total = data.durationMs > 0 && Number.isFinite(data.durationMs) ? data.durationMs : duration * 1000;
+        const scale = duration / total;
+        const ranges = [];
+        const add = (start, end) => {
+            start = Math.max(0, start);
+            end = Math.min(duration, end);
+            if (end > start) ranges.push([start, end]);
+        };
+        for (const event of data.events) {
+            if (!event || !['motion', 'person', 'car', 'bike', 'animal'].includes(String(event.type).toLowerCase())
+                    || !Number.isFinite(event.start) || !Number.isFinite(event.end) || event.end < event.start
+                    || event.start < 0 || event.start >= total) continue;
+            // A single-frame detection may have identical start/end timestamps.
+            const at = event.start * scale;
+            if (event.end === event.start) add(at - 1, at + 1);
+            else add(at, event.end * scale);
+        }
+        if (!ranges.length) return [];
+        const point = ms => {
+            if (Number.isFinite(ms) && ms >= 0 && ms <= total) {
+                const at = ms * scale;
+                add(at - 1, at + 1);
+            }
+        };
+        if (data.requestedPreRecordMs > 0) point(data.preRecordMs);
+        if (Array.isArray(data.deterrents)) {
+            for (const mark of data.deterrents) {
+                if (mark && ['cloud', 'screen'].includes(mark.type)) point(mark.tMs);
+            }
+        }
+        ranges.sort((a, b) => a[0] - b[0]);
+        const merged = [];
+        for (const range of ranges) {
+            const last = merged[merged.length - 1];
+            if (last && range[0] <= last[1]) last[1] = Math.max(last[1], range[1]);
+            else merged.push(range);
+        }
+        return merged;
+    },
+
+    _updateMarkedPlayback(player, beforePlay = false) {
+        const state = this._markedPlayback;
+        if (!this._playlist.markedOnly || !state || !state.data || state.skip || state.finished
+                || this._scrubbing || player.seeking || player.ended || (!beforePlay && player.paused)
+                || !Number.isFinite(player.duration) || player.duration <= 0) return;
+        if (state.duration !== player.duration) {
+            state.duration = player.duration;
+            state.ranges = this._markedRanges(state.data, player.duration);
+        }
+        if (!state.ranges.length) return;
+        const now = player.currentTime;
+        const next = state.ranges.find(range => now < range[1]);
+        if (next) {
+            // After a jump the browser can report a time just before the one asked for: don't jump again.
+            if (now < next[0] - 0.1) player.currentTime = next[0];
+            else state.shown = true;
+        } else if (!beforePlay) {
+            // Finish without seeking to the unmarked last frame. Use the
+            // same playlist completion path as a natural media end.
+            state.finished = true;
+            player.pause();
+            this._markedWatched();
+            this.seekPlaylist(false);
+        }
+    },
+
+    // Marked moments can all be shorter than the watched threshold, so playing them through counts.
+    _markedWatched() {
+        const state = this._markedPlayback;
+        const rec = this._activeRecording;
+        if (state && state.shown && rec && rec.id && !document.hidden) this._persistWatched(rec, this.recordingKey(rec));
+    },
+
+    _playlistClipEnded(player) {
+        return player.ended || !!(this._markedPlayback && this._markedPlayback.finished);
+    },
+
+    _startAfterTimeline(player, loading, start) {
+        const state = this._markedPlayback;
+        if (!this._playlist.markedOnly || !state) {
+            start();
+            return;
+        }
+        // Do not play an unmarked intro while the sidecar is loading. A slow
+        // or missing sidecar must not prevent ordinary clip playback.
+        const pending = this._clipAudioStart = {};
+        let timer;
+        Promise.race([loading, new Promise(resolve => { timer = setTimeout(resolve, 2000); })]).then(() => {
+            clearTimeout(timer);
+            if (this._clipAudioStart !== pending || this._markedPlayback !== state) return;
+            this._clipAudioStart = null;
+            if (!state.data) state.skip = true;
+            this._updateMarkedPlayback(player, true);
+            start();
         });
     },
 
@@ -180,7 +312,7 @@ BYD.events = {
         const modal = document.getElementById('videoModal');
         const player = document.getElementById('videoPlayer');
         const isOpen = () => modal.classList.contains('active');
-        if (resume ? isOpen() : (!isOpen() || !player.ended || document.hidden
+        if (resume ? isOpen() : (!isOpen() || !this._playlistClipEnded(player) || document.hidden
                 || !this._canSeekRecording() || !this._playlist.direction)) return;
         const step = this._playlist.direction || -1;
         const filters = this._recordingFilterParams().join('&');
@@ -196,7 +328,7 @@ BYD.events = {
         const serial = this._recordingNavSerial;
         const current = () => this._playlistRequest === request && this._recordingNavSerial === serial
             && !this._listHidden() && this._recordingFilterParams().join('&') === filters
-            && (resume ? !isOpen() : isOpen() && player.ended);
+            && (resume ? !isOpen() : isOpen() && this._playlistClipEnded(player));
         this._refreshPlaylistControls();
         this._refreshRecordingNav();
         try {
@@ -1829,17 +1961,30 @@ BYD.events = {
         const nextBtn = document.getElementById('nextPageBtn');
         const info = document.getElementById('paginationInfo');
 
-        if (this.totalPages <= 1) {
+        // Keep the bar (and its per-page picker) reachable whenever a smaller
+        // page size would paginate, so 200/page is not a one-way door.
+        if (this.totalPages <= 1 && this.totalCount <= this._PAGE_SIZES[0]) {
             pagination.style.display = 'none';
             return;
         }
 
         pagination.style.display = 'flex';
+        const picker = document.getElementById('pageSizeSelect');
+        if (picker) picker.value = String(this.pageSize);
         prevBtn.disabled = this.currentPage <= 1;
         nextBtn.disabled = this.currentPage >= this.totalPages;
         info.textContent = BYD.i18n.t('events.page_of', {page: this.currentPage, total: this.totalPages});
     },
     
+    setPageSize(value) {
+        const size = parseInt(value, 10);
+        if (this._PAGE_SIZES.indexOf(size) < 0 || size === this.pageSize) return;
+        this.pageSize = size;
+        try { localStorage.setItem(this._PAGE_SIZE_LS, String(size)); } catch (_) {}
+        this.currentPage = 1;
+        this.loadRecordings();
+    },
+
     prevPage() {
         if (this.currentPage > 1) {
             this.currentPage--;
@@ -2589,6 +2734,8 @@ BYD.events = {
         const batch = this._thumbnailBatch;
         if (!batch || !batch.run) return;
         batch.run = null;
+        if (batch.observer) batch.observer.disconnect();
+        batch.observer = null;
         if (batch.controller) batch.controller.abort();
         batch.timers.forEach(timer => clearTimeout(timer));
         batch.timers.clear();
@@ -2609,7 +2756,18 @@ BYD.events = {
         if (batch.run) return;
         batch.run = {};
         batch.controller = typeof AbortController === 'function' ? new AbortController() : null;
-        batch.pending.forEach((attempt, card) => this.loadSingleThumbnail(batch, card, card.dataset.thumb, attempt));
+        const run = batch.run;
+        const load = card => this.loadSingleThumbnail(batch, card, card.dataset.thumb, batch.pending.get(card) || 0);
+        if (batch.pending.size <= this._THUMBS_AT_ONCE || typeof IntersectionObserver !== 'function') {
+            batch.pending.forEach((attempt, card) => load(card));
+            return;
+        }
+        batch.observer = new IntersectionObserver((entries, observer) => entries.forEach(entry => {
+            if (!entry.isIntersecting) return;
+            observer.unobserve(entry.target);
+            if (batch.run === run && batch.pending.has(entry.target)) load(entry.target);
+        }), { rootMargin: '400px 0px' });
+        batch.pending.forEach((attempt, card) => batch.observer.observe(card));
     },
 
     _thumbnailUnavailable(container) {
@@ -3013,11 +3171,9 @@ BYD.events = {
         // CSS rule installed below; closeVideo() removes it.
         document.documentElement.classList.add('video-modal-open');
 
-        this._startClipPlayback(player);
-
-        // Load event-timeline marker overlay for this recording (the
-        // scrubber itself stays visible even with no markers).
-        this.loadTimeline(file, player);
+        // The scrubber stays visible even when no sidecar exists.
+        const loading = this.loadTimeline(file, player);
+        this._startAfterTimeline(player, loading, () => this._startClipPlayback(player));
     },
 
     _watchSource(player, file) {
@@ -3075,8 +3231,8 @@ BYD.events = {
         }, { once: true });
         player.src = this._playbackUrl(file);
         player.load();
-        if (playing) stream.play();
-        this.loadTimeline(file, player);
+        const loading = this.loadTimeline(file, player);
+        if (playing) this._startAfterTimeline(player, loading, () => stream.play());
         // Before the dashcam front video starts, it plays from 0:00 and says when it starts.
         const hint = document.getElementById('videoSourceHint');
         clearTimeout(this._sourceHintTimer);
@@ -3395,6 +3551,7 @@ BYD.events = {
     
     toggleSelectMode() {
         this.selectMode = !this.selectMode;
+        this._selectAllRun = null;
         this.selectedFiles.clear();
         this._selRows.clear();
         this.updateSelectUI();
@@ -3403,6 +3560,7 @@ BYD.events = {
     
     exitSelectMode() {
         this.selectMode = false;
+        this._selectAllRun = null;
         this.selectedFiles.clear();
         this._selRows.clear();
         this.updateSelectUI();
@@ -3442,7 +3600,56 @@ BYD.events = {
         this.renderRecordings();
     },
     
+    /**
+     * Select every recording matching the current filters, not just this page: walk the list API at the
+     * server page cap, then add all rows at once. Events mode keeps its 100-pick cap (one delete-events
+     * call); the toast says so when more matched than could be picked.
+     */
+    async selectAllMatching() {
+        if (this._selectAllRun) return;
+        const run = this._selectAllRun = {};
+        const btn = document.getElementById('selectAllMatchingBtn');
+        if (btn) btn.disabled = true;
+        try {
+            const filters = this._recordingFilterParams();
+            const capped = this._isEventList();
+            const found = new Map();
+            let page = 1, totalPages = 1, matched = 0;
+            do {
+                const params = filters.concat(['page=' + page, 'pageSize=200']);
+                const res = await fetch('/api/recordings?' + params.join('&'), { cache: 'no-store' });
+                const data = await res.json();
+                // A warming or rebuilding index answers with an empty list, which isn't "nothing matches".
+                if (!data || data.success !== true || data.warming || data.reconciling) throw new Error('list failed');
+                totalPages = data.totalPages || 1;
+                matched = data.totalCount || matched;
+                (data.recordings || []).forEach(rec => found.set(this.recordingKey(rec), rec));
+                page++;
+            } while (page <= totalPages && !(capped && found.size >= this._EVENT_SELECT_MAX));
+            // Deselect, Cancel or another filter while this ran: these rows are no longer wanted.
+            if (this._selectAllRun !== run
+                    || filters.join('&') !== this._recordingFilterParams().join('&')) return;
+            found.forEach((rec, key) => {
+                if (capped && !this.selectedFiles.has(key) && this.selectedFiles.size >= this._EVENT_SELECT_MAX) return;
+                this.selectedFiles.add(key);
+                this._selRows.set(key, rec);
+            });
+            if (capped && matched > this.selectedFiles.size) {
+                BYD.core.toast(BYD.i18n.t('events.select_limit', { max: this._EVENT_SELECT_MAX }), 'info');
+            }
+            this.updateSelectUI();
+            this.renderRecordings();
+        } catch (e) {
+            console.error('Select all matching failed:', e);
+            if (this._selectAllRun === run) BYD.core.toast(BYD.i18n.t('events.select_all_matching_failed'), 'error');
+        } finally {
+            if (this._selectAllRun === run) this._selectAllRun = null;
+            if (btn) btn.disabled = !!this._selectAllRun;
+        }
+    },
+
     deselectAll() {
+        this._selectAllRun = null;
         this.selectedFiles.clear();
         this._selRows.clear();
         this.updateSelectUI();
@@ -3504,7 +3711,7 @@ BYD.events = {
 
     async batchDelete() {
         const count = this.selectedFiles.size;
-        if (count === 0) return;
+        if (count === 0 || this._deleteBusy) return;
         const picked = Array.from(this.selectedFiles).map(key => this.findRecording(key) || this._selRows.get(key)).filter(Boolean);
         if (picked.some(rec => this._eventPartners(rec).length) && picked.every(rec => rec.id)) {
             return this._deleteEvents(picked);
@@ -3512,39 +3719,62 @@ BYD.events = {
         
         if (!(await this._confirmDelete(BYD.i18n.plural('events.confirm_delete_n', count)))) return;
         
+        // Picks can span pages: _selRows holds the rows this page doesn't show.
         const selected = Array.from(this.selectedFiles)
-            .map(key => this.findRecording(key)).filter(Boolean);
-        const ids = selected.map(rec => rec.id).filter(Boolean);
-        const filenames = selected.filter(rec => !rec.id).map(rec => rec.filename);
-        const payload = { ids: ids, filenames: filenames };
-        
+            .map(key => this.findRecording(key) || this._selRows.get(key)).filter(Boolean);
+        const button = document.getElementById('selectDeleteBtn');
+        const label = document.getElementById('selectedCount');
+        this._deleteBusy = true;
+        if (button) button.disabled = true;
+        let deleted = 0, failed = 0, error = '';
         try {
-            const res = await fetch('/api/recordings/batch-delete', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(payload)
-            });
-            const data = await res.json();
-            
-            if (data.success) {
-                const msg = data.failed > 0
-                    ? BYD.i18n.t('events.batch_deleted_with_failures', {deleted: data.deleted, failed: data.failed})
-                    : BYD.i18n.t('events.batch_deleted', {deleted: data.deleted});
-                BYD.core.toast(msg, data.failed > 0 ? 'warning' : 'success');
-                // Same memo invalidation as single-delete — keeps the
-                // chip row in sync after a multi-clip purge.
-                this._invalidatePlaceMemo();
-                this.exitSelectMode();
-                await this.loadDatesWithRecordings();
-                await this.loadStorageStats();
-                await this.loadRecordings();
-            } else {
-                BYD.core.toast(BYD.i18n.t('events.batch_delete_failed', {error: data.error || BYD.i18n.t('errors.generic')}), 'error');
+            // The server takes at most 100 per call. Cancel stops before the next call.
+            for (let i = 0; i < selected.length && this.selectMode; i += 100) {
+                const chunk = selected.slice(i, i + 100);
+                const ids = chunk.map(rec => rec.id).filter(Boolean);
+                const filenames = chunk.filter(rec => !rec.id).map(rec => rec.filename);
+                const payload = { ids: ids, filenames: filenames };
+                let data = null;
+                try {
+                    const res = await fetch('/api/recordings/batch-delete', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload)
+                    });
+                    data = await res.json();
+                } catch (e) {
+                    console.error('Batch delete failed:', e);
+                }
+                if (!data || data.success !== true) {
+                    // Refused (a cancelled passkey, for one): never ask again for every further 100.
+                    error = (data && data.error) || BYD.i18n.t('errors.generic');
+                    failed += selected.length - i;
+                    break;
+                }
+                deleted += data.deleted || 0;
+                failed += data.failed || 0;
+                if (label && this.selectMode && i + 100 < selected.length) {
+                    label.textContent = BYD.i18n.t('events.batch_deleted', { deleted: deleted });
+                }
             }
-        } catch (e) {
-            console.error('Batch delete failed:', e);
-            BYD.core.toast(BYD.i18n.t('events.batch_delete_failed_generic'), 'error');
+        } finally {
+            this._deleteBusy = false;
+            if (button) button.disabled = false;
         }
+
+        if (error && !deleted) {
+            BYD.core.toast(BYD.i18n.t('events.batch_delete_failed', { error: error }), 'error');
+        } else {
+            BYD.core.toast(failed > 0
+                ? BYD.i18n.t('events.batch_deleted_with_failures', { deleted: deleted, failed: failed })
+                : BYD.i18n.t('events.batch_deleted', { deleted: deleted }), failed > 0 ? 'warning' : 'success');
+            this.exitSelectMode();
+        }
+        // Same memo invalidation as single-delete: keeps the chip row in sync after a multi-clip purge.
+        this._invalidatePlaceMemo();
+        await this.loadDatesWithRecordings();
+        await this.loadStorageStats();
+        await this.loadRecordings();
     },
     
     // ========================================================================
@@ -3644,10 +3874,14 @@ BYD.events = {
         const playhead = document.getElementById('timelinePlayhead');
         const progress = document.getElementById('timelineProgress');
 
-        // Guard: old cached page without the new chrome — skip silently.
-        if (!scrubber || !track || !playhead) return;
         // A newer clip owns the overlay once another load starts or the player closes.
         const seq = ++this._timelineSeq;
+        this._markedPlayback = null;
+        // Guard: old cached page without the new chrome — skip silently.
+        if (!scrubber || !track || !playhead) return;
+        const marked = this._markedPlayback = recording.type === 'sentry'
+            && document.getElementById('eventsPlaylistSettings')
+            ? { data: null, duration: 0, ranges: [], finished: false, skip: false, shown: false } : null;
 
         // Reset visual state but KEEP the scrubber visible — it's now the
         // primary seek surface, not just an event-marker overlay. Event-only
@@ -3675,6 +3909,10 @@ BYD.events = {
             const res = await fetch(eventUrl);
             const data = await res.json();
             if (seq !== this._timelineSeq) return;
+            if (marked && res.ok) {
+                marked.data = data;
+                this._updateMarkedPlayback(videoEl);
+            }
             // Composition layout drives the per-camera zoom regions: toggle the
             // `dashcam` class so the dashcam CSS zoom rects apply, and store it
             // for the double-tap hit-test (_quadrantAtFit).
@@ -4698,6 +4936,7 @@ BYD.events = {
             this._timelineRaf = null;
         }
         this._timelineEvents = null;
+        this._markedPlayback = null;
 
         const track = document.getElementById('timelineTrack');
         const legend = document.getElementById('timelineLegend');

@@ -579,9 +579,9 @@
     "deterrent_triggered": "已觸發威嚇：{0}",
     "deterrent_screen": "螢幕",
     "deterrent_cloud": "雲端",
-    "recording_caption": "錄音 ({0}) - {1}",
-    "recording_caption_no_label": " 錄音 - {0}",
-    "proximity_alert": "近距離警報時間: {0} 引發器: {1} ({2}) 錄音開始...",
+    "recording_caption": "📹 錄影 ({0}) - {1} 秒",
+    "recording_caption_no_label": "📹 錄影 - {0} 秒",
+    "proximity_alert": "🚨 *接近警報*\n時間：{0}\n觸發：{1} ({2})\n已開始錄影…",
     "recording_label": {
       "person": "人",
       "bike": "自行車",
@@ -669,7 +669,7 @@
       "error": "⚠️ 錯誤：{0}"
     },
     "help": {
-      "text": "📖 *指令*\n_OverDrive {0}_\n\n*監控*\n`/start` - 開始監控\n`/stop` - 停止監控\n`/status` - 系統狀態\n\n*事件*\n`/events [hours] [page]` - 列出錄影\n`/download <file>` - 下載影片\n\n*守護程式*\n`/daemons` - 列出所有守護程式\n`/daemon <name> start|stop`\n\n*系統*\n`/url` - 隧道 URL\n`/update` - 檢查應用程式更新\n`/backup` - 匯出設定備份\n`/backup trips` - 備份並包含行程記錄\n`/help` - 這則訊息"
+      "text": "📖 *指令*\n_OverDrive {0}_\n\n*監控*\n`/start` - 開始監控\n`/stop` - 停止監控\n`/status` - 系統狀態\n\n*事件*\n`/events [hours] [page]` - 列出錄影\n`/download <file>` - 下載影片\n\n*守護程式*\n`/daemons` - 列出所有守護程式\n`/daemon <name> start|stop`\n\n*服務模式*\n`/service status|on [days]|off` - 進廠保養\n\n*系統*\n`/url` - 隧道 URL\n`/update` - 檢查應用程式更新\n`/backup` - 匯出設定備份\n`/backup trips` - 備份並包含行程記錄\n`/where` - 我的車停在哪裡？\n`/help` - 這則訊息"
     },
     "surveillance": {
       "started": "✅ 監控已開始",

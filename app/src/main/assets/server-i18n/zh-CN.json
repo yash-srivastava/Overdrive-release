@@ -670,7 +670,7 @@
       "error": "⚠️ 错误：{0}"
     },
     "help": {
-      "text": "📖 *指令*\n_OverDrive {0}_\n\n*监控*\n`/start` - 开始监控\n`/stop` - 停止监控\n`/status` - 系统状态\n\n*事件*\n`/events [hours] [page]` - 列出录像\n`/download <file>` - 下载视频\n\n*守护进程*\n`/daemons` - 列出所有守护进程\n`/daemon <name> start|stop`\n\n*系统*\n`/url` - 隧道 URL\n`/update` - 检查应用更新\n`/backup` - 导出设置备份\n`/backup trips` - 备份（含行程记录）\n`/where` - 我把车停在哪里了？\n`/help` - 显示此消息"
+      "text": "📖 *指令*\n_OverDrive {0}_\n\n*监控*\n`/start` - 开始监控\n`/stop` - 停止监控\n`/status` - 系统状态\n\n*事件*\n`/events [hours] [page]` - 列出录像\n`/download <file>` - 下载视频\n\n*守护进程*\n`/daemons` - 列出所有守护进程\n`/daemon <name> start|stop`\n\n*服务模式*\n`/service status|on [days]|off` - 进店保养\n\n*系统*\n`/url` - 隧道 URL\n`/update` - 检查应用更新\n`/backup` - 导出设置备份\n`/backup trips` - 备份（含行程记录）\n`/where` - 我把车停在哪里了？\n`/help` - 显示此消息"
     },
     "surveillance": {
       "started": "✅ 监控已启动",
@@ -682,7 +682,7 @@
       "status_inactive": "*监控：* ⛔ 未运行\n",
       "temperature": "*温度：* {0}\n\n",
       "daemons_heading": "*守护进程：*\n",
-      "daemon_running": ":check_mark_buton: {0}\n",
+      "daemon_running": "✅ {0}\n",
       "no_daemons_running": "_没有守护进程正在运行_\n",
       "not_available": "无",
       "start_deferred": "✅ 监控已启用——将在车辆熄火后开始"
@@ -721,7 +721,7 @@
       "recording_in_progress": "⏳ *正在录制*\n\n文件：`{0}`\n当前大小：{1}\n\n请等待 10–15 秒后重试。",
       "file_too_large": "❌ *文件过大*\n\n文件：`{0}`\n大小：{1}\n上限：50 MB",
       "uploading": "📤 正在上传 `{0}`（{1}）…",
-      "video_caption": ":video_摄像头: {0}",
+      "video_caption": "📹 {0}",
       "upload_failed": "❌ 上传视频失败，请稍后再试。",
       "size_bytes": "{0} B",
       "size_kb": "{0} KB",
@@ -742,7 +742,7 @@
       "no_versions": "ℹ️ 尚未发布任何版本。",
       "version_button": "{0}",
       "version_installed_button": "✅ {0}（已安装）",
-      "version_older_button": ":down_箭头: {0}",
+      "version_older_button": "⬇️ {0}",
       "switch_braveheart_button": "🚀 切换到 Braveheart（仅最新版本）",
       "alpha_list": "📚 *Alpha — 选择版本*\n_已安装：{0}_\n\n_允许降级。_",
       "alpha_list_truncated": "📚 *Alpha — 选择版本*\n_已安装：{0}_\n\n_共 {2} 个版本，显示最新的 {1} 个。较旧的版本仍可在 GitHub Releases 获取。_\n_允许降级。_",

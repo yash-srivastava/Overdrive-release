@@ -955,7 +955,9 @@ public class TripDetector {
             com.overdrive.app.byd.BydVehicleData vd = VehicleDataMonitor.getInstance().getVd();
             if (vd != null && vd.tripDistanceUnit != 0) {
                 counters.observe(vd.currentTripMileageKm, vd.currentTripConsumptionKwh,
-                        vd.totalMileageKm, vd.tripDistanceUnit, monotonicMs());
+                        vd.totalMileageKm > 0 ? (int) com.overdrive.app.byd.BydDataCollector.getInstance()
+                                .odometerRegister(vd.totalMileageKm) : vd.totalMileageKm,
+                        vd.tripDistanceUnit, monotonicMs());
             }
         } catch (Throwable t) {
             logger.debug("DI5 trip counter sample failed: " + t.getMessage());

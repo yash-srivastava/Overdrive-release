@@ -68,7 +68,7 @@ object CardCatalog {
         // the glass widgets
         Kind("battery", R.string.glass_card_battery, Group.GLASS, ALL_SHAPES, span(5, 2), styles = BARE, face = ::BatteryFace),
         Kind("charging", R.string.glass_card_charging, Group.GLASS, ALL_SHAPES, span(7, 2), face = ::ChargingFace),
-        Kind("trip", R.string.glass_card_last_trip, Group.GLASS, ALL_SHAPES, span(5, 2), face = ::TripFace),
+        Kind("trip", R.string.glass_card_trip, Group.GLASS, ALL_SHAPES, span(5, 2), face = ::TripFace),
         Kind("drive", R.string.glass_card_drive_live, Group.GLASS, setOf(GlassShape.PILL, GlassShape.STRIP, GlassShape.CARD, GlassShape.LARGE), span(4, 2), face = ::DriveFace),
         Kind("dynamics", R.string.glass_card_dynamics, Group.GLASS, ALL_SHAPES, span(3, 2), face = ::DynamicsFace),
         Kind("roadsense", R.string.glass_card_roadsense, Group.GLASS, NO_PILL, span(3, 2), maxRows = 3, face = ::RoadFace),
