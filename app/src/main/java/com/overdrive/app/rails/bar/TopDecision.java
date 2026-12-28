@@ -28,6 +28,11 @@ final class TopDecision {
         boolean homeFront;
         /** The app in front hides the status bar. */
         boolean fullscreen;
+        /**
+         * projbands: the app in front is one of BYD's receivers whose strips are known: its picture never grows into
+         * the top strip, so its fullscreen flag puts nothing aside (the band would only leave the strip empty).
+         */
+        boolean knownBands;
         /** A heads-up shows where the band would cover it. */
         boolean headsUpCovered;
         /** {@code BarContract.TOP_*}: the self-check's result. */
@@ -49,7 +54,7 @@ final class TopDecision {
         }
         if (in.overlay) return BarContract.TOP_ASIDE_OVERLAY;
         if (in.homeFront) return BarContract.TOP_ASIDE_HOME;
-        if (in.fullscreen) return BarContract.TOP_ASIDE_FULLSCREEN;
+        if (in.fullscreen && !in.knownBands) return BarContract.TOP_ASIDE_FULLSCREEN;
         return BarContract.TOP_ASIDE_NONE;
     }
 

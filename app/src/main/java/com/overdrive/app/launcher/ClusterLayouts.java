@@ -111,6 +111,7 @@ public final class ClusterLayouts {
             reason = "preparing_layout";
             lastFailure = "";
         }
+        com.overdrive.app.launcher.layout.ClusterLayoutAppOverlay.layoutEnded("layout changed");
         CameraDaemon.log("Cluster layouts: preparing preset=" + preset.id + " generation=" + next
                 + " slots=" + preset.slots.size());
         WORKER.execute(() -> activate(preset, next));
@@ -155,6 +156,8 @@ public final class ClusterLayouts {
             resourceOnly = true;
             reason = closeReason == null ? "projection_closed" : closeReason;
         }
+        com.overdrive.app.launcher.layout.ClusterLayoutAppOverlay.layoutEnded(
+                closeReason == null ? "projection_closed" : closeReason);
     }
 
     /** True only after all overlay/VD handles are confirmed released. */
@@ -182,6 +185,11 @@ public final class ClusterLayouts {
     public static int physicalDisplayId() { Snapshot value = liveSnapshot(); return value == null ? -1 : value.displayId; }
     public static int panelWidth() { Snapshot value = liveSnapshot(); return value == null ? 0 : value.width; }
     public static int panelHeight() { Snapshot value = liveSnapshot(); return value == null ? 0 : value.height; }
+    /** The running layout's slots; empty when no layout runs. */
+    public static List<InputSlot> inputSlots() {
+        Snapshot value = liveSnapshot();
+        return value == null ? Collections.emptyList() : value.slots;
+    }
 
     public static InputSlot inputSlotAt(float x, float y) {
         Snapshot value = liveSnapshot();
@@ -345,6 +353,7 @@ public final class ClusterLayouts {
             reason = message;
             CLEANUP_RETRIES.set(30);
         }
+        com.overdrive.app.launcher.layout.ClusterLayoutAppOverlay.layoutEnded(message);
         queueCleanup();
     }
 

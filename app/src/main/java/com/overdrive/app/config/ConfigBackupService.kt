@@ -5,6 +5,7 @@ import android.system.Os
 import android.system.OsConstants
 import android.util.Log
 import com.overdrive.app.camera.dilink5.DiLink5Platform
+import com.overdrive.app.launcher.adb.WirelessAdbHeadUnit
 import com.overdrive.app.server.Messages
 import org.json.JSONArray
 import org.json.JSONObject
@@ -81,6 +82,7 @@ object ConfigBackupService {
     private val EXCLUDED_SECTIONS = listOf(
         "updates",
         "serviceMode", // Device-local temporary state; never export or restore it.
+        "serviceModePreset", // Service Mode's own saved choices; device-local like its state.
         "lastModified",
         "version",
         "configSeq",
@@ -294,6 +296,7 @@ object ConfigBackupService {
         val secretsDecryptable: Boolean,
         val skipSections: Set<String>,
         val vehicleModeChanged: Boolean,
+        val adbRestoreTurnedOff: Boolean = false,
     )
     private class SohLineageResetException(
         message: String,
@@ -451,12 +454,37 @@ object ConfigBackupService {
                         else CREDENTIAL_SECTIONS.toSet()
 
                     val toWrite = JSONObject(current.toString())
+                    // Head units with the wireless ADB restore keep its state in the app
+                    // (DiLink5AdbRecoveryStateStore), so the backup's copy is device-local there: never
+                    // an On, the dialog confirm or a journal. Only an explicit Off is handed over, as a
+                    // token the app adopts. The mode the car has after this restore decides (the same
+                    // values as the staging below); an unchanged mode works as before.
+                    val modeBeforeRestore = current.optJSONObject("camera")
+                        ?.takeIf { it.has("cameraMode") && !it.isNull("cameraMode") }
+                        ?.let { DiLink5Platform.normalizeConfiguredMode(it.optString("cameraMode", "")) }
+                        ?: DiLink5Platform.currentActiveMode()
+                    val modeAfterRestore = incoming.optJSONObject("camera")
+                        ?.takeIf { it.has("cameraMode") && !it.isNull("cameraMode") }
+                        ?.let { DiLink5Platform.normalizeConfiguredMode(it.optString("cameraMode", "")) }
+                    val adbRecoveryLocal =
+                        if (modeAfterRestore == null || modeAfterRestore == modeBeforeRestore) {
+                            WirelessAdbHeadUnit.isCurrent()
+                        } else {
+                            WirelessAdbHeadUnit.appliesIn(modeAfterRestore)
+                        }
+                    val adbSection = com.overdrive.app.launcher.adb.DiLink5AdbRecoveryStateStore.SECTION
+                    // A token is this car's own hand-over: one carried in an export is never adopted.
+                    incoming.optJSONObject(adbSection)?.let {
+                        it.remove(com.overdrive.app.launcher.adb.DiLink5AdbRecoveryStateStore.RESTORE_TURN_OFF)
+                        it.remove(com.overdrive.app.launcher.adb.DiLink5AdbRecoveryStateStore.RESTORE_TURN_OFF_HANDLED)
+                    }
 
                     val sectionKeys = incoming.keys()
                     while (sectionKeys.hasNext()) {
                         val k = sectionKeys.next()
                         if (EXCLUDED_SECTIONS.contains(k)
                                 || skipSections.contains(k)
+                                || (adbRecoveryLocal && k == adbSection)
                                 || (didWrite.changed
                                     && CREDENTIAL_SECTIONS.contains(k))) continue
                         val incomingVal = incoming.get(k)
@@ -478,6 +506,17 @@ object ConfigBackupService {
                         if (!toWrite.has(sec) && current.has(sec)) {
                             toWrite.put(sec, current.get(sec))
                         }
+                    }
+                    val adbRestoreTurnedOff = adbRecoveryLocal &&
+                        com.overdrive.app.launcher.adb.DiLink5AdbRecoveryStateStore
+                            .backupTurnsOff(incoming.optJSONObject(adbSection))
+                    if (adbRestoreTurnedOff) {
+                        val section = toWrite.optJSONObject(adbSection)
+                            ?: JSONObject().also { toWrite.put(adbSection, it) }
+                        section.put(
+                            com.overdrive.app.launcher.adb.DiLink5AdbRecoveryStateStore.RESTORE_TURN_OFF,
+                            java.util.UUID.randomUUID().toString(),
+                        )
                     }
 
                     try {
@@ -550,6 +589,7 @@ object ConfigBackupService {
                         secretsDecryptable = secretsDecryptable,
                         skipSections = skipSections,
                         vehicleModeChanged = vehicleModeChanged,
+                        adbRestoreTurnedOff = adbRestoreTurnedOff,
                     )
                 } catch (t: Throwable) {
                     if (File(RESTORE_JOURNAL_PATH).exists()) {
@@ -602,6 +642,10 @@ object ConfigBackupService {
 
         if (transaction.vehicleModeChanged) {
             warnings.add(Messages.get("messages.backup_warn_vehicle_mode_staged"))
+        }
+
+        if (transaction.adbRestoreTurnedOff) {
+            warnings.add(Messages.get("messages.backup_warn_adb_restore_off"))
         }
 
         // The whole-config write bypasses the charging API callback, so its

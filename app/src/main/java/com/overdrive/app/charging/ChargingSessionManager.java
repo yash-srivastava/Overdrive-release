@@ -1,5 +1,6 @@
 package com.overdrive.app.charging;
 
+import com.overdrive.app.diagnostics.VehicleTrace;
 import android.content.Context;
 
 import com.overdrive.app.byd.BydVehicleData;
@@ -368,7 +369,9 @@ public class ChargingSessionManager implements ChargingDetector.FusedStateListen
         if (socDb == null || !isAnalyticsRecordingReady()) return;
 
         socDb.setChargingLifecycleHold(true);
-        if (applyDatabaseEdgeAndVerify(true, "open")) {
+        boolean opened = applyDatabaseEdgeAndVerify(true, "open");
+        VehicleTrace.charging(0, opened, false, false);
+        if (opened) {
             clearDatabaseEdgeRetryLocked();
             startSampling(true);
         } else {
@@ -504,7 +507,9 @@ public class ChargingSessionManager implements ChargingDetector.FusedStateListen
             if (vm != null) vm.closeTaperAdmissionForCurrentFinishedState();
         } catch (Throwable ignored) {}
         prepareClosedSessionCleanup();
-        if (!applyDatabaseEdgeAndVerify(false, "close")) {
+        boolean closed = applyDatabaseEdgeAndVerify(false, "close");
+        VehicleTrace.charging(4, closed, false, false);
+        if (!closed) {
             scheduleDatabaseEdgeRetryLocked(false);
             return false;
         }
@@ -1280,6 +1285,8 @@ public class ChargingSessionManager implements ChargingDetector.FusedStateListen
                                 : persistBoundaryLocked(
                                         sessionStart, atMs, sentinel,
                                         socPct, temp, tempHigh, tempLow);
+                        VehicleTrace.charging(cs != null && cs.isEstimated ? 2 : 3,
+                                persisted, deferredTarget, taperStillAdmitted);
                         if (!persisted && !deferredTarget) {
                             rememberPendingBoundaryLocked(
                                     sessionStart, atMs, sentinel,
@@ -1317,6 +1324,7 @@ public class ChargingSessionManager implements ChargingDetector.FusedStateListen
                         : socDb.recordChargingSample(
                                 sessionStart, System.currentTimeMillis(), power, socPct,
                                 temp, tempHigh, tempLow);
+                VehicleTrace.charging(1, persisted, deferredTarget, taperStillAdmitted);
                 if (persisted) {
                     lastTickHadPower = true;
                     missingRateIntervalMarked = false;

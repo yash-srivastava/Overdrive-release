@@ -61,6 +61,14 @@ public final class HomeAssistantDiscovery {
     public static String buildBundle(String deviceId, String vin, String model, String swVersion,
                                      String baseTopic, JSONObject snapshot,
                                      java.util.Set<String> stickyKeys, boolean includeControls) {
+        return buildBundle(deviceId, vin, model, swVersion, baseTopic, snapshot, stickyKeys,
+                includeControls, false);
+    }
+
+    static String buildBundle(String deviceId, String vin, String model, String swVersion,
+                              String baseTopic, JSONObject snapshot,
+                              java.util.Set<String> stickyKeys, boolean includeControls,
+                              boolean includeEvents) {
         String node = nodeId(deviceId);
         String availabilityTopic = baseTopic + "/availability";
 
@@ -87,8 +95,8 @@ public final class HomeAssistantDiscovery {
             bundle.put("o", origin);
 
             // ----- link availability (the LWT) -----
-            // Controls only: read-only sensors keep their last retained value while the car is
-            // offline, and the Connection sensor below reports the link itself.
+            // Controls and Sentry Armed: the other sensors keep their last retained value while the
+            // car is offline, and the Connection sensor below reports the link itself.
             JSONArray avail = new JSONArray();
             JSONObject a = new JSONObject();
             a.put("topic", availabilityTopic);
@@ -127,6 +135,10 @@ public final class HomeAssistantDiscovery {
                 }
             }
 
+            // "Armed" is about now: kept from before the car went offline, it would vouch for a
+            // Sentry that may not be watching.
+            if (cmps.has("sentry_armed")) cmps.getJSONObject("sentry_armed").put("availability", avail);
+
             // device_tracker for GPS (attributes carry lat/lon; map dot in HA)
             if (hasLat && hasLon) {
                 JSONObject tracker = new JSONObject();
@@ -149,6 +161,8 @@ public final class HomeAssistantDiscovery {
             link.put("device_class", "connectivity");
             link.put("entity_category", "diagnostic");
             cmps.put("connection", link);
+
+            if (includeEvents) HomeAssistantEvents.addComponents(cmps, node, baseTopic);
 
             // ----- control components (only when vehicle control is enabled) -----
             if (includeControls) {
@@ -176,11 +190,22 @@ public final class HomeAssistantDiscovery {
                         cmps.put("ctl_" + ent.key, comp);
                     }
                 }
+            } else {
+                // Leaving a control out doesn't remove it from Home Assistant; naming only its
+                // platform does. Ones it never had are ignored.
+                for (VehicleControlCatalog.ControlEntity ent : VehicleControlCatalog.all()) {
+                    cmps.put("ctl_" + ent.key, new JSONObject().put("p", ent.platform));
+                }
             }
 
             bundle.put("cmps", cmps);
         } catch (Exception ignored) {}
         return bundle.toString();
+    }
+
+    /** What to publish for a value. Home Assistant ignores an empty payload; "None" sets unknown. */
+    static String statePayload(Object value) {
+        return value == JSONObject.NULL ? "None" : String.valueOf(value);
     }
 
     private static JSONObject component(String node, String baseTopic, TelemetryFieldCatalog.Field f) throws Exception {
@@ -193,6 +218,8 @@ public final class HomeAssistantDiscovery {
         if (f.stateClass != null) c.put("state_class", f.stateClass);
         if (f.unit != null) c.put("unit_of_measurement", f.unit);
         if (f.icon != null) c.put("icon", f.icon);
+        int decimals = displayDecimals(f);
+        if (decimals >= 0) c.put("suggested_display_precision", decimals);
         if (f.diagnostic) c.put("entity_category", "diagnostic");
         if (f.isBinary()) {
             // HA's lock class reads "on" as unlocked; telemetry publishes locked = 1.
@@ -201,6 +228,16 @@ public final class HomeAssistantDiscovery {
             c.put("payload_off", lockClass ? "1" : "0");
         }
         return c;
+    }
+
+    /**
+     * Decimals to show, or -1 to leave it to Home Assistant. Its own choice suits most classes, but it
+     * rounds volts to whole ones and shows a sensor without a class with every digit it was sent.
+     */
+    private static int displayDecimals(TelemetryFieldCatalog.Field f) {
+        boolean needed = "voltage".equals(f.deviceClass) || f.deviceClass == null && f.stateClass != null;
+        if (!needed || f.precision <= 0) return -1;
+        return Math.max(0, (int) Math.ceil(-Math.log10(f.precision)));
     }
 
     private static BydVehicleData currentVehicleData() {

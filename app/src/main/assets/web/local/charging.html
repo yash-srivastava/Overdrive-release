@@ -10,8 +10,8 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="theme-color" content="#007A62">
-    <script src="../shared/theme.js?v=14"></script>
-    <script src="../shared/app-shell.js?v=40"></script>
+    <script src="../shared/theme.js?v=15"></script>
+    <script src="../shared/app-shell.js?v=43"></script>
     <!--
       Bottom-tab manifest for Charging. Tabs apply to the LIST VIEW only;
       the DETAIL VIEW (#chargingDetail) is a sequential drill-in and ignores
@@ -27,7 +27,7 @@
             { id: 'settings', label: 'Settings', i18n: 'charge.tab_settings', svg: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>' }
         ];
     </script>
-    <script src="../shared/app-tabs.js?v=5"></script>
+    <script src="../shared/app-tabs.js?v=6"></script>
     <link rel="stylesheet" href="../shared/styles.css?v=39">
     <link rel="stylesheet" href="../shared/revamp.css?v=4">
     <style>
@@ -130,6 +130,8 @@
         .charge-period-seg > * + * { margin-left: 2px; }
         [dir="rtl"] .charge-period-seg > * + * { margin-left: 0; margin-right: 2px; }
         .ch-summary-actions { margin: 0 0 12px; }
+        #chargeSummaryActions { margin-left: 4px; }
+        [dir="rtl"] #chargeSummaryActions { margin-left: 0; margin-right: 4px; }
         .ch-copy-summary-btn { min-height: 44px; background: var(--well); color: var(--on-surface); }
         #chargeCustomTab { min-height: 44px; padding: 0 16px 0 12px; background: var(--well); color: var(--on-surface); }
         #chargeCustomTab svg { width: 18px; height: 18px; flex: 0 0 auto; color: var(--primary); }
@@ -1472,8 +1474,11 @@
 
                     <!-- Period summary (Sessions tab) -->
                     <div data-tab="sessions" id="chargeSummary">
-                        <div class="ch-summary-actions" id="chargeSummaryActions" style="display:none;">
-                            <button type="button" class="filter-tab ch-copy-summary-btn" id="copyLocationSummaryBtn" onclick="CHARGING.copyLocationSummary()" data-i18n="charge.copy_summary">Copy summary</button>
+                        <div class="ch-summary-actions">
+                            <button type="button" class="filter-tab ch-copy-summary-btn" onclick="CHARGING.exportCsv()" data-i18n="charge.export_csv">Export CSV</button>
+                            <span id="chargeSummaryActions" style="display:none;">
+                                <button type="button" class="filter-tab ch-copy-summary-btn" id="copyLocationSummaryBtn" onclick="CHARGING.copyLocationSummary()" data-i18n="charge.copy_summary">Copy summary</button>
+                            </span>
                         </div>
                         <div class="ch-stat-grid">
                             <div class="ch-stat ch-stat--sessions app-surface-card"><div class="ch-stat-head"><span class="ch-stat-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 12a4 4 0 0 1 4-4h3a4 4 0 0 1 0 8h-1"/><path d="M16 12a4 4 0 0 1-4 4H9a4 4 0 0 1 0-8h1"/></svg></span><div class="ch-stat-copy"><span data-i18n="charge.summary_sessions">Sessions</span><strong id="summarySessions">--</strong></div></div><small data-i18n="charge.summary_sessions_desc">Total charging sessions</small></div>
@@ -1823,11 +1828,11 @@
     <div class="sidebar-overlay" id="sidebarOverlay" onclick="toggleSidebar()"></div>
     <div id="toastContainer" class="toast-container"></div>
 
-    <script src="../shared/auth.js?v=19"></script>
-    <script src="../shared/core.js?v=33"></script>
+    <script src="../shared/auth.js?v=20"></script>
+    <script src="../shared/core.js?v=34"></script>
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/range-calendar.js?v=3"></script>
-    <script src="../shared/charging.js?v=61"></script>
+    <script src="../shared/charging.js?v=62-longcharge1"></script>
     <script>
         function toggleSidebar() {
             var sb = document.getElementById('sidebar');

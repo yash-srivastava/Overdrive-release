@@ -29,7 +29,7 @@ public class RecordingIdApiContractTest {
                 "path.startsWith(\"/api/events/\")");
         assertBefore(range, "path.startsWith(\"/video/id/\")",
                 "path.startsWith(\"/video/\")");
-        assertTrue(range.contains("streamVideoById(out, recordingId, rangeHeader, ifNoneMatchHeader);"));
+        assertTrue(range.contains("streamVideoById(out, recordingId, rangeHeader, ifNoneMatchHeader, playback);"));
         assertTrue(range.contains("streamVideo(out, filename, mediaRequestedPath(path), rangeHeader, ifNoneMatchHeader);"));
         assertTrue(source.contains("RecordingsIndex.getInstance().resolveById(recordingId)"));
         assertTrue(methodBody(source, "private static void serveThumbnailById")
@@ -67,8 +67,15 @@ public class RecordingIdApiContractTest {
         String source = readRepositoryFile(
                 "app/src/main/java/com/overdrive/app/server/RecordingsIndex.java");
         String mark = methodBody(source, "public synchronized boolean markWatched(");
-        assertBefore(mark, "save.executeUpdate()", "sync.execute(\"CHECKPOINT SYNC\")");
-        assertBefore(mark, "sync.execute(\"CHECKPOINT SYNC\")", "return Boolean.TRUE");
+        assertBefore(mark, "watchHistory.save(", "return Boolean.TRUE");
+        String history = readRepositoryFile(
+                "app/src/main/java/com/overdrive/app/server/RecordingsWatchHistory.java");
+        String save = methodBody(history, "void save(");
+        assertBefore(save, "merge(history,", "sync(history)");
+        assertBefore(save, "sync(history)", "merge(index,");
+        assertBefore(save, "merge(index,", "sync(index)");
+        assertTrue(methodBody(history, "private static void sync(")
+                .contains("st.execute(\"CHECKPOINT SYNC\")"));
     }
 
     @Test

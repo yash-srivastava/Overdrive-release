@@ -166,13 +166,9 @@ public final class RemoteKeyControl {
         }
     }
 
-    /**
-     * Whether this platform exposes the command path at all. Reflection only — resolves the
-     * manager and looks the method up; nothing is written and no command is sent.
-     */
-    public static boolean isAvailable(Context ctx) {
+    /** Whether the car has the local remote-key service at all, whether or not the owner switched it on. */
+    public static boolean hasLocalService(Context ctx) {
         if (ctx == null) return false;
-        if (!isEnabled()) return false;
         try {
             Object manager = ctx.getSystemService("auto");
             if (manager == null) return false;
@@ -181,6 +177,14 @@ public final class RemoteKeyControl {
         } catch (Throwable t) {
             return false;
         }
+    }
+
+    /**
+     * Whether this platform exposes the command path at all and the owner left it on. Reflection
+     * only — resolves the manager and looks the method up; nothing is written and no command is sent.
+     */
+    public static boolean isAvailable(Context ctx) {
+        return isEnabled() && hasLocalService(ctx);
     }
 
     private static boolean send(Context ctx, int code) {
@@ -255,7 +259,8 @@ public final class RemoteKeyControl {
         try {
             Object rc = setBuffer.invoke(manager, DEVICE_REMOTE_KEY, FID_REMOTE_KEY_COMMAND, frame);
             boolean accepted = rc instanceof Integer && ((Integer) rc).intValue() == 0;
-            logger.info("code=" + code + " rc=" + rc + " accepted=" + accepted);
+            logger.info("code=" + code + " rc=" + rc + " accepted=" + accepted + " format="
+                    + (frame.length == FRAME_TEMPLATE.length ? FRAME_FORMAT_FIXED : FRAME_FORMAT_DYNAMIC));
             if (!accepted) LAST_FAILURE.set("code=" + code + " rc=" + rc);
             return accepted;
         } catch (Throwable failure) {

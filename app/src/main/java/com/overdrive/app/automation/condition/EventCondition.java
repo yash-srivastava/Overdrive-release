@@ -78,6 +78,24 @@ public class EventCondition {
     }
 
     /**
+     * Whether this event may be used as a trigger. False for a condition that has no events
+     * of its own and is only read when conditions are evaluated (e.g. the live
+     * {@link AppWindowCondition}). Such an id is left out of the trigger picker and an
+     * automation using it as a trigger is rejected on load.
+     */
+    public boolean canTrigger() {
+        return true;
+    }
+
+    /**
+     * Whether this event may be used as a condition. False for a trigger that carries no
+     * state (e.g. a key press): it would never have a value to compare.
+     */
+    public boolean canCondition() {
+        return true;
+    }
+
+    /**
      * Create a JSON object with the fields required for the frontend to display
      *
      * @return JSON representation of this condition

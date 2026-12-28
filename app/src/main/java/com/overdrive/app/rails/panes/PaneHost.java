@@ -26,6 +26,7 @@ import com.overdrive.rails.panes.PaneSurface;
 import com.overdrive.rails.panes.PanesContract;
 import com.overdrive.rails.panes.TouchBatch;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ConcurrentHashMap;
@@ -96,6 +97,8 @@ public final class PaneHost {
     private int clientUid = -1;
     /** panefit: the attached launcher lays its panes' layers out by their fit (contract 2). */
     private boolean clientFits;
+    /** panesize: the attached launcher sends the owner's Size per app (contract 3). */
+    private boolean clientSizes;
     @Nullable private IBinder.DeathRecipient death;
     private long clientGoneAt;
     private int launcherTask = -1;
@@ -106,6 +109,9 @@ public final class PaneHost {
     private boolean watching;
     private long fastUntil;
     private int lastIme;
+    /** panehealth: BYD's camera view is up (its app in front on the head unit, or R), as the watchdog last saw it. */
+    private boolean viewUp;
+    private long viewSince;
 
     /** panezoom: Android's task-moved notices, while panes exist (host thread). */
     @Nullable private PaneTaskMoves moves;
@@ -132,6 +138,7 @@ public final class PaneHost {
             }
         };
         RailsExtensions.register(PanesContract.EXTENSION, binder);
+        handler.post(PaneDrawing::copies); // panecopy: known before the first pane needs it
         // lv2-optin: the diagnostics line runs only while there are panes (none without a launcher).
         logger.info("Panes up (injection " + (PaneInput.available() ? "in process" : "unavailable") + ")");
     }
@@ -174,7 +181,8 @@ public final class PaneHost {
             if (clientVersion < 1) return PanesContract.ERR_INCOMPATIBLE;
             int uid = Binder.getCallingUid();
             boolean fits = clientVersion >= PanesContract.VERSION_FIT;
-            return call(() -> attachClient(cb, uid, fits), PanesContract.ERR_UNAVAILABLE);
+            boolean sizes = clientVersion >= PanesContract.VERSION_SIZE;
+            return call(() -> attachClient(cb, uid, fits, sizes), PanesContract.ERR_UNAVAILABLE);
         }
 
         @Override
@@ -279,6 +287,11 @@ public final class PaneHost {
             if (!RailsExtensions.callerAllowed("panes.focusHome")) return;
             post(() -> {
                 if (task > 0) launcherTask = task;
+                // panecam: focusing the home's task brings it in front: never over BYD's camera view
+                if (cameraInFront(PaneTasks.roots())) {
+                    logger.info("Panes: the home's focus asked for with BYD's camera view in front; it stays in front");
+                    return;
+                }
                 PaneTasks.focusTask(task > 0 ? task : launcherTask);
                 watchSoon();
             });
@@ -319,6 +332,20 @@ public final class PaneHost {
                 if (p != null) p.setFit(packageName, mode);
             });
         }
+
+        @Override
+        public void setSize(int paneId, String packageName, int percent) {
+            if (!RailsExtensions.callerAllowed("panes.setSize")) return;
+            // panesize: a package name the launcher knows (OverDrive Map's included), and a Size the owner can choose
+            if (packageName == null || !new PaneApp(packageName, null).valid() || !PaneFit.sizeChoosable(percent)) {
+                return;
+            }
+            int uid = Binder.getCallingUid();
+            post(() -> {
+                Pane p = owned(paneId, uid);
+                if (p != null) p.setSize(packageName, percent);
+            });
+        }
     };
 
     private void post(Runnable r) {
@@ -349,11 +376,11 @@ public final class PaneHost {
 
     // ── Host thread ──────────────────────────────────────────────────────────────────────────────────────────────
 
-    private int attachClient(IPaneCallback cb, int uid, boolean fits) {
+    private int attachClient(IPaneCallback cb, int uid, boolean fits, boolean sizes) {
         IBinder b = cb.asBinder();
         IPaneCallback old = callback;
         if (old != null && old.asBinder() == b) {
-            fitClient(fits);
+            fitClient(fits, sizes);
             return PanesContract.OK;
         }
         dropClient();
@@ -367,16 +394,20 @@ public final class PaneHost {
         death = d;
         clientUid = uid;
         clientGoneAt = 0L;
-        fitClient(fits);
+        fitClient(fits, sizes);
         logger.info("Launcher attached to panes: uid " + uid + " (" + panes.size() + " pane(s) kept"
-                + (fits ? ", fits panes" : "") + ")");
+                + (fits ? ", fits panes" : "") + (sizes ? ", sizes apps" : "") + ")");
         return PanesContract.OK;
     }
 
-    /** panefit: the attached launcher does (or doesn't) lay layers out by their fit; every pane follows. Host thread. */
-    private void fitClient(boolean fits) {
+    /**
+     * panefit: the attached launcher does (or doesn't) lay layers out by their fit; panesize: and sends the owner's
+     * Size per app. Every pane follows. Host thread.
+     */
+    private void fitClient(boolean fits, boolean sizes) {
         clientFits = fits;
-        for (int i = 0; i < panes.size(); i++) panes.valueAt(i).setFitAware(fits);
+        clientSizes = sizes;
+        for (int i = 0; i < panes.size(); i++) panes.valueAt(i).setAware(fits, sizes);
     }
 
     private void dropClient() {
@@ -438,7 +469,7 @@ public final class PaneHost {
         Context ctx = shell();
         if (ctx == null) return PanesContract.ERR_UNAVAILABLE;
         Pane p = new Pane(nextId++, spec, uid, handler, ctx, this);
-        p.setFitAware(clientFits); // panefit
+        p.setAware(clientFits, clientSizes); // panefit, panesize
         panes.put(p.id, p);
         if (!p.create(spec)) {
             panes.remove(p.id);
@@ -746,11 +777,31 @@ public final class PaneHost {
         }
     }
 
+    /**
+     * panecopy: the outputs that apps draw straight into, for the watch over the screen ({@link PaneDrawing}). Also the
+     * moment a display is given one: a screen that stops takes this thread along at its next call to Android.
+     */
+    void tellDrawing() {
+        List<PaneLayers.Output> straight = new ArrayList<>();
+        for (int i = 0; !ended && i < panes.size(); i++) {
+            PaneLayers.Output o = panes.valueAt(i).drawsStraight();
+            if (o != null) straight.add(o);
+        }
+        PaneDrawing.drawsStraight(straight, () -> handler.post(this::renewStraight));
+    }
+
+    /** panecopy: the screen stopped on outputs drawn into straight, and was let go: the panes get copied ones. */
+    private void renewStraight() {
+        for (int i = 0; i < panes.size(); i++) panes.valueAt(i).renewStraight();
+    }
+
     private final Runnable watch = new Runnable() {
         @Override
         public void run() {
             if (ended || panes.size() == 0) {
                 watching = false;
+                tellDrawing(); // panecopy
+                viewUp = false; // panehealth: the next pane hears the view from its first look
                 return;
             }
             long now = SystemClock.uptimeMillis();
@@ -759,6 +810,8 @@ public final class PaneHost {
             boolean paneFocused = isPaneDisplay(focused);
             int ime = paneFocused ? Math.max(0, PaneTasks.imeHeight()) : 0;
             for (int i = 0; i < panes.size(); i++) panes.valueAt(i).watch(roots, focused, ime, now);
+            tellDrawing(); // panecopy
+            followView(roots, now); // panehealth
             fidelity(now);
             park(now);
             // While a pane has the IME (or something just changed), look often.
@@ -767,6 +820,62 @@ public final class PaneHost {
             handler.postDelayed(this, next);
         }
     };
+
+    /**
+     * panehealth: BYD's camera view (R, the 360 view; CameraApps: com.byd.avc, DiLink 5's com.byd.avm) in front on the
+     * head unit, as the task list the watchdog reads anyway shows it, or R as reverse priority hears it (a view that is
+     * no task): when it closes, every pane that shows looks at what it draws and asks a held start at once, a pane apart
+     * ({@link #VIEW_CLOSED_GAP_MS}). The hidden ones look when they show. Nothing runs for it between the watchdog's
+     * looks. Host thread.
+     */
+    private void followView(@Nullable List<PaneTasks.Root> roots, long now) {
+        boolean front = viewUp; // the last look's, while the task list can't be read
+        if (roots != null) {
+            PaneTasks.Root f = PaneTasks.rawFront(roots, android.view.Display.DEFAULT_DISPLAY);
+            front = f != null && f.top != null
+                    && com.overdrive.app.priority.ReversePriority.isCameraApp(f.top.getPackageName());
+        }
+        boolean up = front || com.overdrive.app.priority.ReversePriority.reverse();
+        if (up == viewUp) return;
+        viewUp = up;
+        if (up) {
+            viewSince = now;
+            int shown = 0;
+            for (int i = 0; i < panes.size(); i++) {
+                Pane p = panes.valueAt(i);
+                if (p.shown) shown++;
+                else p.viewWhileHidden = true;
+            }
+            logger.info("Panes: BYD's camera view up (" + panes.size() + " pane(s), " + shown + " shown)");
+            return;
+        }
+        long ms = now - viewSince;
+        int n = 0;
+        for (int i = 0; i < panes.size(); i++) {
+            Pane p = panes.valueAt(i);
+            if (!p.shown) continue;
+            handler.postDelayed(() -> {
+                if (p.alive()) p.onViewClosed(ms);
+            }, n++ * VIEW_CLOSED_GAP_MS);
+        }
+        logger.info("Panes: BYD's camera view closed after " + ms / 1000 + " s; " + n + " shown pane(s) look at what"
+                + " they draw");
+        watchSoon();
+    }
+
+    /** panecam: BYD's camera view ({@link com.overdrive.rails.CameraApps}) is the head unit's front task. */
+    private static boolean cameraInFront(@Nullable List<PaneTasks.Root> roots) {
+        PaneTasks.Root f = PaneTasks.rawFront(roots, android.view.Display.DEFAULT_DISPLAY);
+        return f != null && f.top != null && com.overdrive.rails.CameraApps.isCameraApp(f.top.getPackageName());
+    }
+
+    /** panehealth: shown panes look one after another this far apart as BYD's camera view closes. */
+    private static final long VIEW_CLOSED_GAP_MS = 250L;
+
+    /** panehealth: BYD's camera view is up, as the watchdog last saw it. Host thread. */
+    boolean cameraViewUp() {
+        return viewUp;
+    }
 
     private void fidelity(long now) {
         if (now - thermalAt >= THERMAL_MS) {
@@ -792,20 +901,17 @@ public final class PaneHost {
     }
 
     /**
-     * Hidden panes stop rendering after a while; the owner's recording and the SoC's heat shorten the while, except for
-     * OverDrive Map told it is hidden, which draws nothing meanwhile ({@link PaneMap#parkAfterMs}).
+     * Hidden panes stop rendering after two minutes, after one second only when the SoC is hot while recording. The
+     * launcher's own level (Reduce motion, its recording look) shapes its drawing, never how long a pane app stays
+     * ready, so it isn't read here. OverDrive Map told it is hidden draws nothing meanwhile and never parks
+     * ({@link PaneMap#parkAfterMs}).
      */
     private void park(long now) {
-        int level = fidelity();
+        int level = coreFidelity;
         for (int i = 0; i < panes.size(); i++) {
             Pane p = panes.valueAt(i);
             if (!p.shown && !p.parked() && now - p.hiddenSince >= PaneMap.parkAfterMs(level, p.mapQuiet())) p.park();
         }
-    }
-
-    /** FidelityGate's level now: core's and the launcher's, whichever is lower. Host thread. */
-    int fidelity() {
-        return Math.max(coreFidelity, launcherFidelity);
     }
 
     /** odmap: tells OverDrive Map on pane display {@code displayId} whether it shows. False when it wasn't sent. */

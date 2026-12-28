@@ -48,7 +48,7 @@ public class DiLink5AssistOffStatusTest {
                 assertTrue(key + "." + field, c.has(field));
             }
         }
-        // DMS has no readback, so its entry carries no before/after at all.
+        // DMS reads back three switches, carried in its detail, so its entry has no before/after.
         JSONObject dms = controls.getJSONObject("dms");
         assertTrue(dms.has("state"));
         assertTrue(dms.has("attempts"));
@@ -100,19 +100,20 @@ public class DiLink5AssistOffStatusTest {
     }
 
     @Test
-    public void dmsCanNeverBeReportedVerifiedOrApplied() {
+    public void dmsCanNeverBeReportedApplied() {
         DiLink5AssistOffStatus status = new DiLink5AssistOffStatus(
                 1L, 1L, "ACC ON", "sealion7", 0L, new DiLink5AssistOffProfile(false, false, false, true));
-        for (State forbidden : new State[] {State.VERIFIED, State.APPLIED}) {
-            try {
-                status.update(Control.DMS, forbidden, 1, 1L, NA, NA, "x");
-                fail("DMS accepted " + forbidden);
-            } catch (IllegalArgumentException expected) {
-                assertEquals(State.PENDING, status.stateOf(Control.DMS));
-            }
+        try {
+            status.update(Control.DMS, State.APPLIED, 1, 1L, NA, NA, "x");
+            fail("DMS accepted applied");
+        } catch (IllegalArgumentException expected) {
+            assertEquals(State.PENDING, status.stateOf(Control.DMS));
         }
         status.update(Control.DMS, State.REQUEST_SENT, 1, 1L, NA, NA, "sent");
         assertEquals(State.REQUEST_SENT, status.stateOf(Control.DMS));
+        // Verified only from the settings callback readback, carried in the detail.
+        status.update(Control.DMS, State.VERIFIED, 1, 1L, NA, NA, "readback confirmed off");
+        assertEquals(State.VERIFIED, status.stateOf(Control.DMS));
         // The other controls may of course be verified.
         status.update(Control.CPD, State.VERIFIED, 1, 1L, 1, 2, "ok");
     }

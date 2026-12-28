@@ -30,7 +30,7 @@ public class DiLink5AssistOffControlsTest {
         DiLink5AssistOffControls.Spec elka = DiLink5AssistOffControls.spec(Control.ELKA);
         assertEquals("setEmergencyLaneAssistanceState", elka.setter);
         assertEquals("getEmergencyLaneAssistance32FState", elka.getter);
-        assertNull(elka.fallbackGetter);
+        assertEquals("getEmergencyLaneAssistance2F0State", elka.fallbackGetter);
         assertEquals(1, elka.offWriteValue);
         assertEquals(0, elka.offReadback);
 

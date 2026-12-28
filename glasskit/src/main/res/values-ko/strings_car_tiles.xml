@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="glass_card_car_value">차량 값</string>
+    <string name="glass_card_car_control">차량 제어</string>
+    <string name="ct_hold_to_confirm">길게 눌러 확인</string>
+    <string name="ct_locked">모드에 의해 잠김</string>
+    <string name="ct_needs_newer">최신 버전의 OverDrive가 필요합니다</string>
+    <string name="ct_not_known">아직 알 수 없음</string>
+    <string name="ct_at_limit">한계에 도달함</string>
+    <string name="ct_tap_to">탭하여 %1$s</string>
+</resources>

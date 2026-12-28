@@ -175,7 +175,7 @@ public class ProximitySafeZonePolicyTest {
                 new ProximitySafeZonePolicy.Zone("home", "Bad", 91, 77, 100),
                 new ProximitySafeZonePolicy.Zone("home", "Bad", 12, 181, 100),
                 new ProximitySafeZonePolicy.Zone("home", "Bad", 12, 77, 14),
-                new ProximitySafeZonePolicy.Zone("home", "Bad", 12, 77, 501)}) {
+                new ProximitySafeZonePolicy.Zone("home", "Bad", 12, 77, 5001)}) {
             assertEquals("safe_zone_invalid", ProximitySafeZonePolicy.evaluate(
                     true, true, true, Collections.singletonList("home"), Collections.singletonList(invalid), OUTSIDE).reason);
         }

@@ -35,6 +35,7 @@ import java.util.Properties;
  *     "pairPin":         "",                // 6-digit, short-lived
  *     "pairPinExpiry":   0,                 // ms epoch
  *     "videoUploads":    false,
+ *     "splitLargeVideos": false,
  *     "autoStartAccOff": false,
  *     "criticalAlerts":  true,
  *     "connectivity":    false,
@@ -66,6 +67,7 @@ public final class UnifiedTelegramConfig {
     public static final String K_PAIR_PIN         = "pairPin";
     public static final String K_PAIR_PIN_EXPIRY  = "pairPinExpiry";
     public static final String K_VIDEO_UPLOADS    = "videoUploads";
+    public static final String K_SPLIT_LARGE_VIDEOS = "splitLargeVideos";
     public static final String K_AUTO_START       = "autoStartAccOff";
     // Cross-UID mirror of the app-side "Telegram daemon enabled" switch on the
     // Daemons screen. PreferencesManager lives in app-private storage (UID
@@ -230,6 +232,11 @@ public final class UnifiedTelegramConfig {
 
     public static boolean isVideoUploads() {
         return load().optBoolean(K_VIDEO_UPLOADS, false);
+    }
+
+    /** Split clips over Telegram's upload ceiling into sequential parts. Default off. */
+    public static boolean isSplitLargeVideos() {
+        return load().optBoolean(K_SPLIT_LARGE_VIDEOS, false);
     }
 
     public static boolean isAutoStartAccOff() {

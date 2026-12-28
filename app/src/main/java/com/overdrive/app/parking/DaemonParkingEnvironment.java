@@ -130,7 +130,7 @@ public final class DaemonParkingEnvironment implements ParkingEnvironment {
     public String currentSafeZoneName() {
         try {
             SafeLocationManager m = SafeLocationManager.getInstance();
-            return m.isInSafeZone() ? m.getCurrentZoneName() : null;
+            return m.isInSafeZone() ? m.getCurrentPlaceName() : null;
         } catch (Throwable t) {
             return null;
         }
@@ -206,6 +206,16 @@ public final class DaemonParkingEnvironment implements ParkingEnvironment {
     @Override
     public boolean isCharging() {
         try { return ChargingDetector.getInstance().isCharging(); } catch (Throwable t) { return false; }
+    }
+
+    @Override
+    public boolean chargedSince(long sinceMs) {
+        if (isCharging()) return true;
+        try {
+            return com.overdrive.app.monitor.SocHistoryDatabase.getInstance().hasChargingSampleSince(sinceMs);
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     @Override

@@ -3,11 +3,16 @@ package com.overdrive.app.navmap.glass
 import android.graphics.Color
 import com.overdrive.app.overlay.glass.GlassColor
 import com.overdrive.app.overlay.glass.GlassTheme
+import com.overdrive.app.overlay.glass.GlassThemeSpec
 
-/** Map overlay colours for one theme, derived from [GlassTheme] (dev/roadsense-map/03-GLASS-UI.md §Colours). */
-class MapGlassPalette private constructor(val night: Boolean, navigator: Boolean = false) {
+/**
+ * Map overlay colours for one theme, derived from [GlassTheme] (dev/roadsense-map/03-GLASS-UI.md §Colours): the reference
+ * looks, or a head-unit map's in the launcher's look and accent ([theme]). The route always takes the theme's accent;
+ * slow and jam step out of its way ([TrafficColours]).
+ */
+class MapGlassPalette private constructor(val theme: GlassTheme, navigator: Boolean = false) {
 
-    val theme: GlassTheme = GlassTheme.of(night)
+    val night: Boolean = theme.night
 
     /** Rim, body, core and glow of one ribbon (route or a congestion level). */
     class Ribbon(val rim: Int, val body: Int, val core: Int, val glow: Int)
@@ -22,17 +27,19 @@ class MapGlassPalette private constructor(val night: Boolean, navigator: Boolean
         core = if (night) GlassColor.lighten(theme.accent, 0.45f) else theme.glowAccent,
         glow = theme.glowAccent
     )
+    /** Slow and jam for this route ([TrafficColours]): today's orange and red unless the accent sits on them. */
+    val traffic: TrafficColours = TrafficColours.of(route.body, night)
     val slow = Ribbon(
-        rim = if (night) GlassColor.darken(theme.glowWarn, 0.5f) else GlassColor.darken(theme.warn, 0.2f),
-        body = theme.glowWarn,
-        core = if (night) theme.warn else GlassColor.lighten(theme.glowWarn, 0.35f),
-        glow = theme.glowWarn
+        rim = if (night) GlassColor.darken(traffic.slowGlow, 0.5f) else GlassColor.darken(traffic.slowTone, 0.2f),
+        body = traffic.slowGlow,
+        core = if (night) traffic.slowTone else GlassColor.lighten(traffic.slowGlow, 0.35f),
+        glow = traffic.slowGlow
     )
     val jam = Ribbon(
-        rim = if (night) GlassColor.darken(theme.glowDanger, 0.5f) else GlassColor.darken(theme.danger, 0.2f),
-        body = theme.glowDanger,
-        core = if (night) theme.danger else GlassColor.lighten(theme.glowDanger, 0.38f),
-        glow = theme.glowDanger
+        rim = if (night) GlassColor.darken(traffic.jamGlow, 0.5f) else GlassColor.darken(traffic.jamTone, 0.2f),
+        body = traffic.jamGlow,
+        core = if (night) traffic.jamTone else GlassColor.lighten(traffic.jamGlow, 0.38f),
+        glow = traffic.jamGlow
     )
     /** Alternative routes in the route preview: a quiet neutral ribbon. */
     val alternate = Ribbon(
@@ -58,10 +65,44 @@ class MapGlassPalette private constructor(val night: Boolean, navigator: Boolean
     val arrowShadowOpacity = if (night) 0.60f else 0.34f
 
     companion object {
-        private val NIGHT = MapGlassPalette(true)
-        private val DAY = MapGlassPalette(false)
+        private val NIGHT = MapGlassPalette(GlassTheme.NIGHT)
+        private val DAY = MapGlassPalette(GlassTheme.DAY)
         fun of(night: Boolean): MapGlassPalette = if (night) NIGHT else DAY
-        fun navigator(night: Boolean) = MapGlassPalette(night, navigator = true)
+        fun navigator(night: Boolean) = MapGlassPalette(GlassTheme.of(night), navigator = true)
+
+        /**
+         * The palette for [theme]: the reference ones for the reference looks, else one made once per theme and kept
+         * while in use (the launcher's day and night, Pace's bands, an accent switched back and forth).
+         */
+        fun of(theme: GlassTheme): MapGlassPalette {
+            if (theme === GlassTheme.NIGHT) return NIGHT
+            if (theme === GlassTheme.DAY) return DAY
+            synchronized(made) {
+                for (p in made) if (p.theme === theme) return p
+                val p = MapGlassPalette(theme)
+                if (made.size >= MADE_MAX) made.removeAt(0)
+                made.add(p)
+                return p
+            }
+        }
+
+        private val made = ArrayList<MapGlassPalette>(MADE_MAX)
+        private const val MADE_MAX = 6
+
+        /**
+         * The glass a head-unit map draws in for its [night]: the launcher's look and accent ([launcher], from
+         * HomeFront.launcherTheme), or the reference look when the launcher says none. Glass Day is the launcher's day
+         * look; on a night map (its own Dark pin, the app's night) it is Glass, with the launcher's accent made to read
+         * there, so the glass always matches the basemap's day or night.
+         */
+        @JvmStatic
+        fun theme(night: Boolean, launcher: GlassThemeSpec?): GlassTheme {
+            if (launcher == null) return GlassTheme.of(night)
+            val spec = if (night && launcher.look == GlassThemeSpec.Look.GLASS_DAY) {
+                GlassThemeSpec(GlassThemeSpec.Look.GLASS, launcher.accent, launcher.style, launcher.transparency, launcher.blur)
+            } else launcher
+            return GlassTheme.of(night, spec)
+        }
 
         /** "#RRGGBB" for paint properties set from a colour string. */
         fun hex(c: Int): String = String.format("#%06X", c and 0xFFFFFF)

@@ -96,6 +96,51 @@ public class BydDriveModeEncodingTest {
     }
 
     @Test
+    public void standaloneHandsOffOnlyTheNormalEcoReadingItCanNeverResolve() {
+        // Operation 1 with no target-mode reading: Normal and Eco look the same here.
+        assertEquals(true, BydModeCommand.readbackCannotTell(1, 1, -1, 1));
+        assertEquals(true, BydModeCommand.readbackCannotTell(1, 1, 0, 2));
+        assertEquals(true, BydModeCommand.readbackCannotTell(1, 65535, -1, 2));
+        // A target-mode reading still resolves it, even if it lags the write: keep polling.
+        assertEquals(false, BydModeCommand.readbackCannotTell(1, 1, 3, 2));
+        assertEquals(false, BydModeCommand.readbackCannotTell(1, 1, 1, 1));
+        // The old mode is still showing, or the request is not Normal/Eco.
+        assertEquals(false, BydModeCommand.readbackCannotTell(2, 1, -1, 2));
+        assertEquals(false, BydModeCommand.readbackCannotTell(1, 2, -1, 2));
+        assertEquals(false, BydModeCommand.readbackCannotTell(1, 1, -1, 3));
+        assertEquals(false, BydModeCommand.readbackCannotTell(-1, -1, -1, 1));
+    }
+
+    @Test
+    public void standaloneWaitsBrieflyAfterTheWriteBeforeHandingOff() {
+        long settle = BydModeCommand.HAND_OFF_AFTER_MS;
+        assertEquals(false, BydModeCommand.handOffReadback(1, 1, -1, 1, 0L));
+        assertEquals(false, BydModeCommand.handOffReadback(1, 1, -1, 1, settle - 1));
+        assertEquals(true, BydModeCommand.handOffReadback(1, 1, -1, 1, settle));
+        assertEquals(false, BydModeCommand.handOffReadback(2, 1, -1, 2, 1_000L));
+    }
+
+    @Test
+    public void standaloneExitCodesMatchTheBridgeClassification() {
+        assertEquals("ok", BydModeCommand.resultName(BydModeCommand.EXIT_APPLIED));
+        assertEquals("failed", BydModeCommand.resultName(BydModeCommand.EXIT_FAILED));
+        assertEquals("unverified", BydModeCommand.resultName(BydModeCommand.EXIT_UNVERIFIED));
+        assertEquals(VehicleActuatorBridge.LaunchOutcome.SUCCESS,
+                VehicleActuatorBridge.classifyLaunchExit(BydModeCommand.EXIT_APPLIED, "", true));
+        assertEquals(VehicleActuatorBridge.LaunchOutcome.FAILURE,
+                VehicleActuatorBridge.classifyLaunchExit(BydModeCommand.EXIT_FAILED, "", true));
+        assertEquals(VehicleActuatorBridge.LaunchOutcome.UNVERIFIED,
+                VehicleActuatorBridge.classifyLaunchExit(BydModeCommand.EXIT_UNVERIFIED, "", true));
+        // `am` launches keep their rules: exit 3 is a failure and "Error" output fails a zero exit.
+        assertEquals(VehicleActuatorBridge.LaunchOutcome.FAILURE,
+                VehicleActuatorBridge.classifyLaunchExit(3, "", false));
+        assertEquals(VehicleActuatorBridge.LaunchOutcome.FAILURE,
+                VehicleActuatorBridge.classifyLaunchExit(0, "Error: bad component", false));
+        assertEquals(VehicleActuatorBridge.LaunchOutcome.SUCCESS,
+                VehicleActuatorBridge.classifyLaunchExit(0, "Starting service", false));
+    }
+
+    @Test
     public void latestBaseReportHasPriorityExceptForConfirmedSnow() {
         assertEquals(1, BydDataCollector.resolveDriveMode(2, 1, 2));
         assertEquals(2, BydDataCollector.resolveDriveMode(1, 2, 3));

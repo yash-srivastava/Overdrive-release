@@ -46,14 +46,14 @@ public final class Byd100fParkedWindow {
     public static final int ENDED = 2;
     public static final int EDGE_UNKNOWN = 3;
     /**
-     * The owner's test switch {@link Byd100fParkedSentryGate#KEY_NO_TIME_LIMIT} lifts the 4-min
-     * cap: parked, opt-in on, the camera may stay open past {@link #WINDOW_MS}. Never closes.
+     * No 4-min cap: parked, opt-in on, the camera may stay open past {@link #WINDOW_MS}. Never
+     * closes. Since the #1911 field test this is what the live opt-in gets.
      */
     public static final int LIFTED = 4;
 
-    /** Logged once per parked cycle when the test switch lifts the cap. */
+    /** Logged once per parked cycle when the opt-in runs without the cap. */
     public static final String NO_LIMIT_LOG =
-            "BYD100F parked test: 4-minute limit lifted (#1911)";
+            "BYD100F parked Sentry: no time limit, MCU keep-awake only (#1911)";
 
     private Byd100fParkedWindow() {
     }
@@ -76,10 +76,10 @@ public final class Byd100fParkedWindow {
     /**
      * {@link #decision(boolean, Boolean, boolean, long, long)} with the owner's test switch.
      *
-     * @param noTimeLimit the test switch {@link Byd100fParkedSentryGate#KEY_NO_TIME_LIMIT} is
-     *     on: where the cap would apply the result is {@link #LIFTED} (no 4-min cap, and no
-     *     fail-closed for an unknown switch-off time, as there is no window to time). Ignored
-     *     when the cap does not apply (ACC ON or unknown, opt-in off, other head units).
+     * @param noTimeLimit no 4-min cap (the live opt-in since #1911): where the cap would apply
+     *     the result is {@link #LIFTED} (no fail-closed for an unknown switch-off time either, as
+     *     there is no window to time). Ignored when the cap does not apply (ACC ON or unknown,
+     *     opt-in off, other head units).
      */
     public static int decision(boolean applies, Boolean accOffHint, boolean optIn,
             boolean noTimeLimit, long offEdgeMs, long nowMs) {

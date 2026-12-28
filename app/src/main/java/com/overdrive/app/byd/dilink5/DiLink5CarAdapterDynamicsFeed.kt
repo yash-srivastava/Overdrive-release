@@ -143,6 +143,8 @@ object DiLink5CarAdapterDynamicsFeed {
             )
             managerType.getMethod("setOnManagerConnChangedListener", listenerType)
                 .invoke(manager, listener)
+            // After our listener is in, never before: the manager's list must not grow while it announces.
+            DiLink5SdkLink.prepare(app)
             if (managerType.getMethod("isServiceBound").invoke(manager) == true) {
                 onBinderState(true)
             } else {

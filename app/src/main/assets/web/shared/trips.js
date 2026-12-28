@@ -1434,6 +1434,39 @@ const TRIPS = {
         this.loadSummaryRange(this.rangeFromMs, this.rangeToMs);
     },
 
+    // Download finished trips for the selected period as CSV, mirroring the
+    // charging Sessions export. The app WebView drops downloads, so the
+    // native bridge saves into Download/OverDrive/ when present (same as
+    // the per-trip export).
+    exportCsv() {
+        let path = '/api/safekeep/export/trips.csv?';
+        if (this.rangeFromMs != null) {
+            path += 'from=' + this.rangeFromMs;
+            if (this.rangeToMs != null) path += '&to=' + this.rangeToMs;
+        } else {
+            path += 'days=' + (this.currentDays || 7);
+        }
+        const tr = (k, fb, vars) => {
+            if (window.BYD && BYD.i18n && BYD.i18n.t) {
+                const v = BYD.i18n.t(k, vars);
+                if (v && v !== k) return v;
+            }
+            return fb;
+        };
+        if (window.AndroidBridge && typeof AndroidBridge.downloadToFile === 'function') {
+            setTimeout(function () {
+                let saved = '';
+                try { saved = AndroidBridge.downloadToFile('http://127.0.0.1:8080' + path, 'trips.csv'); } catch (e) { saved = ''; }
+                if (window.BYD && BYD.utils && BYD.utils.toast) {
+                    if (saved) BYD.utils.toast(tr('trip.detail.export_saved', 'Saved to ' + saved, { path: saved }), 'success');
+                    else BYD.utils.toast(tr('trip.detail.export_failed', 'Could not save the file'), 'error');
+                }
+            }, 0);
+            return;
+        }
+        window.location.href = path;
+    },
+
     // Fetch one page of the active custom range. New servers use the stable
     // cursor; offset remains in the request so an older daemon can still page.
     async loadTripsBetween(fromMs, toMs, offset, cursor) {
@@ -2205,7 +2238,7 @@ const TRIPS = {
         // or scored from an empty dynamics stream) shows a neutral glyph instead
         // of a misleading red 0.
         const noScoreTitle = this.esc(recovered
-            ? tRC('trip.recovered.badge_title', 'Recovered from telemetry — no driving score available')
+            ? tRC('trip.recovered.badge_title', 'Recovered from saved trip data — no driving score available')
             : tRC('trip.no_score_badge_title', 'Driving score unavailable for this trip'));
         const scoreTitle = this.esc(this._labelValue(tRC('trip.card.driver_score', 'Driver Score'), avgScore));
         const scoreBadge = noScore
@@ -4273,7 +4306,7 @@ const TRIPS = {
         const note = document.getElementById('detailRecoveredNote');
         if (note) {
             note.textContent = recovered
-                ? tRC('trip.recovered.detail_note', 'Recovered from telemetry. Distance, speed and elevation are reconstructed from GPS; battery, energy, cost and driving scores were not recorded for this trip.')
+                ? tRC('trip.recovered.detail_note', 'Recovered from saved trip data. Distance, speed and elevation are reconstructed from GPS; battery, energy, cost and driving scores were not recorded for this trip.')
                 : tRC('trip.partial.detail_note', 'This trip was closed by recovery after a restart. Distance, speed, route and driving scores are available; end-of-trip battery, energy and cost were not recorded.');
         }
         // "Compute driving scores" — only when the row has telemetry on disk
@@ -4313,7 +4346,7 @@ const TRIPS = {
         if (window.BYD && BYD.utils && BYD.utils.toast) {
             BYD.utils.toast(data
                 ? tRC('trip.partial.rescore_done', 'Driving scores computed for this trip.')
-                : tRC('trip.partial.rescore_failed', "Couldn't compute scores — not enough telemetry for this trip."),
+                : tRC('trip.partial.rescore_failed', "Couldn't compute scores — this trip doesn't have enough saved data."),
                 data ? 'success' : 'error');
         }
         if (data) {

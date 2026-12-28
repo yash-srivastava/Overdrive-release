@@ -141,7 +141,7 @@
                 '<b data-i18n="backup.trips_opt_title">Include trip history</b>' +
                 '<span data-i18n="backup.trips_opt_desc">' +
                   escapeHtml(t('backup.trips_opt_desc',
-                    'Adds your trip stats (distance, energy, cost, scores, start/end locations) to the export. Detailed per-trip telemetry is not included. The file will contain your location history — keep it private.')) +
+                    'Adds your trip stats (distance, energy, cost, scores, start/end locations) to the export. Detailed route and chart data for each trip is not included. The file will contain your location history — keep it private.')) +
                 '</span>' +
               '</span>' +
             '</label>' +

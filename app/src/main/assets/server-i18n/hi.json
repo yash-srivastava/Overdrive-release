@@ -170,9 +170,9 @@
     "deterrent_triggered": "निवारक सक्रिय: {0}",
     "deterrent_screen": "स्क्रीन",
     "deterrent_cloud": "क्लाउड",
-    "recording_caption": " रिकॉर्डिंग ({0}) - {1}s",
-    "recording_caption_no_label": " रिकॉर्डिंग - {0}s",
-    "proximity_alert": " निकटता अलर्ट समय: {0} ट्रिगर: {1} ({2}) रिकॉर्डिंग शुरू...",
+    "recording_caption": "📹 रिकॉर्डिंग ({0}) - {1}s",
+    "recording_caption_no_label": "📹 रिकॉर्डिंग - {0}s",
+    "proximity_alert": "🚨 *निकटता अलर्ट*\nसमय: {0}\nट्रिगर: {1} ({2})\nरिकॉर्डिंग शुरू हुई…",
     "recording_label": {
       "person": "व्यक्ति",
       "bike": "साइकिल",
@@ -255,7 +255,7 @@
       "error": "⚠️ त्रुटि: {0}"
     },
     "help": {
-      "text": "📖 *कमांड*\n_OverDrive {0}_\n\n*निगरानी*\n`/start` - निगरानी शुरू करें\n`/stop` - निगरानी रोकें\n`/status` - सिस्टम स्टेटस\n\n*घटनाएँ*\n`/events [घंटे] [पेज]` - रिकॉर्डिंग सूची\n`/download <फ़ाइल>` - वीडियो डाउनलोड करें\n\n*Daemons*\n`/daemons` - सभी daemon सूची\n`/daemon <नाम> start|stop`\n\n*सिस्टम*\n`/url` - टनल URL\n`/update` - ऐप अपडेट जाँचें\n`/backup` - सेटिंग्स बैकअप एक्सपोर्ट करें\n`/backup trips` - ट्रिप इतिहास सहित बैकअप\n`/help` - यह संदेश"
+      "text": "📖 *कमांड*\n_OverDrive {0}_\n\n*निगरानी*\n`/start` - निगरानी शुरू करें\n`/stop` - निगरानी रोकें\n`/status` - सिस्टम स्टेटस\n\n*घटनाएँ*\n`/events [घंटे] [पेज]` - रिकॉर्डिंग सूची\n`/download <फ़ाइल>` - वीडियो डाउनलोड करें\n\n*Daemons*\n`/daemons` - सभी daemon सूची\n`/daemon <नाम> start|stop`\n\n*सर्विस मोड*\n`/service status|on [days]|off` - सर्विस विज़िट\n\n*सिस्टम*\n`/url` - टनल URL\n`/update` - ऐप अपडेट जाँचें\n`/backup` - सेटिंग्स बैकअप एक्सपोर्ट करें\n`/backup trips` - ट्रिप इतिहास सहित बैकअप\n`/where` - गाड़ी कहाँ खड़ी की?\n`/help` - यह संदेश"
     },
     "surveillance": {
       "started": "✅ निगरानी शुरू हुई",

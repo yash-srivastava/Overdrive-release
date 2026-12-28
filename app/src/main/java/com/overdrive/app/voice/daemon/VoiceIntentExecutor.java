@@ -7,6 +7,7 @@ import com.overdrive.app.byd.routing.VehicleCommandRouter;
 import com.overdrive.app.byd.routing.VehicleCommandRouter.CommandResult;
 import com.overdrive.app.byd.routing.VehicleCommandRouter.Outcome;
 import com.overdrive.app.byd.routing.VehicleCommandRouter.VehicleCommand;
+import com.overdrive.app.genai.FeatureVoice;
 import com.overdrive.app.genai.GenAiRoutineLearner;
 import com.overdrive.app.logging.DaemonLogger;
 import com.overdrive.app.recording.ManualClipService;
@@ -51,6 +52,14 @@ public final class VoiceIntentExecutor {
             "For safety, use Vehicle Control for that. It needs Face ID or fingerprint.";
     static final String STEP_UP_REFUSAL_CAR =
             "For safety, use Vehicle Control on the car screen for that.";
+    /** Said at once when the car has no way to be switched off by the app, so nobody is asked to confirm it. */
+    static final String POWER_OFF_UNAVAILABLE =
+            "This car does not let OverDrive switch it off. Use the car's own power button. "
+                    + "Do not offer to try again.";
+    /** A cloud lookup that failed is not proof the car cannot be switched off, so it is not told as one. */
+    static final String POWER_OFF_NOT_REACHED =
+            "BYD's servers could not be reached to switch the car off, so it is still on. "
+                    + "The driver can try again in a moment.";
     /** What a command the on-car policy refuses answers ({@link com.overdrive.app.policy.OnCarPolicy}). */
     static final String VETOED_TEXT = "That isn't available on the car right now.";
     // Seats a person may name that the car has no voice control for (the matcher reports "rear").
@@ -62,7 +71,7 @@ public final class VoiceIntentExecutor {
     /** Intents beyond the local catalog's: media, navigation, phone and the rest of the car (I21). */
     static final Set<String> EXTENDED = new HashSet<>(Arrays.asList(
             "media.pause", "media.play", "media.next", "media.previous", "media.search",
-            "volume.step", "volume.set", "nav.go", "phone.call",
+            "volume.step", "volume.set", "nav.go", "phone.call", "app.open",
             "vehicle.lock", "vehicle.unlock", "vehicle.power_off", "trunk.open", "trunk.close",
             "windows.open_all", "window.set", "windows.rain_close", "sunroof", "child_lock",
             "mirrors.fold", "lights.headlights", "lights.drl", "lights.hazard", "lights.reading",
@@ -95,6 +104,8 @@ public final class VoiceIntentExecutor {
         String message = "";
         /** The slot a refused call left out, so the hands-free model fills it instead of giving up. */
         String missing;
+        /** A one-time confirm token for a far place the driver must confirm, else null. */
+        String confirmToken;
 
         /** Runs one router command; returns true on SUCCESS. */
         boolean run(VehicleCommand cmd) {
@@ -155,6 +166,9 @@ public final class VoiceIntentExecutor {
             response = response(false, FAILED, tierOf(intent), new JSONArray(),
                     "The command could not be completed.");
         }
+        if (request != null && "genai".equals(request.optString("source", ""))) {
+            VoiceConfirmations.waitForDriver(response.optString("confirmToken", ""));
+        }
         if (!utteranceId.isEmpty()) remember(utteranceId, response);
         logger.info("Voice intent '" + intent + "' source=" + (request == null ? ""
                 : request.optString("source", "")) + " -> " + outcomeLog(response));
@@ -181,6 +195,11 @@ public final class VoiceIntentExecutor {
         if (gated != null && needsStepUp(gated)) {
             return response(false, REFUSED, tier, new JSONArray(), stepUpRefusalText());
         }
+        // A car with neither path cannot be switched off; do not ask, then fail.
+        if ("vehicle.power_off".equals(intent)
+                && powerOffRouteOf() == PowerOffRoute.UNAVAILABLE) {
+            return response(false, UNSUPPORTED, tier, new JSONArray(), POWER_OFF_UNAVAILABLE);
+        }
         if (needsConfirmation(intent, slots)) {
             if (DrivingSafetyGuard.isMovementBlocked()) {
                 return response(false, BLOCKED_MOVING, tier, new JSONArray(),
@@ -206,6 +225,13 @@ public final class VoiceIntentExecutor {
         }
         Plan plan = new Plan();
         switch (intent) {
+            case "nav.go":
+                // nav.go is handled here, not in runExtended, because a far place needs the
+                // session and confirm token to be confirmed by the driver.
+                result(plan, VoiceNavigator.navigate(slots.optString("query", ""),
+                        slots.optString("app", ""), slots.optString("query_alt", ""),
+                        session, confirmToken));
+                break;
             case "climate.power": climatePower(plan, slots); break;
             case "climate.set_temp": setTemp(plan, slots); break;
             case "climate.step_temp": stepTemp(plan, slots); break;
@@ -259,6 +285,12 @@ public final class VoiceIntentExecutor {
             } catch (Exception ignored) {
             }
         }
+        if (plan.confirmToken != null) {
+            try {
+                out.put("confirmToken", plan.confirmToken);
+            } catch (Exception ignored) {
+            }
+        }
         return out;
     }
 
@@ -292,7 +324,8 @@ public final class VoiceIntentExecutor {
             case "adas.off":
                 return 3;
             default:
-                return EXTENDED.contains(intent) ? (RISKY.contains(intent) ? 2 : 1) : 3;
+                return EXTENDED.contains(intent) ? (RISKY.contains(intent) ? 2 : 1)
+                        : FeatureVoice.handler(intent) != null ? 1 : 3;
         }
     }
 
@@ -346,6 +379,92 @@ public final class VoiceIntentExecutor {
             return !StepUpGate.POWER_ON.equals(action) || !DrivingSafetyGuard.isAccConfirmedOn();
         } catch (Throwable t) {
             return false;
+        }
+    }
+
+    /** Which rail switches this car off; chosen before the confirmation, so the question is never asked in vain. */
+    enum PowerOffRoute { LOCAL, CLOUD, UNAVAILABLE }
+
+    /** What BYD's cached capability list says about cloud power-off; unknown when the list was not read yet. */
+    enum CloudPowerOff { SUPPORTED, UNSUPPORTED, UNKNOWN }
+
+    static CloudPowerOff cloudPowerOff(com.overdrive.app.byd.cloud.CloudCapabilities cached) {
+        if (cached == null) return CloudPowerOff.UNKNOWN;
+        return cached.supports(com.overdrive.app.byd.cloud.CloudCapabilities.Feature.POWER_OFF)
+                ? CloudPowerOff.SUPPORTED : CloudPowerOff.UNSUPPORTED;
+    }
+
+    /** The local remote-key rail wins; the BYD cloud covers a car without it; neither means no. */
+    static PowerOffRoute powerOffRoute(boolean localRail, boolean cloudReady, CloudPowerOff cloud) {
+        if (localRail) return PowerOffRoute.LOCAL;
+        if (!cloudReady) return PowerOffRoute.UNAVAILABLE;
+        return cloud == CloudPowerOff.UNSUPPORTED ? PowerOffRoute.UNAVAILABLE : PowerOffRoute.CLOUD;
+    }
+
+    // The local rail is absent on some cars (no "auto" system service). A context that cannot be
+    // read is not a "cannot", so it counts as the local rail and today's behaviour is kept.
+    // hasLocalService, not isAvailable, so a car that has the service stays on it even when the
+    // owner switched the local key off (it then fails as before, not silently via the cloud).
+    private static PowerOffRoute powerOffRouteOf() {
+        boolean localRail;
+        try {
+            android.content.Context ctx = com.overdrive.app.daemon.CameraDaemon.getAppContext();
+            localRail = ctx == null || com.overdrive.app.byd.RemoteKeyControl.hasLocalService(ctx);
+        } catch (Throwable t) {
+            localRail = true;
+        }
+        if (localRail) return PowerOffRoute.LOCAL;
+        return powerOffRoute(false, cloudReady(), cloudPowerOff(cachedCloudCapabilities()));
+    }
+
+    // The cached capability list, or null when it cannot be read; null is "unknown", never "no".
+    private static com.overdrive.app.byd.cloud.CloudCapabilities cachedCloudCapabilities() {
+        try {
+            com.overdrive.app.byd.cloud.BydCloudClient client =
+                    com.overdrive.app.byd.cloud.BydCloudDataProvider.getInstance().getSharedClient();
+            String vin = com.overdrive.app.byd.cloud.BydCloudConfig.fromUnifiedConfig().vin;
+            return client == null || vin == null || vin.isEmpty()
+                    ? null : client.getCachedCloudCapabilities(vin);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    // Cloud power-off needs a signed-in, verified account with its control PIN set;
+    // isVerified() already requires every credential, the PIN included.
+    private static boolean cloudReady() {
+        try {
+            com.overdrive.app.byd.cloud.BydCloudConfig config =
+                    com.overdrive.app.byd.cloud.BydCloudConfig.fromUnifiedConfig();
+            return config != null && config.enabled && config.isVerified();
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    // Power off through whichever rail the car has; only a cached "unsupported" is told as the
+    // car not being able to do it, a failed lookup is a retryable failure (the car is still on).
+    private static void powerOff(Plan plan) {
+        PowerOffRoute route = powerOffRouteOf();
+        if (route == PowerOffRoute.UNAVAILABLE) {
+            unsupported(plan, POWER_OFF_UNAVAILABLE);
+            return;
+        }
+        VehicleCommand cmd = new VehicleCommandRouter.VehiclePowerOffCommand(
+                route == PowerOffRoute.CLOUD);
+        CommandResult r = VehicleCommandRouter.getInstance().execute(cmd);
+        plan.record(cmd.name(), r);
+        plan.finishFrom(r, "Switching the car off.");
+        // A failed lookup is not proof the car cannot be switched off, so only a cached
+        // "unsupported" is told as one; the rest is a retryable failure, not "unsupported".
+        if (route == PowerOffRoute.CLOUD && r != null && r.outcome == Outcome.NOT_SUPPORTED) {
+            if (cloudPowerOff(cachedCloudCapabilities()) == CloudPowerOff.UNSUPPORTED) {
+                plan.code = UNSUPPORTED;
+                plan.message = POWER_OFF_UNAVAILABLE;
+            } else {
+                plan.code = FAILED;
+                plan.message = POWER_OFF_NOT_REACHED;
+            }
         }
     }
 
@@ -775,6 +894,8 @@ public final class VoiceIntentExecutor {
         String code = response == null ? FAILED : response.optString("code", FAILED);
         String message = response == null ? "" : response.optString("message", "").trim();
         if (DONE.equals(code) || message.isEmpty()) return code;
+        // The installed-app list is for the model's retry, not the field log.
+        message = VoiceAppOpener.notFoundLogMessage(message);
         return code + ": " + message.replace('\r', ' ').replace('\n', ' ');
     }
 
@@ -900,21 +1021,21 @@ public final class VoiceIntentExecutor {
     /** False when the intent is not one of these; the caller then refuses it. */
     private static boolean runExtended(Plan plan, String intent, JSONObject slots) {
         switch (intent) {
-            case "media.pause": media(plan, "pause"); return true;
-            case "media.play": media(plan, "play"); return true;
-            case "media.next": media(plan, "next"); return true;
+            case "media.pause": media(plan, "pause", ""); return true;
+            case "media.play": media(plan, "play", slots.optString("app", "")); return true;
+            case "media.next": media(plan, "next", ""); return true;
             case "media.search": mediaSearch(plan, slots); return true;
-            case "media.previous": media(plan, "previous"); return true;
+            case "media.previous": media(plan, "previous", ""); return true;
             case "volume.step": volumeStep(plan, slots); return true;
             case "volume.set": volumeSet(plan, slots); return true;
-            case "nav.go": result(plan, VoiceNavigator.navigate(slots.optString("query", ""))); return true;
             case "phone.call":
                 result(plan, VoicePhone.call(slots.optString("query", ""), slots.optString("number", "")));
                 return true;
+            case "app.open": openApp(plan, slots); return true;
             case "vehicle.lock": single(plan, new VehicleCommandRouter.LockCommand(), "Locking the car."); return true;
             case "vehicle.unlock": single(plan, new VehicleCommandRouter.UnlockCommand(), "Unlocking the car."); return true;
             case "vehicle.power_off":
-                single(plan, new VehicleCommandRouter.VehiclePowerOffCommand(), "Switching the car off.");
+                powerOff(plan);
                 return true;
             case "trunk.open": single(plan, new VehicleCommandRouter.TrunkOpenCommand(), "Opening the trunk."); return true;
             case "trunk.close": single(plan, new VehicleCommandRouter.TrunkCloseCommand(), "Closing the trunk."); return true;
@@ -1028,8 +1149,19 @@ public final class VoiceIntentExecutor {
                         m -> new VehicleCommandRouter.BrakeFeelCommand(m), "Brake feel ");
                 return true;
             case "adas.on": adasOn(plan, slots); return true;
-            default: return false;
+            default: return feature(plan, intent, slots);
         }
+    }
+
+    /** A command a feature registered: its handler does it and says how it went; false when no feature has it. */
+    private static boolean feature(Plan plan, String intent, JSONObject slots) {
+        FeatureVoice.Handler handler = FeatureVoice.handler(intent);
+        if (handler == null) return false;
+        FeatureVoice.Reply reply = handler.run(slots.optString("query", ""));
+        plan.code = reply.ok ? DONE : FAILED;
+        plan.message = reply.say;
+        plan.note(intent, plan.code);
+        return true;
     }
 
     private interface IntCommand {
@@ -1039,6 +1171,7 @@ public final class VoiceIntentExecutor {
     private static void result(Plan plan, VoiceNavigator.Result r) {
         plan.code = r.code;
         plan.message = r.message;
+        plan.confirmToken = r.confirmToken;
         plan.note("voice-helper", r.code);
     }
 
@@ -1065,22 +1198,39 @@ public final class VoiceIntentExecutor {
     }
 
     /** Media through the daemon's own /api/vehicle/media route (session controls, then keys). */
-    private static void media(Plan plan, String action) {
+    private static void media(Plan plan, String action, String app) {
         // A spoken pause is confirmed by the player itself (verify), not only by its session.
-        JSONObject reply = vehicleMedia(new JSONObjectBuilder()
+        JSONObjectBuilder body = new JSONObjectBuilder()
                 .with("target", "media_session").with("action", action)
-                .with("verify", "pause".equals(action)).json);
-        // A play the daemon could watch counts only once something is seen playing.
+                .with("verify", "pause".equals(action));
+        if (!app.isEmpty()) body.with("app", app);
+        JSONObject reply = vehicleMedia(body.json);
+        // A play the daemon could watch counts only once something is seen playing; a named play
+        // counts only on "playing" (the daemon says so), since it never falls back to another app.
         String confirmedBy = "pause".equals(action) ? "paused"
-                : "play".equals(action) && reply != null && reply.optBoolean("verified", false) ? "playing"
+                : "play".equals(action) && (!app.isEmpty()
+                        || (reply != null && reply.optBoolean("verified", false))) ? "playing"
                 : "sent";
         boolean ok = reply != null && reply.optBoolean("success", false)
                 && reply.optBoolean(confirmedBy, false);
         plan.note("media-" + action, ok ? "done" : "failed");
         if (ok) {
             plan.code = DONE;
-            plan.message = "pause".equals(action) ? "Paused." : "play".equals(action) ? "Playing."
+            plan.message = "pause".equals(action) ? "Paused."
+                    : "play".equals(action) ? playSuccessMessage(reply)
                     : "next".equals(action) ? "Next track." : "Previous track.";
+        } else if ("play".equals(action) && !app.isEmpty() && reply != null) {
+            String reason = reply.optString("reason", "");
+            if ("app_not_found".equals(reason)) {
+                plan.code = FAILED;
+                plan.message = appNotFoundMessage();
+            } else if ("no_session".equals(reason) || "not_played".equals(reason)) {
+                plan.code = FAILED;
+                plan.message = namedPlayDidNotStartMessage(app);
+            } else {
+                plan.code = FAILED;
+                plan.message = "The music did not start.";
+            }
         } else if ("pause".equals(action) && reply != null
                 && !"none".equals(reply.optString("method", "none"))) {
             plan.code = FAILED;
@@ -1092,34 +1242,160 @@ public final class VoiceIntentExecutor {
         }
     }
 
+    /** "Playing." or "Playing in <app>." when the reply names the app that is playing. */
+    static String playSuccessMessage(JSONObject reply) {
+        String app = reply == null ? "" : reply.optString("app", "");
+        return app.isEmpty() ? "Playing." : "Playing in " + app + ".";
+    }
+
+    /** The named play could not start in the app the driver named. */
+    static String namedPlayDidNotStartMessage(String app) {
+        return app + " is open, but it did not start playing. Ask what to play.";
+    }
+
+    /** A named app the car does not have or could not open (shared with media.search). */
+    static String appNotFoundMessage() {
+        return "That music app is not on the car or did not open.";
+    }
+
     /** "Play <song / artist / playlist>": the player's own search, confirmed by a new track playing. */
     private static void mediaSearch(Plan plan, JSONObject slots) {
         String query = slots.optString("query", "").trim();
         String kind = slots.optString("kind", "");
+        String named = slots.optString("app", "").trim();
         if (query.isEmpty() && !"liked".equals(kind)) {
+            // A named app with nothing to search: play it like a spoken play.
+            if (!named.isEmpty()) {
+                media(plan, "play", named);
+                return;
+            }
             unsupported(plan, "Say what to play.");
+            return;
+        }
+        // A named app that has a search results page (YouTube, YouTube Music)
+        JSONObject namedApp = null;
+        if (!named.isEmpty()) {
+            try {
+                namedApp = VoiceAppOpener.match(named,
+                        com.overdrive.app.launcher.AppLauncher.listLaunchableApps());
+            } catch (Throwable ignored) {
+            }
+        }
+        String pagePkg = namedApp == null ? "" : namedApp.optString("package");
+        String artist = slots.optString("artist", "").trim();
+        String text = query + (artist.isEmpty() ? "" : " " + artist);
+        boolean page = AppSearchPage.uriFor(pagePkg, text) != null;
+        // The video app's results page is full-screen media, so the driving guard applies.
+        if (page && AppSearchPage.isVideoApp(pagePkg)
+                && DrivingSafetyGuard.isActionBlocked(DrivingSafetyGuard.GUARD_SCREEN_MEDIA)) {
+            plan.code = BLOCKED_MOVING;
+            plan.message = "Not available while driving.";
+            return;
+        }
+        if (page && AppSearchPage.isVideoApp(pagePkg)) { // the video app: the driver picks on the screen
+            if (showSearchPage(plan, namedApp, text)) return;
+            plan.code = FAILED;
+            plan.message = namedApp.optString("label") + " did not open.";
             return;
         }
         JSONObject reply = vehicleMedia(new JSONObjectBuilder().with("target", "media_session")
                 .with("action", "search").with("query", query).with("kind", kind)
-                .with("artist", slots.optString("artist", "").trim()).json);
+                .with("artist", artist)
+                .with("app", named).json);
         boolean ok = reply != null && reply.optBoolean("success", false) && reply.optBoolean("playing", false);
         plan.note("media-search", ok ? "done" : "failed");
         if (ok) {
-            String title = reply.optString("title", "");
-            String by = reply.optString("artist", "");
             plan.code = DONE;
-            plan.message = title.isEmpty() ? "Playing."
-                    : "Playing " + title + (by.isEmpty() ? "" : " by " + by) + ".";
+            plan.message = searchSuccessMessage(reply.optString("title", ""),
+                    reply.optString("artist", ""), reply.optString("app", ""));
+        } else if (page && showSearchPage(plan, namedApp, text)) { // it did not play; show the results
+            return;
         } else if (reply != null && "unsupported".equals(reply.optString("reason", ""))) {
             plan.code = UNSUPPORTED;
             plan.message = "The music app does not take search requests.";
         } else if (reply != null && "no_player".equals(reply.optString("reason", ""))) {
             plan.code = FAILED;
             plan.message = "Open the music app first.";
+        } else if (reply != null && "rejected".equals(reply.optString("reason", ""))) {
+            plan.code = FAILED;
+            plan.message = "The music app could not find it.";
+        } else if (reply != null && "app_not_found".equals(reply.optString("reason", ""))) {
+            plan.code = FAILED;
+            plan.message = appNotFoundMessage();
         } else {
             plan.code = FAILED;
             plan.message = "The music app did not play it.";
+        }
+    }
+
+    /** "Playing <title> by <artist> in <app>." with the parts that are known; "Playing." when none. */
+    static String searchSuccessMessage(String title, String artist, String app) {
+        if (title.isEmpty()) return app.isEmpty() ? "Playing." : "Playing in " + app + ".";
+        StringBuilder out = new StringBuilder("Playing ").append(title);
+        if (!artist.isEmpty()) out.append(" by ").append(artist);
+        if (!app.isEmpty()) out.append(" in ").append(app);
+        return out.append('.').toString();
+    }
+
+    /** Shows the app's search results page instead of playing; true when it opened. */
+    private static boolean showSearchPage(Plan plan, JSONObject app, String text) {
+        String pkg = app == null ? "" : app.optString("package");
+        if (!AppSearchPage.open(pkg, text)) return false;
+        plan.note("media-search", "page");
+        plan.code = DONE;
+        plan.message = "The search results for " + text + " are on the screen in "
+                + (app == null ? "the app" : app.optString("label"))
+                + ". Nothing is playing yet; the driver picks one on the screen.";
+        return true;
+    }
+
+    /** "Open YouTube Music": opens an installed app by its name, full screen. */
+    private static void openApp(Plan plan, JSONObject slots) {
+        String query = slots.optString("query", "").trim();
+        if (query.isEmpty()) {
+            unsupported(plan, "Say which app to open.");
+            return;
+        }
+        JSONArray apps = null;
+        JSONObject app = null;
+        boolean ok = false;
+        try {
+            apps = com.overdrive.app.launcher.AppLauncher.listLaunchableApps();
+            app = VoiceAppOpener.match(query, apps);
+            // A video app full screen is full-screen media, so the driving guard applies.
+            if (app != null && isVideoApp(app.optString("package"))
+                    && DrivingSafetyGuard.isActionBlocked(DrivingSafetyGuard.GUARD_SCREEN_MEDIA)) {
+                plan.note("app-open", BLOCKED_MOVING);
+                plan.code = BLOCKED_MOVING;
+                plan.message = "Not available while driving.";
+                return;
+            }
+            ok = app != null && com.overdrive.app.launcher.AppLauncher.launch(app.optString("package"), false);
+        } catch (Throwable t) {
+            logger.warn("Voice app.open failed: " + t);
+        }
+        plan.note("app-open", ok ? "done" : "failed");
+        String label = app == null ? "" : app.optString("label", "");
+        if (ok) {
+            plan.code = DONE;
+            plan.message = "Opening " + label + ".";
+        } else {
+            plan.code = FAILED;
+            plan.message = app == null ? VoiceAppOpener.notFoundMessage(query, apps)
+                    : label + " did not open.";
+        }
+    }
+
+    /** YouTube, or an app that declares itself a video app. */
+    private static boolean isVideoApp(String pkg) {
+        if (AppSearchPage.isVideoApp(pkg)) return true;
+        try {
+            android.content.Context ctx = com.overdrive.app.util.ShellUser.context(
+                    com.overdrive.app.daemon.CameraDaemon.getAppContext());
+            return ctx != null && ctx.getPackageManager().getApplicationInfo(pkg, 0).category
+                    == android.content.pm.ApplicationInfo.CATEGORY_VIDEO;
+        } catch (Throwable t) {
+            return false;
         }
     }
 

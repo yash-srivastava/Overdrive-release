@@ -370,7 +370,7 @@ public class DaemonLogger {
     }
 
     /** Reflective invokes carry the real failure as the cause and have no message of their own. */
-    static String describe(Throwable throwable) {
+    public static String describe(Throwable throwable) {
         Throwable shown = throwable instanceof java.lang.reflect.InvocationTargetException
                 && throwable.getCause() != null ? throwable.getCause() : throwable;
         String detail = shown.getMessage();

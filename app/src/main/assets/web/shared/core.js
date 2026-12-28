@@ -2896,3 +2896,67 @@ BYD.utils.promptDialog = function (opts) {
     s.setAttribute('data-byd-lang-picker', '1');
     (document.head || document.documentElement).appendChild(s);
 })();
+
+// Sliders: the browser moves the thumb as soon as a finger lands on the track, so scrolling
+// the page from a slider changed its value. By touch, only a sideways slide or a tap sets it now;
+// until then the slider's input/change events are held and its value put back.
+(function () {
+    var SLOP_PX = 6;
+    // A touch this soon after a scroll event is stopping a fling, not tapping.
+    var FLING_MS = 120;
+    var LISTEN = { capture: true, passive: true };
+    // Per slider, so a finger resting elsewhere on the screen changes nothing.
+    var touched = new WeakMap();
+    var lastScroll = 0;
+
+    function hold(e) {
+        var t = touched.get(e.target);
+        if (!t || t.sliding) return;
+        e.stopImmediatePropagation();
+        if (e.target.value === t.value) return;
+        t.tapValue = e.target.value;
+        e.target.value = t.value;
+    }
+
+    function end(e) {
+        var el = e.target;
+        var t = touched.get(el);
+        if (!t || e.targetTouches.length) return;
+        if (e.type === 'touchend' && !t.sliding && !t.ignored && t.tapValue !== undefined) {
+            t.sliding = true;
+            el.value = t.tapValue;
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        // The browser's own change event comes right after this one.
+        setTimeout(function () { if (touched.get(el) === t) touched.delete(el); }, 0);
+    }
+
+    window.addEventListener('scroll', function () { lastScroll = Date.now(); }, LISTEN);
+    window.addEventListener('touchstart', function (e) {
+        var el = e.target;
+        if (el.tagName !== 'INPUT' || el.type !== 'range' || el.disabled) return;
+        if (e.targetTouches.length > 1) {
+            if (touched.has(el)) touched.get(el).ignored = true;
+            return;
+        }
+        // The page can't scroll from these (video player), so there is nothing to tell apart.
+        if (getComputedStyle(el).touchAction === 'none') return;
+        touched.set(el, {
+            value: el.value, x: e.targetTouches[0].clientX, y: e.targetTouches[0].clientY,
+            sliding: false, scrolling: false, ignored: Date.now() - lastScroll < FLING_MS
+        });
+    }, LISTEN);
+    window.addEventListener('touchmove', function (e) {
+        var t = touched.get(e.target);
+        if (!t || t.sliding || t.scrolling) return;
+        var dx = Math.abs(e.targetTouches[0].clientX - t.x);
+        var dy = Math.abs(e.targetTouches[0].clientY - t.y);
+        if (Math.max(dx, dy) < SLOP_PX) return;
+        if (dx > dy) t.sliding = true;
+        else t.scrolling = t.ignored = true;
+    }, LISTEN);
+    window.addEventListener('touchend', end, LISTEN);
+    window.addEventListener('touchcancel', end, LISTEN);
+    window.addEventListener('input', hold, true);
+    window.addEventListener('change', hold, true);
+})();

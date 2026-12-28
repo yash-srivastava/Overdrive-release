@@ -145,7 +145,9 @@ public final class TimelineEnricher {
             long wall = System.currentTimeMillis();
             try {
                 TimelineJournal.heartbeat();
-                if (!TimelineSchema.isReady()) {
+                if (com.overdrive.app.priority.ReversePriority.held()) {
+                    // Non-critical while OverDrive steps back (BYD's camera view, the start-up): a later pass.
+                } else if (!TimelineSchema.isReady()) {
                     if (el - lastSchemaTry >= SCHEMA_RETRY_MS) {
                         lastSchemaTry = el;
                         TimelineDb.sql("timeline schema", Boolean.FALSE, c -> {

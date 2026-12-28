@@ -16,7 +16,10 @@ import java.util.function.BooleanSupplier;
 final class ClusterLayoutNativeSurface {
     // Ordinary app content stays below the existing camera and speed layers.
     private static final int LAYOUT_Z = 1_000_000;
+    /** An app window opened over a running layout (see ClusterLayoutAppOverlay). */
+    static final int APP_OVERLAY_Z = LAYOUT_Z + 1;
     private final String name;
+    private final int z;
     private final Rect rect;
     private final ClusterDisplaySnapshot target;
     private Object control;
@@ -24,7 +27,12 @@ final class ClusterLayoutNativeSurface {
     private boolean removed;
 
     ClusterLayoutNativeSurface(String name, Rect rect, ClusterDisplaySnapshot target) {
+        this(name, rect, target, LAYOUT_Z);
+    }
+
+    ClusterLayoutNativeSurface(String name, Rect rect, ClusterDisplaySnapshot target, int z) {
         this.name = name;
+        this.z = z;
         this.rect = new Rect(rect);
         this.target = target;
     }
@@ -48,7 +56,7 @@ final class ClusterLayoutNativeSurface {
             transactionClass.getMethod("setLayerStack", controlClass, int.class)
                     .invoke(transaction, control, target.layerStack);
             transactionClass.getMethod("setLayer", controlClass, int.class)
-                    .invoke(transaction, control, LAYOUT_Z);
+                    .invoke(transaction, control, z);
             transactionClass.getMethod("setPosition", controlClass, float.class, float.class)
                     .invoke(transaction, control, (float) rect.left, (float) rect.top);
             transactionClass.getMethod("setWindowCrop", controlClass, Rect.class)

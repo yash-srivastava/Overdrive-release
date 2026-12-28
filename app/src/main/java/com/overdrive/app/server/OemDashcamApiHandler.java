@@ -599,6 +599,9 @@ public class OemDashcamApiHandler {
         // state must forceReload first.
         com.overdrive.app.config.UnifiedConfigManager.forceReload();
         String rec = com.overdrive.app.config.UnifiedConfigManager.getOemRecordingMode();
+        // A hidden Service Mode visit that doesn't keep the dashcam: the drive-time axis is off for the visit
+        // (RecordingModeManager asks for a fresh pass at its start and end). The parked axis carries on, like Sentry.
+        if (com.overdrive.app.recording.RecordingModeManager.dashcamHeldOff()) rec = "off";
         String surv = com.overdrive.app.config.UnifiedConfigManager.getOemSurveillanceMode();
 
         boolean accOn = com.overdrive.app.monitor.AccMonitor.isAccOn();

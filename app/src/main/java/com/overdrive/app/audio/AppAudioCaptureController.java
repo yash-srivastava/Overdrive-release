@@ -1,5 +1,6 @@
 package com.overdrive.app.audio;
 
+import com.overdrive.app.diagnostics.WorkTrace;
 import android.annotation.SuppressLint;
 import android.media.AudioFormat;
 import android.media.AudioRecord;
@@ -707,6 +708,7 @@ public class AppAudioCaptureController {
 
             synchronized (lifecycleLock) {
                 running.set(true);
+                WorkTrace.state(1, true);
                 // Reset the sample-accurate PTS clock for this session. The
                 // drain thread captures audioPtsBaseUs from the first frame; a
                 // stale base from a prior session would back-date the new
@@ -759,6 +761,7 @@ public class AppAudioCaptureController {
     }
 
     private void stop() {
+        WorkTrace.state(1, false);
         if (!started.compareAndSet(true, false)) return;
         running.set(false);
         openAudioSource = -1;

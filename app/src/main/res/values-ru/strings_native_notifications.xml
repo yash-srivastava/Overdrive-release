@@ -2,7 +2,7 @@
 <resources>
     <string name="notif_channel_roadsense_overlay">Плавающая панель RoadSense</string>
     <string name="notif_roadsense_overlay_text">Предупреждения об опасностях выводятся на экран</string>
-    <string name="notif_channel_roadsense_imu">IMU RoadSense</string>
+    <string name="notif_channel_roadsense_imu">Датчики движения RoadSense</string>
     <string name="notif_roadsense_imu_text">Контроль состояния дороги активен</string>
     <string name="notif_channel_onscreen_messages">Сообщения на экране</string>
     <string name="notif_onscreen_message_title">Сообщение на экране</string>
@@ -22,8 +22,8 @@
     <string name="notif_vehicle_control">Управление автомобилем</string>
     <string name="notif_media_title">Воспроизводится звук</string>
     <string name="notif_media_text">Автоматизация OverDrive</string>
-    <string name="notif_channel_keepalive">Поддержание работы служб</string>
-    <string name="notif_channel_keepalive_desc">Поддерживает работу фоновых служб</string>
+    <string name="notif_channel_keepalive">Фоновые службы</string>
+    <string name="notif_channel_keepalive_desc">Поддерживает работу фоновых служб OverDrive</string>
     <string name="notif_channel_summary">Состояние OverDrive</string>
     <string name="notif_channel_summary_desc">Общая строка состояния фоновых служб OverDrive</string>
     <string name="notif_channel_remote_voice">Удалённая голосовая связь</string>

@@ -14,6 +14,7 @@ import android.os.RemoteException;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -98,7 +99,7 @@ final class InProcessMediaIndex implements StorageManager.MediaIndexer {
             }
             if (query == null) throw new NoSuchMethodException("IContentProvider.query");
             Method insert = icp.getMethod("insert", String.class, Uri.class, ContentValues.class);
-            Uri videos = Uri.parse(VIDEO_URI);
+            Uri videos = Uri.parse(videoUri(path, android.os.Build.VERSION.SDK_INT));
             Bundle byPath = new Bundle();
             byPath.putString(ContentResolver.QUERY_ARG_SQL_SELECTION, "_data=?");
             byPath.putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, new String[]{path});
@@ -115,6 +116,22 @@ final class InProcessMediaIndex implements StorageManager.MediaIndexer {
         } finally {
             release(iam, am, token);
         }
+    }
+
+    /** Android 10's synthetic external collection inserts into primary storage, not the card. */
+    static String videoUri(String path, int sdkInt) {
+        if (sdkInt >= 29 && path != null && path.startsWith("/storage/")) {
+            int end = path.indexOf('/', "/storage/".length());
+            if (end > 0) {
+                String volume = path.substring("/storage/".length(), end);
+                // Public FAT/exFAT volumes and full filesystem UUIDs; never treat emulated or self
+                // as a removable volume. MediaStore normalizes filesystem UUIDs to lowercase.
+                if (volume.matches("(?i)[0-9a-f]{4}-[0-9a-f]{4}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")) {
+                    return "content://media/" + volume.toLowerCase(Locale.ROOT) + "/video/media";
+                }
+            }
+        }
+        return VIDEO_URI;
     }
 
     interface RowCheck {

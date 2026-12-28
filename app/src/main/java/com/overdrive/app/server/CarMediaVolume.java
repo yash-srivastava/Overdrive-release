@@ -49,9 +49,13 @@ final class CarMediaVolume {
 
     private CarMediaVolume() {}
 
-    /** A third of current, rounded, clamped to [max(1, min), current]. */
+    /** The lowered volume never goes above this; a third of loud music would otherwise stay loud. */
+    static final int LOWERED_MAX = 3;
+
+    /** A third of current, capped at LOWERED_MAX, rounded, clamped to [max(1, min), current]. */
     static int loweredIndex(int current, int min) {
-        return (int) Math.min(current, Math.max(Math.max(1, min), Math.round(current / 3.0)));
+        int third = (int) Math.min(LOWERED_MAX, Math.round(current / 3.0));
+        return (int) Math.min(current, Math.max(Math.max(1, min), third));
     }
 
     /** The saved index when the volume is still at the lowered one; -1 when the driver moved it. */

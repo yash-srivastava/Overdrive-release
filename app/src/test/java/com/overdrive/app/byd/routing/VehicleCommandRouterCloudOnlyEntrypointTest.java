@@ -9,6 +9,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
+import com.overdrive.app.byd.cloud.CloudCapabilities;
+
 import org.junit.Test;
 
 /**
@@ -92,6 +94,34 @@ public class VehicleCommandRouterCloudOnlyEntrypointTest {
         assertFalse(sdkOnly.contains("executeCloudOnly("));
         assertTrue(sdkOnly.contains("CommandResult result = isSdkOnlyTrunkOpen(cmd)\n"
                 + "                ? runSdkOnlyTrunkOpen(cmd, tailgateOpenStopGeneration) : runSdkOnly(cmd);"));
+    }
+
+    @Test
+    public void cloudOnlyPowerOffHasNoSdkLegAndTheDefaultOneHasNoCloudLeg() throws Exception {
+        VehicleCommandRouter.VehiclePowerOffCommand cloud =
+                new VehicleCommandRouter.VehiclePowerOffCommand(true);
+        assertTrue(cloud.hasCloudPath());
+        assertFalse(cloud.hasSdkPath());
+        assertEquals(VehicleCommandRouter.Capability.REQUIRED, cloud.cloudCapability());
+        assertEquals(VehicleCommandRouter.Capability.NONE, cloud.sdkCapability());
+        assertEquals(VehicleCommandRouter.RoutePreference.CLOUD_ONLY, cloud.defaultPreference());
+        assertEquals(CloudCapabilities.Feature.POWER_OFF, cloud.cloudFeature());
+        assertTrue(cloud.requiresKnownCloudFeature());
+        // The one-click shutdown is the plain remote-control call with no extra parameters.
+        assertEquals("vehicle-power-off", cloud.name());
+        assertTrue(readRouterSource().contains(
+                "return cloudOnly\n"
+                        + "                    ? remoteCommand(client, vin, \"TURNOFFENGINE\", null)\n"
+                        + "                    : CloudOutcome.unsupported();"));
+
+        VehicleCommandRouter.VehiclePowerOffCommand local =
+                new VehicleCommandRouter.VehiclePowerOffCommand();
+        assertFalse("the default command keeps today's SDK-only behaviour", local.hasCloudPath());
+        assertTrue(local.hasSdkPath());
+        assertEquals(VehicleCommandRouter.RoutePreference.SDK_ONLY, local.defaultPreference());
+        assertEquals(VehicleCommandRouter.Capability.REQUIRED, local.sdkCapability());
+        // Neither rail is ever retried into the other.
+        assertEquals("vehicle-power-off", local.name());
     }
 
     private static int count(String text, String needle) {

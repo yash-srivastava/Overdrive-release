@@ -16,7 +16,11 @@ public final class BarSpec implements Parcelable {
     public boolean enabled;
     /** Hide BYD's bar under ours ("Hide BYD's bar"); otherwise ours only covers it. */
     public boolean hideByd = true;
-    /** The band apps give up at the bottom of display 0, in px: the bar plus its margins. */
+    /**
+     * The band at the bottom of display 0, in px: the bar plus its margins, over our home. Apps give it up too, but for
+     * a launcher from {@link BarContract#VERSION_SLIM_BAND} that draws a compact bar ({@link #compactBand}): over them
+     * the band is BYD's own bar's height where BYD's bar fits under ours.
+     */
     public int bandPx;
     /** {@link BarContract#AUTOHIDE_OFF} or {@link BarContract#AUTOHIDE_FULLSCREEN}. */
     public int autoHide;

@@ -5,6 +5,7 @@
     <string name="glass_card_dc_charging">Ricarica DC</string>
     <string name="glass_card_ac_charging">Ricarica AC</string>
     <string name="glass_card_plugged_in">Collegato</string>
+    <string name="glass_card_trip">Viaggio</string>
     <string name="glass_card_last_trip">Ultimo viaggio</string>
     <string name="glass_card_this_trip">Questo viaggio</string>
     <string name="glass_card_drive_live">Guida in tempo reale</string>
@@ -238,4 +239,8 @@
     <string name="glass_card_wind_sw">SO</string>
     <string name="glass_card_wind_w">O</string>
     <string name="glass_card_wind_nw">NO</string>
+    <string name="glass_card_clock">Orologio</string>
+    <string name="glass_card_waiting_core">In attesa di OverDrive…</string>
+    <string name="glass_card_waiting_short">In attesa…</string>
+    <string name="glass_card_as_of">Aggiornato a %1$s</string>
 </resources>

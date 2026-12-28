@@ -122,4 +122,14 @@ class CanDeliveryLagTest {
         assertEquals(0xA, CanDeliveryLag.counterOf(frame))
         assertEquals(-1, CanDeliveryLag.counterOf(ByteArray(CanKey.HEADER_BYTES + 7)))
     }
+
+    @Test
+    fun theCounterIsReadAfterADiLink5ClockPrefix() {
+        // #2337: a 12-byte payload is a 4-byte clock and then the 8 CAN data bytes.
+        val frame = ByteArray(CanKey.HEADER_BYTES + CanKey.CLOCK_PREFIX_BYTES + 8)
+        for (i in 0 until CanKey.CLOCK_PREFIX_BYTES) frame[CanKey.HEADER_BYTES + i] = 0xFF.toByte()
+        frame[CanKey.HEADER_BYTES + 6] = 0x37 // inside the data now, not the counter byte
+        frame[CanKey.HEADER_BYTES + CanKey.CLOCK_PREFIX_BYTES + 6] = 0xB7.toByte()
+        assertEquals(0xB, CanDeliveryLag.counterOf(frame))
+    }
 }

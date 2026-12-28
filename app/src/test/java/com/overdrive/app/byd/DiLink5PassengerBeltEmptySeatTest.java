@@ -58,7 +58,7 @@ public class DiLink5PassengerBeltEmptySeatTest {
     public void dedicatedPassengerReadingGoesThroughTheSessionTracker() throws Exception {
         String src = read("app/src/main/java/com/overdrive/app/byd/BydDataCollector.java");
         String pair = body(src, "private int[] readSeatbeltPairUncached() {");
-        int dedicated = pair.indexOf("int passenger = readDedicatedSeatbeltState(safetyBeltDevice, 2);");
+        int dedicated = pair.indexOf("int passengerRaw = readDedicatedSeatbeltRaw(safetyBeltDevice, 2);");
         int instrument = pair.indexOf("} else if (instrumentDevice != null) {", dedicated);
         assertTrue(dedicated >= 0 && instrument > dedicated);
         String dedicatedBranch = pair.substring(dedicated, instrument);

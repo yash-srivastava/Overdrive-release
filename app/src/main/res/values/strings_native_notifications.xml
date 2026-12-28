@@ -3,7 +3,7 @@
 <resources>
     <string name="notif_channel_roadsense_overlay">RoadSense overlay</string>
     <string name="notif_roadsense_overlay_text">Hazard overlay active</string>
-    <string name="notif_channel_roadsense_imu">RoadSense IMU</string>
+    <string name="notif_channel_roadsense_imu">RoadSense motion sensors</string>
     <string name="notif_roadsense_imu_text">Road sensing active</string>
     <string name="notif_channel_onscreen_messages">On-screen messages</string>
     <string name="notif_onscreen_message_title">On-screen message</string>
