@@ -1014,19 +1014,28 @@ public class TripApiHandler {
                 return errorResponse("fuelPricePerL must be at least 0 and less than 100000", 400);
             }
 
-            if (bodyJson.has("enabled")) {
-                boolean enabled = bodyJson.getBoolean("enabled");
-                manager.onConfigChanged(enabled);
-            }
+            // Read every value before the first change, so a bad one changes nothing.
+            Boolean enabled = bodyJson.has("enabled") ? bodyJson.getBoolean("enabled") : null;
+            String currency = bodyJson.has("currency") ? bodyJson.getString("currency") : null;
+            String fuelUnit = bodyJson.has("fuelUnit") ? bodyJson.getString("fuelUnit") : null;
+            String unit = bodyJson.has("distanceUnit") ? bodyJson.getString("distanceUnit") : null;
 
             // Electricity rate and currency
             TripConfig config = manager.getConfig();
             if (config != null) {
+                // The Charging page writes this section too: change what is stored, not the cached copy.
+                if (!config.reload()) {
+                    return errorResponse("Could not read trip settings", 500);
+                }
+                JSONObject stored = config.toJson();
+                if (enabled != null) {
+                    config.setEnabled(enabled);
+                }
                 if (hasElectricityRate) {
                     config.setElectricityRate(electricityRate);
                 }
-                if (bodyJson.has("currency")) {
-                    config.setCurrency(bodyJson.getString("currency"));
+                if (currency != null) {
+                    config.setCurrency(currency);
                 }
                 if (hasTankCapacity) {
                     config.setTankCapacityL(tankCapacity);
@@ -1034,12 +1043,17 @@ public class TripApiHandler {
                 if (hasFuelPrice) {
                     config.setFuelPricePerL(fuelPrice);
                 }
-                if (bodyJson.has("fuelUnit")) {
-                    config.setFuelUnit(bodyJson.getString("fuelUnit"));
+                if (fuelUnit != null) {
+                    config.setFuelUnit(fuelUnit);
                 }
-                if (bodyJson.has("distanceUnit")) {
-                    String unit = bodyJson.getString("distanceUnit");
+                if (unit != null) {
                     config.setDistanceUnit(unit);
+                }
+                if (!config.save()) {
+                    config.apply(stored);
+                    return errorResponse("Could not save trip settings", 500);
+                }
+                if (unit != null) {
                     // Propagate to BydDataCollector so the conversion factor updates immediately
                     try {
                         com.overdrive.app.byd.BydDataCollector collector =
@@ -1049,7 +1063,11 @@ public class TripApiHandler {
                         }
                     } catch (Exception ignored) {}
                 }
-                config.save();
+            }
+
+            // Only once stored: a refused save must not start or stop recording.
+            if (enabled != null) {
+                manager.onConfigChanged(enabled);
             }
 
             JSONObject response = new JSONObject();

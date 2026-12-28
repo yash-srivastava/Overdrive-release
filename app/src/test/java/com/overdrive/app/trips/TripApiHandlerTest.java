@@ -311,6 +311,41 @@ public class TripApiHandlerTest {
         assertEquals(2, manager.config.saves);
     }
 
+    @Test
+    public void savesStartFromTheStoredSectionNotTheCachedOne() throws Exception {
+        for (String body : new String[]{"{\"enabled\":true}", "{\"distanceUnit\":\"mi\"}"}) {
+            TrackingManager manager = new TrackingManager();
+            // the Charging page changed the rate after the daemon cached the section
+            manager.config.stored = manager.config.toJson().put("electricityRate", 0.4).put("currency", "EUR");
+
+            assertTrue(body, post(new TripApiHandler(manager), body).getBoolean("success"));
+
+            assertEquals(body, 0.4, manager.config.stored.getDouble("electricityRate"), 0);
+            assertEquals(body, "EUR", manager.config.stored.getString("currency"));
+        }
+    }
+
+    @Test
+    public void unreadableStoreOrFailedSaveChangesNothing() throws Exception {
+        for (boolean readFails : new boolean[]{true, false}) {
+            TrackingManager manager = new TrackingManager();
+            manager.config.readFails = readFails;
+            manager.config.saveFails = !readFails;
+
+            JSONObject response = post(new TripApiHandler(manager),
+                    "{\"enabled\":false,\"electricityRate\":3,\"distanceUnit\":\"mi\"}");
+
+            String label = readFails ? "read" : "save";
+            assertFalse(label, response.getBoolean("success"));
+            assertEquals(label, 500, response.getInt("_status"));
+            assertTrue(label, manager.config.isEnabled());
+            assertEquals(label, 2.5, manager.config.getElectricityRate(), 0);
+            assertEquals(label, "km", manager.config.getDistanceUnit());
+            assertEquals(label, 0, manager.enabledUpdates);
+            assertEquals(label, readFails ? 0 : 1, manager.config.saves);
+        }
+    }
+
     private static JSONObject post(TripApiHandler handler, String body) {
         return handler.handleRequest("/api/trips/config", "POST", null, body);
     }
@@ -344,6 +379,7 @@ public class TripApiHandlerTest {
         public void onConfigChanged(boolean enabled) {
             enabledUpdates++;
             config.setEnabled(enabled);
+            config.save(); // as the real manager does
         }
     }
 
@@ -362,10 +398,22 @@ public class TripApiHandlerTest {
 
     private static final class TrackingConfig extends TripConfig {
         int saves;
+        JSONObject stored; // the shared store; null = no section yet
+        boolean readFails;
+        boolean saveFails;
+
+        @Override
+        public boolean reload() {
+            if (readFails) return false;
+            if (stored != null) apply(stored);
+            return true;
+        }
 
         @Override
         public boolean save() {
             saves++;
+            if (saveFails) return false;
+            stored = toJson();
             return true;
         }
     }
