@@ -25363,13 +25363,13 @@ public class BydDataCollector {
             return false;
         }
         try {
-            // Accept-on-no-throw (matches the OEM vehicle-control app's setLaneAssistMode and
-            // our setAdasReflection/mirror-fold/brightness contract) — do NOT gate on the
-            // SDK return, which can be a benign non-zero/negative code read as failure.
+            // Do NOT gate on the SDK return, which can be a benign non-zero/negative code read
+            // as failure. The car's own readback decides, as in setAdasReflection.
             if (VehicleActuatorBridge.isDiLink5RequestExpired()) return false;
             m.invoke(adasDevice, mcuValue);
             logger.info("setLKSMode(mode=" + mode + " mcu=" + mcuValue + ") invoked");
-            return true;
+            return adasWriteTook("setLKSMode", mode >= 1 && mode <= 3 ? mode : 0,
+                    () -> ControlStates.inRange(getLaneAssistMode(), 0, 3));
         } catch (Exception e) {
             logger.warn("setLKSMode(mode=" + mode + " mcu=" + mcuValue + ") failed: " + e.getMessage());
             return false;
@@ -25470,7 +25470,7 @@ public class BydDataCollector {
      * id (BSD/AEB/SLA/…), mirroring {@link #setLaneAssistMode}'s setLKSMode path. False
      * if the device or method is absent on this OEM build.
      *
-     * <p>SUCCESS SEMANTICS: accept-on-no-throw — the SAME contract the OEM vehicle-control app
+     * <p>SUCCESS SEMANTICS: the SDK return is NOT inspected — the SAME contract the OEM vehicle-control app
      * app uses for EVERY ADAS reflection setter (it invokes {@code setBSDState/setSLAState/
      * setAEBState/setLKSMode/…} and unconditionally returns true, never inspecting the SDK
      * return). Routing these through {@link #isSdkWriteSuccess} was the reported "most ADAS
@@ -25478,10 +25478,11 @@ public class BydDataCollector {
      * Boolean {@code false} or a benign NEGATIVE int, so a physically-successful write was
      * misreported as failed and the automation/keymap said it didn't work. This mirrors the
      * fix already applied to {@link #setMirrorsFolded} and {@link #setBrightnessViaMethodOn}.
-     * The invoke NOT throwing is the success signal; only a missing method or a thrown
-     * invoke is a real failure.
+     * A missing method or a thrown invoke is a failure, and so is a car that still reports
+     * another state afterwards ({@link #adasWriteTook}); its readback is reliable where the
+     * return code is not.
      */
-    private boolean setAdasReflection(String method, int value) {
+    private boolean setAdasReflection(String method, int value, java.util.function.IntSupplier state) {
         if (refuseDiLink5AdasNoOp(method)) return false;
         if (ensureAdasDevice() == null) {
             logger.warn(method + ": adasDevice unavailable");
@@ -25492,7 +25493,7 @@ public class BydDataCollector {
             if (VehicleActuatorBridge.isDiLink5RequestExpired()) return false;
             m.invoke(adasDevice, value);
             logger.info(method + "(" + value + ") invoked");
-            return true;
+            return adasWriteTook(method, value, state);
         } catch (NoSuchMethodException nsme) {
             logger.warn(method + ": not present on " + adasDevice.getClass().getSimpleName()
                     + " — unsupported on this OEM build");
@@ -25501,6 +25502,36 @@ public class BydDataCollector {
             logger.warn(method + "(" + value + ") failed: " + e.getMessage());
             return false;
         }
+    }
+
+    /**
+     * Whether the car took a driver-assist write. False only when it can be read and still reports
+     * another state; without a usable readback (car off, just switched on, no getter, greyed out)
+     * the write counts as done.
+     */
+    private boolean adasWriteTook(String method, int wanted, java.util.function.IntSupplier state) {
+        if (!drivingStatesReadable()) return true;
+        int now = ControlStates.settle(wanted, state, BydDataCollector::pauseForReadback);
+        synchronized (controlStatesLock) {
+            carSettingStates = null; // read again for the next publish
+        }
+        boolean took = ControlStates.took(wanted, now);
+        if (!took) logger.warn(method + ": the car still reports " + now + " instead of " + wanted);
+        return took;
+    }
+
+    private static boolean pauseForReadback() {
+        try {
+            Thread.sleep(100L);
+            return true;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
+    private int adasGetter(String getter) {
+        return getterInt(BydDeviceHelper.callGetter(adasDevice, getter));
     }
 
     /** DiLink 5's ADAS-device setters are constant-0 no-ops; the real controls are on DiPilot. */
@@ -25868,7 +25899,8 @@ public class BydDataCollector {
 
     /** Blind-Spot Detection on/off — reflection setBSDState (on=1/off=0). */
     public boolean setBlindSpotDetection(boolean enabled) {
-        return setAdasReflection("setBSDState", enabled ? 1 : 0);
+        return setAdasReflection("setBSDState", enabled ? 1 : 0,
+                () -> ControlStates.warningOnOff(adasGetter("getBSDState")));
     }
 
     /**
@@ -25889,12 +25921,13 @@ public class BydDataCollector {
         if (isDiLink5Vehicle()) {
             return setDiLink5DiPilotSwitch("setAiEmergencyBrakeState", "getAiEmergencyBrakeState", true);
         }
-        return setAdasReflection("setAEBState", 1);
+        return setAdasReflection("setAEBState", 1, () -> ControlStates.onOff(adasGetter("getAEBState")));
     }
 
     /** Traffic Sign Recognition on/off — reflection setSLAState (on=1/off=0). */
     public boolean setTrafficSignRecognition(boolean enabled) {
-        return setAdasReflection("setSLAState", enabled ? 1 : 0);
+        return setAdasReflection("setSLAState", enabled ? 1 : 0,
+                () -> ControlStates.onOff(adasGetter("getSLAState")));
     }
 
     /** Rear Cross Traffic Alert on/off (RCTA id, on=1/off=0). */
@@ -26021,14 +26054,16 @@ public class BydDataCollector {
         // then verify by readback; flip on mismatch so a wrong-polarity trim self-heals.
         int primary = enabled ? 0 : 1;
         int flipped = enabled ? 1 : 0;
+        // Give the car time to report it: flipping on a state that hasn't caught up yet would
+        // write the opposite of what was asked.
         boolean wrote = invokeEspWrite(m, primary);
-        Boolean now = readEspOn();
+        Boolean now = readEspOnAfterWrite(enabled);
         if (now != null) {
             if (now == enabled) return true;                  // confirmed correct
             logger.warn("setEspState: readback shows " + now + " after writing " + primary
                     + " for enabled=" + enabled + " — retrying flipped value " + flipped);
             invokeEspWrite(m, flipped);
-            Boolean after = readEspOn();
+            Boolean after = readEspOnAfterWrite(enabled);
             // Confirmed after flip, or (no second readback) assume the flip took.
             return after == null ? true : after == enabled;
         }
@@ -26053,19 +26088,18 @@ public class BydDataCollector {
         }
     }
 
-    /** ESP state as a resolved boolean (true=on/false=off), or null if unreadable. */
-    private Boolean readEspOn() {
-        int raw = getEspState();
-        if (raw == 0) return Boolean.TRUE;   // SDK inverted: 0 = ON
-        if (raw == 1) return Boolean.FALSE;  // 1 = OFF
-        return null;                          // -1 / unknown encoding → can't verify
+    /** ESP state after a write (true=on/false=off) once the car has had time to report it, or null if unreadable. */
+    private Boolean readEspOnAfterWrite(boolean wanted) {
+        int now = ControlStates.settle(wanted ? 1 : 0, () -> ControlStates.espOnOff(getEspState()),
+                BydDataCollector::pauseForReadback);
+        return now == ControlStates.UNKNOWN ? null : now == 1;
     }
 
     /**
      * Read the raw ESP/ESC state via the {@code getESPState()} reflection method on
      * {@code adasDevice} (matching the {@code setESPState} write path). Returns the raw
      * SDK int (INVERTED convention: 0=on / 1=off), or -1 when unreadable. NOTE: raw
-     * semantics differ from the old setting-HAL reader — callers use {@link #readEspOn()}
+     * semantics differ from the old setting-HAL reader — callers use {@link ControlStates#espOnOff}
      * for the resolved boolean. Kept public for on-device verification via
      * {@code GET /api/vehicle/adas}.
      */
@@ -30550,13 +30584,15 @@ public class BydDataCollector {
             return false;
         }
         try {
-            // Accept-on-no-throw (matches the OEM vehicle-control app's setBrakeAssistMode and
-            // our ADAS-reflection contract) — do NOT gate on the SDK return, which can be a
-            // benign non-zero/negative code the isSdkWriteSuccess helper reads as failure.
+            // Do NOT gate on the SDK return, which can be a benign non-zero/negative code the
+            // isSdkWriteSuccess helper reads as failure. The car's own readback decides.
             if (VehicleActuatorBridge.isDiLink5RequestExpired()) return false;
             m.invoke(device, mcuValue);
             logger.info("setBrakeFootSenseState(app=" + appLevel + " mcu=" + mcuValue + ") invoked");
-            return true;
+            return adasWriteTook("setBrakeFootSenseState", appLevel, () -> {
+                String feel = ControlStates.brakeFeel(adasGetter("getBrakeFootSenseState"));
+                return feel == null ? ControlStates.UNKNOWN : "comfort".equals(feel) ? 0 : 1;
+            });
         } catch (Exception e) {
             logger.warn("setBrakeFootSenseState(app=" + appLevel + " mcu=" + mcuValue + ") failed: " + e.getMessage());
             return false;
