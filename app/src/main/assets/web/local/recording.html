@@ -527,23 +527,11 @@
                         <div class="setting-row">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="recording.geocoding_enabled_name">Tag dashcam recordings with place names</div>
-                                <div class="setting-desc" data-i18n="recording.geocoding_enabled_desc">Look up the district or city where each recording starts and add the place name to its sidecar. Off by default.</div>
+                                <div class="setting-desc" data-i18n="recording.geocoding_enabled_desc">Look up the district or city where each recording starts and save it with the clip. Off by default.</div>
                             </div>
                             <div class="setting-control">
                                 <label class="toggle-switch">
                                     <input type="checkbox" id="geocodingEnabled" onchange="RecSettings.toggleGeocodingEnabled()">
-                                    <span class="toggle-slider"></span>
-                                </label>
-                            </div>
-                        </div>
-                        <div class="setting-row">
-                            <div class="setting-info">
-                                <div class="setting-name" data-i18n="recording.geocoding_embed_location_name">Embed GPS in video metadata</div>
-                                <div class="setting-desc" data-i18n="recording.geocoding_embed_location_desc">Store the clip's starting GPS coordinates inside the MP4 file itself. Apps that support MP4 location metadata can read it; check Google Photos with a sample clip. This setting is independent of place-name tagging.</div>
-                            </div>
-                            <div class="setting-control">
-                                <label class="toggle-switch">
-                                    <input type="checkbox" id="geocodingEmbedLocation" onchange="RecSettings.toggleGeocodingEmbedLocation()">
                                     <span class="toggle-slider"></span>
                                 </label>
                             </div>
@@ -560,13 +548,25 @@
                                 </label>
                             </div>
                         </div>
-                        <div class="setting-row rec-sub-row" style="border-bottom:none;">
+                        <div class="setting-row rec-sub-row">
                             <div class="setting-info" style="flex:1 1 auto;">
                                 <div class="setting-name" data-i18n="recording.geocoding_custom_url_name">Custom Nominatim URL</div>
                                 <div class="setting-desc" data-i18n="recording.geocoding_custom_url_desc">Optional. Point to a self-hosted instance to skip the public OSM endpoint entirely. Shared with Sentry.</div>
                             </div>
                             <div class="setting-control">
                                 <input type="url" id="geocodingCustomUrl" class="text-input" inputmode="url" placeholder="https://nominatim.example.com" disabled onchange="RecSettings.saveGeocodingCustomUrl()" />
+                            </div>
+                        </div>
+                        <div class="setting-row" style="border-bottom:none;">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="recording.geocoding_embed_location_name">Save the GPS position in the video file</div>
+                                <div class="setting-desc" data-i18n="recording.geocoding_embed_location_desc">Writes where each recording starts into the video itself, so photo and map apps can show it. Anyone you send the video to can see it too. Off by default.</div>
+                            </div>
+                            <div class="setting-control">
+                                <label class="toggle-switch">
+                                    <input type="checkbox" id="geocodingEmbedLocation" onchange="RecSettings.toggleGeocodingEmbedLocation()">
+                                    <span class="toggle-slider"></span>
+                                </label>
                             </div>
                         </div>
                     </div>
