@@ -661,6 +661,7 @@ public final class BydDeviceHelper {
                 logger.debug("callManagerSetInt: setInt(int,int,int) unavailable");
                 return Integer.MIN_VALUE;
             }
+            CarWrites.SENT.feature(featureId, value);
             Object result = setInt.invoke(manager, deviceType, featureId, value);
             return result instanceof Number
                     ? ((Number) result).intValue() : Integer.MIN_VALUE;
@@ -743,6 +744,7 @@ public final class BydDeviceHelper {
         Method m = lookupPublicMethodCached(device.getClass(), methodName,
                 publicIntMethodCache, INT_PARAMS);
         if (m == null) return null;
+        CarWrites.SENT.method(methodName, param1);
         try {
             return m.invoke(device, param1);
         } catch (java.lang.reflect.InvocationTargetException e) {
@@ -771,6 +773,7 @@ public final class BydDeviceHelper {
             Method method = lookupPublicMethodCached(
                     device.getClass(), methodName, publicIntMethodCache, INT_PARAMS);
             if (method == null) continue;
+            CarWrites.SENT.method(methodName, value);
             try {
                 Object result = method.invoke(device, value);
                 if (result instanceof Boolean) return (Boolean) result;
@@ -802,6 +805,7 @@ public final class BydDeviceHelper {
         Method m = lookupPublicMethodCached(device.getClass(), methodName,
                 publicIntIntMethodCache, INT_INT_PARAMS);
         if (m == null) return null;
+        CarWrites.SENT.method(methodName, param1, param2);
         try {
             return m.invoke(device, param1, param2);
         } catch (java.lang.reflect.InvocationTargetException e) {
@@ -824,6 +828,7 @@ public final class BydDeviceHelper {
         Method m = lookupPublicMethodCached(device.getClass(), methodName,
                 publicInt3MethodCache, INT3_PARAMS);
         if (m == null) return null;
+        CarWrites.SENT.method(methodName, p1, p2, p3);
         try {
             return m.invoke(device, p1, p2, p3);
         } catch (java.lang.reflect.InvocationTargetException e) {
@@ -840,6 +845,7 @@ public final class BydDeviceHelper {
         Method m = lookupPublicMethodCached(device.getClass(), methodName,
                 publicInt4MethodCache, INT4_PARAMS);
         if (m == null) return null;
+        CarWrites.SENT.method(methodName, p1, p2, p3, p4);
         try {
             return m.invoke(device, p1, p2, p3, p4);
         } catch (java.lang.reflect.InvocationTargetException e) {
@@ -861,6 +867,7 @@ public final class BydDeviceHelper {
         Method m = lookupPublicMethodCached(device.getClass(), methodName,
                 publicIntArrayMethodCache, INT_ARRAY_PARAMS);
         if (m == null) return null;
+        CarWrites.SENT.method(methodName, values);
         try {
             return m.invoke(device, (Object) values.clone());
         } catch (java.lang.reflect.InvocationTargetException e) {
@@ -2417,6 +2424,7 @@ public final class BydDeviceHelper {
             Object eventValue = eventValueClass.getConstructor(new Class[0]).newInstance(new Object[0]);
             eventValueClass.getField("intValue").setInt(eventValue, value);
             Method setMethod = device.getClass().getMethod("set", int[].class, eventValueClass);
+            CarWrites.SENT.feature(featureId, value);
             Object result = setMethod.invoke(device, new int[]{featureId}, eventValue);
             if (result instanceof Integer) {
                 return ((Integer) result).intValue();
@@ -2475,6 +2483,7 @@ public final class BydDeviceHelper {
                 eventValueClass.getField("intArrayValue").set(eventValue, values);
             }
             Method setMethod = device.getClass().getMethod("set", int[].class, eventValueClass);
+            CarWrites.SENT.feature(ids.length == 0 ? 0 : ids[0], values);
             Object result = setMethod.invoke(device, ids, eventValue);
             if (result instanceof Integer) {
                 return ((Integer) result).intValue();
@@ -2501,6 +2510,7 @@ public final class BydDeviceHelper {
             Object eventValue = eventValueClass.getConstructor(new Class[0]).newInstance(new Object[0]);
             eventValueClass.getField("intValue").setInt(eventValue, value);
             Method setMethod = device.getClass().getMethod("set", int[].class, eventValueClass);
+            CarWrites.SENT.feature(featureId, value);
             Object result = setMethod.invoke(device, new int[]{featureId}, eventValue);
             return result instanceof Integer ? (Integer) result : null;
         } catch (Exception e) {
@@ -2522,6 +2532,7 @@ public final class BydDeviceHelper {
             Method m = findMethodCached(device, "set", setSingleMethodCache,
                     int.class, int.class, int.class);
             if (m != null) {
+                CarWrites.SENT.feature(featureId, value);
                 Object result = m.invoke(device, deviceType, featureId, value);
                 if (result instanceof Number) return ((Number) result).intValue();
             }
@@ -2545,6 +2556,7 @@ public final class BydDeviceHelper {
             Method m = findMethodCached(device, "set", setBatchMethodCache,
                     int.class, int[].class, int[].class);
             if (m != null) {
+                CarWrites.SENT.feature(featureIds.length == 0 ? 0 : featureIds[0], values);
                 Object result = m.invoke(device, deviceType, featureIds, values);
                 if (result instanceof Number) return ((Number) result).intValue();
             }
@@ -2568,6 +2580,7 @@ public final class BydDeviceHelper {
             Method m = findMethodCached(device, "set", setBufferMethodCache,
                     int.class, int.class, byte[].class);
             if (m != null) {
+                CarWrites.SENT.feature(featureId);
                 Object result = m.invoke(device, deviceType, featureId, buffer);
                 if (result instanceof Number) return ((Number) result).intValue();
             }
