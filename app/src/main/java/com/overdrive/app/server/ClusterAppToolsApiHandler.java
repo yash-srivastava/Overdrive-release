@@ -5,7 +5,9 @@ import com.overdrive.app.launcher.ClusterAppDensity;
 import com.overdrive.app.launcher.DiLink5ClusterCast;
 import com.overdrive.app.logging.DaemonLogger;
 import com.overdrive.app.monitor.BoundedShell;
+import com.overdrive.app.navmap.cluster.MapNotificationAccess;
 import com.overdrive.app.services.ClusterTextInputAccess;
+import com.overdrive.app.util.ShellUser;
 import org.json.JSONObject;
 
 import java.io.OutputStream;
@@ -34,6 +36,29 @@ public final class ClusterAppToolsApiHandler {
                     && ClusterTextInputAccess.ensureListed(ClusterAppToolsApiHandler::settingsShell);
             logger.info("Cluster keyboard: accessibility service listed=" + listed);
             HttpResponse.sendJson(out, new JSONObject().put("success", listed).toString());
+            return true;
+        }
+        if (clean.equals(MapNotificationAccess.PATH) && method.equals("POST")) {
+            if (!keyboardCallerAllowed(HttpServer.callerFacts())) {
+                HttpResponse.sendJson(out, 403, "{\"success\":false}");
+                return true;
+            }
+            JSONObject request;
+            try {
+                request = new JSONObject(body == null || body.isEmpty() ? "{}" : body);
+            } catch (org.json.JSONException malformed) {
+                request = new JSONObject();
+            }
+            Object raw = request.opt("allowed");
+            if (!(raw instanceof Boolean)) {
+                HttpResponse.sendJsonError(out, "allowed must be true or false");
+                return true;
+            }
+            boolean allowed = (Boolean) raw;
+            boolean done = MapNotificationAccess.set(allowed, ShellUser.targetUserId(),
+                    ClusterAppToolsApiHandler::settingsShell);
+            logger.info("Cluster notification access: allowed=" + allowed + " done=" + done);
+            HttpResponse.sendJson(out, new JSONObject().put("success", done).put("allowed", allowed).toString());
             return true;
         }
         if (!clean.equals("/api/cluster/apps/density")) return false;
