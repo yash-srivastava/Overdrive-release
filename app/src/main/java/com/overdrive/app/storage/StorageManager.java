@@ -9820,8 +9820,8 @@ public class StorageManager {
 
     /**
      * Clamp ceiling (MB) used by loadConfig and the limit setters for a configured
-     * storage type. Same as {@link #getEffectiveMaxLimitMb} EXCEPT that an UNMOUNTED
-     * external volume yields {@link #UNMOUNTED_EXTERNAL_CEILING_MB}, which is above any
+     * storage type. Same as {@link #getEffectiveMaxLimitMb} EXCEPT that an external
+     * volume of unknown size yields {@link #UNMOUNTED_EXTERNAL_CEILING_MB}, which is above any
      * real card, so a persisted external limit is kept as is while the card is absent
      * (there is no upward re-clamp on remount). When the external IS mounted we use the
      * real ceiling, so a genuine card SWAP to a smaller volume is still clamped.
@@ -9832,16 +9832,17 @@ public class StorageManager {
         if (type == StorageType.INTERNAL) return getEffectiveMaxLimitMb(StorageType.INTERNAL);
         boolean mounted = (type == StorageType.SD_CARD) ? sdCardAvailable
                         : (type == StorageType.USB) ? usbAvailable : false;
-        return mounted ? getEffectiveMaxLimitMb(type) : UNMOUNTED_EXTERNAL_CEILING_MB;
+        // A mounted card can read as 0 bytes for a moment: its size is unknown then, too.
+        long totalBytes = mounted ? liveVolumeTotalBytes(type) : 0;
+        return totalBytes > 0 ? volumeCeilingMb(totalBytes) : UNMOUNTED_EXTERNAL_CEILING_MB;
     }
 
     /**
      * Re-clamp ceiling (MB) for {@link #reclampLimitsToMountedCeilings}, honoring the
      * SAME transient-zero guard the storage-type setters use ({@code liveTotal > 0}).
      *
-     * <p>{@link #loadTimeCeilingMb} is unsafe to down-clamp against here: for an
-     * external type it gates on {@code sdCardAvailable}/{@code usbAvailable} and then
-     * calls {@link #getEffectiveMaxLimitMb}, which collapses to internal's ~8GB
+     * <p>{@link #getEffectiveMaxLimitMb} is unsafe to down-clamp against here: it
+     * collapses to internal's ~8GB
      * ceiling whenever the live StatFs read returns 0 (a FUSE/vold hiccup mid-remount)
      * even though the card is still mounted. reclamp persists its result via
      * saveConfig() and only ever GROWS back via min(realCeiling, current) — so a
