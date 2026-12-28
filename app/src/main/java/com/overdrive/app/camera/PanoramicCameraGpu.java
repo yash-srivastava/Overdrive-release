@@ -12358,7 +12358,9 @@ public class PanoramicCameraGpu {
             // Record exactly what was sent, so the per-frame catch-up compares against the real ask.
             int hal = halFpsFor(fps);
             AvmCameraHelper.setCameraFps(owner.camera, hal);
-            halFpsAsked = hal;
+            synchronized (legacyFpsLock) {
+                if (owner == legacyFpsOwner && owner.camera == cameraObj) halFpsAsked = hal;
+            }
         } catch (Throwable t) {
             if (opening) throw t;
             logger.warn("Live setCameraFps failed: " + t.getMessage());
