@@ -2849,7 +2849,8 @@ public final class RemoteAccessApiHandler {
                 .put("blockedBy", com.overdrive.app.remoteaccess.ProximityBlockedBy.of(
                         com.overdrive.app.config.ServiceModeFeatureGate.isPaused("proximity"),
                         com.overdrive.app.ui.model.ParkedShutdown.isSocCutoffLatched(),
-                        UnifiedConfigManager.isVehicleOnOnlyMode()))
+                        UnifiedConfigManager.isVehicleOnOnlyMode(),
+                        UnifiedConfigManager.isDi5SentryWithoutKeepAlive()))
                 .put("capabilities", new JSONObject()
                         .put("bluetooth", connectedRssi)
                         .put("bluetoothReconnect", BluetoothPlatformSupport.reconnectSupported())

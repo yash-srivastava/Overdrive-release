@@ -89,6 +89,9 @@ public class Di5SentryWithoutKeepAliveTest {
         assertTrue(acc.contains("&& inSentryMode\n"
                 + "                        && !com.overdrive.app.config.UnifiedConfigManager\n"
                 + "                                .isVehicleOnOnlyMode();"));
+        // The Proximity page says why it cannot act.
+        assertTrue(read("app/src/main/java/com/overdrive/app/server/RemoteAccessApiHandler.java")
+                .contains("UnifiedConfigManager.isDi5SentryWithoutKeepAlive()))"));
     }
 
     @Test
