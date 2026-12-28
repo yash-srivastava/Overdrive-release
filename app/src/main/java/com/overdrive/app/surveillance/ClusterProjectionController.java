@@ -2110,7 +2110,8 @@ public final class ClusterProjectionController {
                 }
                 sizeProfileOpcode = size.getProfile();
                 ClusterSizeSeed.Seed seed = lastSizeSeed;
-                String sizeSource = sizeProfileOpcode + (size.getSaved() ? " (saved setting)"
+                String sizeSource = sizeProfileOpcode + (size.getSaved()
+                        ? " (saved setting" + (sizeProfileOpcode == seedDefault ? ")" : "; the car suggests " + seedDefault + ")")
                         : " (seed from " + (seed != null ? seed.getSource() : "model") + ")");
                 if (!sizeSource.equals(lastSizeSource)) {
                     lastSizeSource = sizeSource;

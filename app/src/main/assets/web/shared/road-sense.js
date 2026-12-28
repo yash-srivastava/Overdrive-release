@@ -132,8 +132,8 @@ BYD.roadSense = {
         bsCornerCluster: 'tr',
         bsCornerLeftCluster: 'tr',
         bsCornerRightCluster: 'tr',
-        // Cluster projection layout = OEM size profile (29=8.8", 30=12.3", 31=10.25").
-        // 31 is the confirmed-correct default for this cluster.
+        // Cluster projection layout = OEM size profile (29=8.8", 30=12.3", 31=10.25"). Until one
+        // is saved the daemon goes by the car; loadClusterStatus() puts that one here.
         bsClusterLayout: 31,
         // Map → cluster projection. autoProjectCluster lives in the UCM `navMap`
         // section (read by the daemon on ACC-on); the live projecting state is NOT
@@ -1969,7 +1969,7 @@ BYD.roadSense = {
     // projecting state is NOT a config value; it comes from the status endpoint.
     // The "auto-project on ACC-on" toggle IS a preference, persisted in the UCM
     // `navMap` section for the daemon to read on power-up.
-    //   GET  /api/navmap/cluster/status → { success, projecting }
+    //   GET  /api/navmap/cluster/status → { success, projecting, clusterSize }
     //   POST /api/navmap/cluster/start  → { success, projecting }
     //   POST /api/navmap/cluster/stop   → { success, projecting }
     // All POSTs use fetch() (the in-app WebView drops XHR POST bodies).
@@ -1985,6 +1985,7 @@ BYD.roadSense = {
         try {
             const resp = await fetch('/api/navmap/cluster/status');
             const data = await resp.json();
+            if (data && data.success) this._showClusterSize(data.clusterSize);
             if (this._clusterProjectPending
                     || writeVersion !== this._clusterProjectVersion) return;
             const projecting = !!(data && data.success && data.projecting);
@@ -1998,6 +1999,17 @@ BYD.roadSense = {
                 this._setClusterBadge(false);
             }
         }
+    },
+
+    /** The size the daemon uses, saved or the car's own, in both pickers; not over one that waits for Apply. */
+    _showClusterSize(n) {
+        var saved = this._bsDisplaySaved || {};
+        if ((n !== 29 && n !== 30 && n !== 31) || this.config.bsClusterLayout !== saved.bsClusterLayout) return;
+        this.config.bsClusterLayout = saved.bsClusterLayout = n;
+        ['rsClusterLayout', 'bsClusterLayout'].forEach(function (id) {
+            var sel = document.getElementById(id);
+            if (sel && !sel.disabled) sel.value = String(n);
+        });
     },
 
     // Set the SHARED cluster size profile from the Map tab. Writes
@@ -2018,6 +2030,8 @@ BYD.roadSense = {
         try {
             const ok = await this._bsSave({ clusterSizeProfile: n });
             if (ok) {
+                if (this._bsDisplaySaved) this._bsDisplaySaved.bsClusterLayout = n;
+                this._bsMarkDirty();
                 this._toastSaved();
             } else {
                 this.config.bsClusterLayout = previous;
@@ -3418,13 +3432,12 @@ BYD.roadSense = {
         var btn = document.getElementById('bsApplyBtn');
         if (btn) { btn.disabled = true; }
         // Build per-target geometry presets so the daemon recomputes px from the
-        // live panel; include target + cluster layout in the same delta.
+        // live panel; include the target in the same delta.
         // PER-SIDE corners persist as cornerLeft/cornerRight inside each geometry
         // object. Keep the legacy single `corner` in sync with the LEFT side so an
         // older daemon (or a fallback read) still gets a sensible value.
         var delta = {
             target: c.bsTarget,
-            clusterSizeProfile: c.bsClusterLayout,
             geometry: {
                 sizePct: c.bsSizePct,
                 corner: c.bsCornerLeft,
@@ -3438,6 +3451,8 @@ BYD.roadSense = {
                 cornerRight: c.bsCornerRightCluster
             }
         };
+        // Only a size somebody picked: a wrong one draws the car's own cluster too small as well (#2813).
+        if (c.bsClusterLayout !== (this._bsDisplaySaved || {}).bsClusterLayout) delta.clusterSizeProfile = c.bsClusterLayout;
         var ok = await this._bsSave(delta);
         if (ok) {
             this._bsSyncNative();
