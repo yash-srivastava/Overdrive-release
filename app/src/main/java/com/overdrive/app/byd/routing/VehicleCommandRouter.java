@@ -481,8 +481,11 @@ public final class VehicleCommandRouter {
         public final boolean rateLimited;
         public final boolean unsupported;
         public final boolean blockedDriving;
-        private CloudOutcome(boolean s, boolean r, boolean u, boolean b) {
-            success = s; rateLimited = r; unsupported = u; blockedDriving = b;
+        /** BYD answered the request itself with an error, so nothing went to the car. */
+        public final boolean refused;
+        private CloudOutcome(boolean s, boolean r, boolean u, boolean b) { this(s, r, u, b, false); }
+        private CloudOutcome(boolean s, boolean r, boolean u, boolean b, boolean f) {
+            success = s; rateLimited = r; unsupported = u; blockedDriving = b; refused = f;
         }
         public static CloudOutcome success() { return new CloudOutcome(true, false, false, false); }
         public static CloudOutcome failed() { return new CloudOutcome(false, false, false, false); }
@@ -491,6 +494,7 @@ public final class VehicleCommandRouter {
         public static CloudOutcome blockedDriving() {
             return new CloudOutcome(false, false, false, true);
         }
+        public static CloudOutcome refused() { return new CloudOutcome(false, false, false, false, true); }
     }
 
     // ── Concrete commands ───────────────────────────────────────────────
@@ -524,6 +528,7 @@ public final class VehicleCommandRouter {
 
     public static final class UnlockCommand extends VehicleCommand {
         private final boolean confirmLanded;
+        private volatile boolean cloudRefused;
         public UnlockCommand() { this(true); }
         /** {@code confirmLanded=false} for callers that confirm and re-send on their own. */
         public UnlockCommand(boolean confirmLanded) { this.confirmLanded = confirmLanded; }
@@ -532,8 +537,12 @@ public final class VehicleCommandRouter {
         public Capability sdkCapability() { return Capability.AVAILABLE; }
         public RoutePreference defaultPreference() { return RoutePreference.SDK_FIRST; }
         public CloudOutcome executeViaCloud(BydCloudClient client, String vin) throws Exception {
-            return remoteCommand(client, vin, "OPENDOOR", null);
+            CloudOutcome outcome = remoteCommand(client, vin, "OPENDOOR", null);
+            cloudRefused = outcome.refused;
+            return outcome;
         }
+        /** See {@link CloudOutcome#refused}. */
+        public boolean cloudRefused() { return cloudRefused; }
         public boolean executeViaSdk(BydDataCollector c) {
             if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
                 return c.setDiLink5AllDoorsLocked(false);
@@ -4368,7 +4377,8 @@ public final class VehicleCommandRouter {
             return CloudOutcome.blockedDriving();
         }
         if (CLOUD_CODE_RATE_LIMITED.equals(r.code)) return CloudOutcome.rateLimited();
-        return CloudOutcome.failed();
+        // Code 0: BYD took the command, only its result failed or never came.
+        return r.code.isEmpty() || "0".equals(r.code) ? CloudOutcome.failed() : CloudOutcome.refused();
     }
 
     private static boolean isCloudCallCancelled(AtomicBoolean cancelled) {

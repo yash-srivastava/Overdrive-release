@@ -1,6 +1,7 @@
 package com.overdrive.app.byd.routing;
 
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BooleanSupplier;
 import java.util.function.IntSupplier;
 import java.util.function.Supplier;
 
@@ -21,30 +22,39 @@ public final class UnlockCloudLeg {
     public final boolean landed;
     /** A lock was asked for after this unlock; nothing more may be sent for it. */
     public final boolean superseded;
+    private final boolean refused;
 
-    private UnlockCloudLeg(VehicleCommandRouter.CommandResult result, boolean landed, boolean superseded) {
+    private UnlockCloudLeg(VehicleCommandRouter.CommandResult result, boolean landed, boolean superseded,
+                           boolean refused) {
         this.result = result;
         this.landed = landed;
         this.superseded = superseded;
+        this.refused = refused;
     }
 
     /** Every local lock write reports here, whatever asked for it. */
     static void noteLockRequested() { LOCK_REQUESTS.incrementAndGet(); }
 
-    /** The command left the head unit, so an unlocked door can be its doing. */
+    /** How many locks were asked for so far: read it when the unlock request starts. */
+    public static long lockRequests() { return LOCK_REQUESTS.get(); }
+
+    /** BYD took the command, so an unlocked door can be its doing. */
     public boolean sent() {
-        return result.outcome == VehicleCommandRouter.Outcome.SUCCESS
-                || result.outcome == VehicleCommandRouter.Outcome.UNKNOWN;
+        return !refused && (result.outcome == VehicleCommandRouter.Outcome.SUCCESS
+                || result.outcome == VehicleCommandRouter.Outcome.UNKNOWN);
     }
 
     /**
      * Runs {@code leg} on the calling thread, which carries the request's step-up approval. The door is
      * watched from a second thread that interrupts the leg once the door is unlocked or a lock is asked
      * for; the router cancels an interrupted leg and sends nothing afterwards. Call it with a locked door.
+     *
+     * @param refused      after the leg: BYD answered the request itself with an error
+     * @param lockRequests {@link #lockRequests()} as it was when the unlock was asked for
      */
-    public static UnlockCloudLeg run(Supplier<VehicleCommandRouter.CommandResult> leg, IntSupplier door)
-            throws InterruptedException {
-        Watch watch = new Watch(door, Thread.currentThread(), LOCK_REQUESTS.get());
+    public static UnlockCloudLeg run(Supplier<VehicleCommandRouter.CommandResult> leg, BooleanSupplier refused,
+                                     IntSupplier door, long lockRequests) throws InterruptedException {
+        Watch watch = new Watch(door, Thread.currentThread(), lockRequests);
         Thread watcher = new Thread(watch, "unlock-door-watch");
         watcher.setDaemon(true);
         watcher.start();
@@ -55,12 +65,13 @@ public final class UnlockCloudLeg {
             } finally {
                 if (watch.legEnded()) Thread.interrupted();
             }
-            UnlockCloudLeg ended = new UnlockCloudLeg(result, watch.landed, watch.superseded);
+            boolean notSent = refused.getAsBoolean();
+            UnlockCloudLeg ended = new UnlockCloudLeg(result, watch.landed, watch.superseded, notSent);
             // A leg that timed out had the door watched all along.
             if (!ended.sent() || ended.landed || ended.superseded
                     || result.error instanceof java.util.concurrent.TimeoutException) return ended;
             watcher.join(AFTER_LEG_MS);
-            return new UnlockCloudLeg(result, watch.landed, watch.superseded);
+            return new UnlockCloudLeg(result, watch.landed, watch.superseded, notSent);
         } finally {
             watch.stopped = true;
         }

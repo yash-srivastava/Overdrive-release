@@ -216,7 +216,7 @@ public class VehicleControlApiHandlerDoorLockConfirmationTest {
         assertTrue(router.contains("return com.overdrive.app.byd.RemoteKeyControl.unlockConfirmed(\n"
                 + "                    c.getRuntimeContext(), confirmLanded ? c : null);"));
         assertTrue(router.contains("return remoteCommand(client, vin, \"LOCKDOOR\", null);"));
-        assertTrue(router.contains("return remoteCommand(client, vin, \"OPENDOOR\", null);"));
+        assertTrue(router.contains("CloudOutcome outcome = remoteCommand(client, vin, \"OPENDOOR\", null);"));
         assertEquals(1, count(router, "public CommandResult executeCloudOnly(VehicleCommand cmd)"));
     }
 

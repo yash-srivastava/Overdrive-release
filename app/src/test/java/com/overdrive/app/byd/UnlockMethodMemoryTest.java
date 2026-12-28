@@ -66,4 +66,24 @@ public class UnlockMethodMemoryTest {
         Files.write(file.toPath(), "off.wifi=CLOUD\non.wifi=\\u00".getBytes("UTF-8"));
         assertFalse(new UnlockMethodMemory(file).leads(OFF_WIFI, CLOUD));
     }
+
+    @Test
+    public void theCloudLeadsOnlyOnceItWasNeededTwiceInARow() {
+        File file = new File(folder.getRoot(), "methods");
+        UnlockMethodMemory memory = new UnlockMethodMemory(file);
+        assertFalse(memory.cloudWorked(OFF_WIFI));
+        assertFalse("the car may just have been busy", memory.leads(OFF_WIFI, CLOUD));
+        memory.localWorked(OFF_WIFI);
+        assertFalse("a local unlock in between starts over", memory.cloudWorked(OFF_WIFI));
+        assertFalse("another situation doesn't count", memory.cloudWorked(ON_WIFI));
+
+        UnlockMethodMemory restarted = new UnlockMethodMemory(file);
+        assertTrue(restarted.cloudWorked(OFF_WIFI));
+        assertTrue(restarted.leads(OFF_WIFI, CLOUD));
+        assertTrue("it stays in front while it works", restarted.cloudWorked(OFF_WIFI));
+
+        restarted.worked(ON_WIFI, FOUR_DOOR);
+        assertFalse("the four-door write is local too", restarted.cloudWorked(ON_WIFI));
+        assertTrue(restarted.leads(ON_WIFI, FOUR_DOOR));
+    }
 }

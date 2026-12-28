@@ -1941,14 +1941,15 @@ public class VehicleControlApiHandler {
      * is set from that verdict only. {@code BLOCKED_DRIVING} from the local leg returns today's
      * routed response unchanged.
      *
-     * <p>Legacy unlock: where BYD's cloud was what last unlocked the car ({@code UnlockMethodMemory}: car
-     * on or off, on Wi-Fi or not) and {@code cloudFallback} is on, that ONE cloud leg goes first and the
-     * local leg follows it if the door stays locked. The door is read during the leg, so an unlock counts
-     * whatever BYD's result poll says.
+     * <p>Legacy unlock: where BYD's cloud was needed twice in a row ({@code UnlockMethodMemory}: car on or
+     * off, on Wi-Fi or not) and {@code cloudFallback} is on, that ONE cloud leg goes first and the local leg
+     * follows it if the door stays locked. The door is read during the leg, so an unlock counts whatever
+     * BYD's result poll says. A lock asked for since the unlock began ends it: no cloud leg after that.
      */
     private static JSONObject routeDoorLockWithLocalConfirmation(VehicleCommand cmd, String action,
                                                                  boolean lock) throws Exception {
         long started = android.os.SystemClock.elapsedRealtime();
+        long locksBefore = com.overdrive.app.byd.routing.UnlockCloudLeg.lockRequests();
         String logPrefix = lock ? "Lock: routed result=" : "Unlock: routed result=";
         int target = lock ? BydDataCollector.DOOR_STATE_LOCK : BydDataCollector.DOOR_STATE_UNLOCK;
         boolean diLink5 = com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected();
@@ -1964,7 +1965,7 @@ public class VehicleControlApiHandler {
         if (situation != null && cloudFallbackOn
                 && memory.leads(situation, com.overdrive.app.byd.UnlockMethodMemory.Method.CLOUD)
                 && collector.readDoorLockState() == BydDataCollector.DOOR_STATE_LOCK) {
-            cloudFirst = unlockByCloud(cloudCommand, collector, situation);
+            cloudFirst = unlockByCloud(cloudCommand, cmd, collector, situation, locksBefore);
             if (cloudFirst.landed || cloudFirst.superseded) {
                 com.overdrive.app.remoteaccess.DiLink5GateActuationPolicy.DoorLockVerdict verdict =
                         com.overdrive.app.remoteaccess.DiLink5GateActuationPolicy.manualDoorLockVerdict(
@@ -2002,18 +2003,28 @@ public class VehicleControlApiHandler {
         if (sdkAccepted) {
             first = confirmDoorLockLocally(collector, diLink5, rail, target,
                     com.overdrive.app.remoteaccess.DiLink5GateActuationPolicy.confirmationWindowMs(rail));
+            if (situation != null
+                    && first == com.overdrive.app.remoteaccess.DiLink5GateActuationPolicy.Confirmation.CONFIRMED) {
+                memory.localWorked(situation);
+            }
         }
         // ONE cloud leg, unless it already went first: after a refused local leg always (today's
         // SDK_FIRST), after an accepted but unconfirmed one only with the switch on; never after a
         // local confirmation.
         boolean cloudLegDue = cloudFirst == null && (!sdkAccepted || (cloudFallbackOn
                 && first != com.overdrive.app.remoteaccess.DiLink5GateActuationPolicy.Confirmation.CONFIRMED));
+        if (cloudLegDue && situation != null
+                && com.overdrive.app.byd.routing.UnlockCloudLeg.lockRequests() != locksBefore) {
+            logger.info("Unlock: a lock was asked for meanwhile, no cloud command");
+            cloudLegDue = false;
+        }
         CommandResult cloud = cloudFirst == null ? null : cloudFirst.result;
         boolean cloudLanded = false;
         com.overdrive.app.remoteaccess.DiLink5GateActuationPolicy.Confirmation second = null;
         if (cloudLegDue && situation != null
                 && collector.readDoorLockState() == BydDataCollector.DOOR_STATE_LOCK) {
-            com.overdrive.app.byd.routing.UnlockCloudLeg leg = unlockByCloud(cloudCommand, collector, situation);
+            com.overdrive.app.byd.routing.UnlockCloudLeg leg =
+                    unlockByCloud(cloudCommand, cmd, collector, situation, locksBefore);
             cloud = leg.result;
             cloudLanded = leg.landed;
             second = leg.landed ? com.overdrive.app.remoteaccess.DiLink5GateActuationPolicy.Confirmation.CONFIRMED
@@ -2048,13 +2059,16 @@ public class VehicleControlApiHandler {
 
     /** The cloud leg for a locked legacy door, judged by that door; an unlock it caused is remembered. */
     private static com.overdrive.app.byd.routing.UnlockCloudLeg unlockByCloud(
-            java.util.function.Supplier<CommandResult> cloudCommand, BydDataCollector collector, String situation)
-            throws InterruptedException {
+            java.util.function.Supplier<CommandResult> cloudCommand, VehicleCommand cmd, BydDataCollector collector,
+            String situation, long locksBefore) throws InterruptedException {
         com.overdrive.app.byd.routing.UnlockCloudLeg leg = com.overdrive.app.byd.routing.UnlockCloudLeg.run(
-                cloudCommand, collector::readDoorLockState);
-        if (leg.landed && leg.sent()) {
-            com.overdrive.app.byd.UnlockMethodMemory.shared().worked(
-                    situation, com.overdrive.app.byd.UnlockMethodMemory.Method.CLOUD);
+                cloudCommand,
+                () -> cmd instanceof VehicleCommandRouter.UnlockCommand
+                        && ((VehicleCommandRouter.UnlockCommand) cmd).cloudRefused(),
+                collector::readDoorLockState, locksBefore);
+        if (leg.landed && leg.sent()
+                && !com.overdrive.app.byd.UnlockMethodMemory.shared().cloudWorked(situation)) {
+            logger.info("Unlock: only the cloud worked (" + situation + "); it goes first if that happens again");
         }
         // The router does this only for an acknowledged command.
         if (leg.landed && leg.result.outcome != VehicleCommandRouter.Outcome.SUCCESS) {

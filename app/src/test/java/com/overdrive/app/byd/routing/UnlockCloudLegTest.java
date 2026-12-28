@@ -41,7 +41,7 @@ public class UnlockCloudLegTest {
             assertSame("the step-up approval lives on the request thread", request, Thread.currentThread());
             door.set(UNLOCK);
             return waitForInterrupt();
-        }, door::get);
+        }, () -> false, door::get, UnlockCloudLeg.lockRequests());
 
         assertTrue(leg.landed);
         assertTrue(leg.sent());
@@ -49,10 +49,10 @@ public class UnlockCloudLegTest {
     }
 
     @Test(timeout = 15_000L)
-    public void aRefusedAnswerStillWaitsForTheDoor() throws Exception {
+    public void aFailedResultStillWaitsForTheDoor() throws Exception {
         long started = System.nanoTime();
-        UnlockCloudLeg leg = UnlockCloudLeg.run(UnlockCloudLegTest::unknown,
-                () -> System.nanoTime() - started > 1_000_000_000L ? UNLOCK : LOCK);
+        UnlockCloudLeg leg = UnlockCloudLeg.run(UnlockCloudLegTest::unknown, () -> false,
+                () -> System.nanoTime() - started > 1_000_000_000L ? UNLOCK : LOCK, UnlockCloudLeg.lockRequests());
 
         assertTrue(leg.landed);
         assertEquals(VehicleCommandRouter.Outcome.UNKNOWN, leg.result.outcome);
@@ -60,7 +60,8 @@ public class UnlockCloudLegTest {
 
     @Test(timeout = 5_000L)
     public void aCommandThatNeverLeftDoesNotWait() throws Exception {
-        UnlockCloudLeg leg = UnlockCloudLeg.run(UnlockCloudLegTest::failed, door::get);
+        UnlockCloudLeg leg = UnlockCloudLeg.run(UnlockCloudLegTest::failed, () -> false, door::get,
+                UnlockCloudLeg.lockRequests());
 
         assertFalse(leg.sent());
         assertFalse(leg.landed);
@@ -72,7 +73,7 @@ public class UnlockCloudLegTest {
         UnlockCloudLeg leg = UnlockCloudLeg.run(() -> {
             UnlockCloudLeg.noteLockRequested();
             return waitForInterrupt();
-        }, door::get);
+        }, () -> false, door::get, UnlockCloudLeg.lockRequests());
 
         assertTrue(leg.superseded);
         assertFalse(leg.landed);
@@ -81,10 +82,29 @@ public class UnlockCloudLegTest {
 
     @Test(timeout = 15_000L)
     public void anUnreadableDoorIsNoProof() throws Exception {
-        UnlockCloudLeg leg = UnlockCloudLeg.run(UnlockCloudLegTest::unknown, () -> {
+        UnlockCloudLeg leg = UnlockCloudLeg.run(UnlockCloudLegTest::unknown, () -> false, () -> {
             throw new IllegalStateException("no door device");
-        });
+        }, UnlockCloudLeg.lockRequests());
 
         assertFalse(leg.landed);
+    }
+
+    @Test(timeout = 5_000L)
+    public void aCommandBydRefusedIsNotSentAndDoesNotWait() throws Exception {
+        UnlockCloudLeg leg = UnlockCloudLeg.run(UnlockCloudLegTest::unknown, () -> true, door::get,
+                UnlockCloudLeg.lockRequests());
+
+        assertFalse(leg.sent());
+        assertFalse(leg.landed);
+    }
+
+    @Test(timeout = 15_000L)
+    public void aLockAskedForSinceTheRequestBeganCancelsIt() throws Exception {
+        long before = UnlockCloudLeg.lockRequests();
+        UnlockCloudLeg.noteLockRequested();
+        UnlockCloudLeg leg = UnlockCloudLeg.run(UnlockCloudLegTest::waitForInterrupt, () -> false, door::get, before);
+
+        assertTrue(leg.superseded);
+        assertFalse(Thread.currentThread().isInterrupted());
     }
 }

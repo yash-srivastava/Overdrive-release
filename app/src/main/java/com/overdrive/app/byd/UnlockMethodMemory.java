@@ -17,6 +17,8 @@ public final class UnlockMethodMemory {
 
     /** One miss can be a car that was asleep; the second in a row forgets the method. */
     static final int MISSES_TO_FORGET = 2;
+    /** Suffix of a situation's entry while the cloud was needed there once. */
+    private static final String CLOUD_NEEDED = ".cloud_needed";
 
     private static UnlockMethodMemory shared;
 
@@ -56,6 +58,25 @@ public final class UnlockMethodMemory {
     /** The door went from locked to unlocked on {@code method}. */
     public synchronized void worked(String situation, Method method) {
         put(situation, method.name() + ":0");
+        put(situation + CLOUD_NEEDED, null);
+    }
+
+    /**
+     * The cloud unlocked the door. A car can ignore one local unlock because it was busy, so the cloud goes
+     * first only once it was needed twice in a row. True when it leads from now on.
+     */
+    public synchronized boolean cloudWorked(String situation) {
+        if (!leads(situation, Method.CLOUD) && !entries().containsKey(situation + CLOUD_NEEDED)) {
+            put(situation + CLOUD_NEEDED, "1");
+            return false;
+        }
+        worked(situation, Method.CLOUD);
+        return true;
+    }
+
+    /** The door confirmed a local unlock, so the cloud isn't needed here. */
+    public synchronized void localWorked(String situation) {
+        put(situation + CLOUD_NEEDED, null);
     }
 
     /** {@code method} went first and the door stayed locked. True when that forgot it. */
