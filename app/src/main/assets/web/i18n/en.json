@@ -3506,7 +3506,7 @@
     "low_power_saved_off": "Low-power mode off — camera stays at full frame rate while parked",
     "low_power_save_failed": "Could not save low-power mode",
     "low_soc_cutoff": "Low-battery cutoff",
-    "low_soc_cutoff_desc": "Stop Sentry and let the car sleep when the main battery drops to this level, protecting it from over-discharge. Set to Off to never stop on battery level.",
+    "low_soc_cutoff_desc": "Stop Sentry and let the car sleep when the main battery drops to this level, protecting it from over-discharge. A nearly empty 12 V battery stops it too, so the car can still start. Set to Off to never stop on battery level.",
     "low_soc_cutoff_hint": "Higher values protect the battery more but end Sentry sooner. Off keeps watching until the battery is critically low.",
     "low_soc_cutoff_off": "Off",
     "keep_usb_saved_on": "USB will stay powered while parked",

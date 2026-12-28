@@ -7574,6 +7574,26 @@ public class CameraDaemon {
         requestAccTransitionReconciliation(true);
     }
 
+    private static final long PARK_LATCH_WAIT_MS = 20_000L;
+
+    /**
+     * A 12 V notice came in. When AccSentryDaemon ends the park over it, the latch follows a few seconds later: then shut
+     * down as "Vehicle ON only" does. The older low-battery stop latches nothing and only pauses Sentry.
+     */
+    public static void endParkOnceLatched() {
+        Thread end = new Thread(() -> {
+            long until = android.os.SystemClock.elapsedRealtime() + PARK_LATCH_WAIT_MS;
+            while (android.os.SystemClock.elapsedRealtime() < until) {
+                android.os.SystemClock.sleep(500L);
+                if (!com.overdrive.app.ui.model.ParkedShutdown.isSocCutoffLatched()) continue;
+                reconcileOperatingModeForCurrentAccState();
+                return;
+            }
+        }, "LatchedParkEnd");
+        end.setDaemon(true);
+        end.start();
+    }
+
     /** Apply an automation operating-mode change to the current parked cycle. */
     public static void reconcileOperatingModeForCurrentAccState() {
         final Boolean accIsOff;

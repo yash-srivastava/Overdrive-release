@@ -891,6 +891,9 @@ public class SurveillanceIpcServer implements Runnable {
                                         com.overdrive.app.notifications.NotificationEvent.Severity.WARN,
                                         title, body, "power-" + kind,
                                         "/surveillance.html", data));
+                        if (com.overdrive.app.power.PowerNotice.KIND_LOW_12V_STOP.equals(kind)) {
+                            CameraDaemon.endParkOnceLatched();
+                        }
                         response.put("success", true);
                     } catch (Throwable t) {
                         response.put("success", false);

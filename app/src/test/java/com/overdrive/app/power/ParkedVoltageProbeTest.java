@@ -90,6 +90,83 @@ public class ParkedVoltageProbeTest {
         assertEquals("ev", ParkedVoltageProbe.format(new Object(), v -> "ev"));
     }
 
+    // ── Nearly empty ──
+
+    /** What BYD's getter returns: the number sits in a public field. */
+    @SuppressWarnings("unused")
+    public static class FakeEvent {
+        public int intValue;
+        public double doubleValue = -999999999;
+
+        FakeEvent(int intValue) {
+            this.intValue = intValue;
+        }
+    }
+
+    private final AtomicReference<Object> volts = new AtomicReference<>(13.6);
+    private final AtomicReference<Object> dcMode = new AtomicReference<>(new FakeEvent(0));
+    private final List<String> reports = new ArrayList<>();
+    private long now = 5_000_000L;
+
+    private void run(ParkedVoltageProbe.Watch watch, int minutes) {
+        for (int i = 0; i < minutes; i++) watch.tick(now += MIN);
+    }
+
+    @Test
+    public void nearlyEmptyIsReportedUntilItIsTaken() {
+        ParkedVoltageProbe.Watch watch = new ParkedVoltageProbe.Watch(volts::get, dcMode::get, why -> {
+            reports.add(why);
+            return reports.size() == 3;
+        });
+        run(watch, 5);
+        volts.set(11.3);
+        run(watch, 20);
+        assertEquals("a low minute or two is no reason", 0, reports.size());
+        run(watch, 30);
+        assertEquals("asked again each minute until it was taken, then never again", 3, reports.size());
+        assertTrue(reports.get(0), reports.get(0).startsWith("11.3 V for 20 min"));
+    }
+
+    @Test
+    public void aFailedReadOrReportNeverEndsTheWatch() {
+        AtomicReference<RuntimeException> broken = new AtomicReference<>();
+        ParkedVoltageProbe.Watch watch = new ParkedVoltageProbe.Watch(() -> {
+            if (broken.get() != null) throw broken.get();
+            return volts.get();
+        }, () -> {
+            throw new SecurityException("no");
+        }, why -> {
+            reports.add(why);
+            if (reports.size() == 1) throw new IllegalStateException("not now");
+            return true;
+        });
+        run(watch, 2);
+        broken.set(new IllegalStateException("binder died"));
+        run(watch, 2);
+        broken.set(null);
+        volts.set(11.3);
+        run(watch, 60);
+        assertEquals(2, reports.size());
+    }
+
+    @Test
+    public void theCarsChargingStateIsRead() {
+        ParkedVoltageProbe.Watch watch = new ParkedVoltageProbe.Watch(volts::get, dcMode::get, why -> true);
+        volts.set(13.2);
+        run(watch, 10);
+        assertTrue(watch.guard.status(now), watch.guard.status(now).startsWith(" chargedMin=9"));
+        for (Object charging : new Object[] {new FakeEvent(2), 2}) {
+            dcMode.set(charging);
+            run(watch, 1);
+            assertEquals(" chargedMin=0", watch.guard.status(now));
+        }
+        for (Object unknown : new Object[] {new FakeEvent(65535), new FakeEvent(-2147482648), null}) {
+            dcMode.set(unknown);
+            run(watch, 4);
+        }
+        assertTrue(watch.guard.status(now), watch.guard.status(now).startsWith(" chargedMin=12"));
+    }
+
     @SuppressWarnings("unused")
     public static class FakeDevice {
         public int getBatteryVoltage() { return 12000; }
