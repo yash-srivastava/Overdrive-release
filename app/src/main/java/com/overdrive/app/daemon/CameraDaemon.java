@@ -11164,7 +11164,7 @@ public class CameraDaemon {
                         log("createAppContext: post-timeout currentActivityThread also failed");
                     }
                 } else if (error[0] != null) {
-                    log("createAppContext: systemMain failed: " + error[0].getMessage());
+                    log("createAppContext: systemMain failed: " + DaemonLogger.describe(error[0]));
                 } else {
                     activityThread = result[0];
                     log("createAppContext: systemMain = " + activityThread);
