@@ -325,7 +325,7 @@ public final class RemoteAccessApiHandler {
         PhoneState(JSONObject profile, JSONObject settings) throws Exception {
             this.profile = new JSONObject(profile.toString());
             evaluator = new ProximityEvaluator(RemoteAccessSettings.evaluatorConfig(settings, profile),
-                    requireAwayBeforeDisconnect);
+                    requireAwayBeforeDisconnect, DiLink5Platform.isSelected());
             signal = emptySignal(settings.optBoolean("enabled") && profile.optBoolean("enabled")
                     ? "waiting_for_phone" : "disabled")
                     .put("deviceAddress", profile.getString("address")).put("deviceName", profile.getString("name"));
