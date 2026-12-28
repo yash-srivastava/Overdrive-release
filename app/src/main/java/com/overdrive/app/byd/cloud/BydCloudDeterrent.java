@@ -190,11 +190,13 @@ public final class BydCloudDeterrent {
         try {
             VehicleCommandRouter.VehicleCommand command;
             switch (action) {
+                // A local remote-key write only confirms buffer acceptance, not that the
+                // vehicle flashed. Deterrents must use BYD Cloud's terminal result.
                 case "flash_lights":
-                    command = new VehicleCommandRouter.FlashLightsCommand();
+                    command = new VehicleCommandRouter.FlashLightsCommand(true);
                     break;
                 case "find_car":
-                    command = new VehicleCommandRouter.FindCarCommand();
+                    command = new VehicleCommandRouter.FindCarCommand(true);
                     break;
                 default:
                     logger.warn("Unknown deterrent action: " + action);
@@ -225,10 +227,13 @@ public final class BydCloudDeterrent {
             if (!powerConfirmed) logger.info("Deterrent " + action + " held: DI5 power state unconfirmed");
             if (powerConfirmed) {
                 if ("find_car".equals(action)) hornBudget.record(commandAt);
-                com.overdrive.app.surveillance.EventTimelineCollector.recordDeterrentFired(
-                        com.overdrive.app.surveillance.EventTimelineCollector.DETERRENT_CLOUD, action);
                 CommandResult result = VehicleCommandRouter.getInstance().execute(command);
                 publishActuationWindow(ACTUATION_SETTLE_MS);
+                if (result.outcome == VehicleCommandRouter.Outcome.SUCCESS) {
+                    com.overdrive.app.surveillance.EventTimelineCollector.recordDeterrentFired(
+                            com.overdrive.app.surveillance.EventTimelineCollector.DETERRENT_CLOUD,
+                            action);
+                }
                 logger.info("Deterrent " + action + " result=" + result.outcome
                         + " path=" + result.pathString());
                 return;
