@@ -855,7 +855,7 @@ public class SurveillanceIpcServer implements Runnable {
                     
                 case "POWER_NOTICE": {
                     // A battery protection acted in AccSentryDaemon; publish it here, where the
-                    // notification sinks live. Only the two known kinds are accepted.
+                    // notification sinks live. Only the known kinds are accepted.
                     String kind = request.optString("kind", "");
                     String detail = request.optString("detail", "");
                     String title;
@@ -863,6 +863,9 @@ public class SurveillanceIpcServer implements Runnable {
                     if (com.overdrive.app.power.PowerNotice.KIND_LOW_12V_STOP.equals(kind)) {
                         title = Messages.get("notifications.power_notice_low_12v_title");
                         body = Messages.get("notifications.power_notice_low_12v_body");
+                    } else if (com.overdrive.app.power.PowerNotice.KIND_EMPTY_12V_PARK_END.equals(kind)) {
+                        title = Messages.get("notifications.power_notice_empty_12v_title");
+                        body = Messages.get("notifications.power_notice_empty_12v_body");
                     } else if (com.overdrive.app.power.PowerNotice.KIND_SOC_CUTOFF.equals(kind)) {
                         title = Messages.get("notifications.power_notice_soc_title");
                         // The English detail stays in data; the body words the numbers when they came.
@@ -891,7 +894,7 @@ public class SurveillanceIpcServer implements Runnable {
                                         com.overdrive.app.notifications.NotificationEvent.Severity.WARN,
                                         title, body, "power-" + kind,
                                         "/surveillance.html", data));
-                        if (com.overdrive.app.power.PowerNotice.KIND_LOW_12V_STOP.equals(kind)) {
+                        if (com.overdrive.app.power.PowerNotice.KIND_EMPTY_12V_PARK_END.equals(kind)) {
                             CameraDaemon.endParkOnceLatched();
                         }
                         response.put("success", true);

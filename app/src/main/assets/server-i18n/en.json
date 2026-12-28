@@ -483,6 +483,8 @@
     "motion_cleared_title": "Motion cleared",
     "network_hotspot_limit_body": "The hotspot used its {0} MB limit and has been turned off.",
     "network_hotspot_limit_title": "Hotspot data limit reached",
+    "power_notice_empty_12v_body": "Overdrive stopped so the car can still start. It stays off until the car is next switched on.",
+    "power_notice_empty_12v_title": "Sentry stopped: 12V battery nearly empty",
     "power_notice_low_12v_body": "Sentry stopped to protect the 12V battery. It resumes when the battery recovers.",
     "power_notice_low_12v_title": "Sentry paused: 12V battery low",
     "power_notice_soc_body": "Overdrive stopped to protect the drive battery. It stays off until the car is next switched on.",

@@ -4229,7 +4229,7 @@ public class AccSentryDaemon {
             return true;
         }
         boolean told = com.overdrive.app.power.PowerNotice.send(
-                com.overdrive.app.power.PowerNotice.KIND_LOW_12V_STOP, why);
+                com.overdrive.app.power.PowerNotice.KIND_EMPTY_12V_PARK_END, why);
         if (!com.overdrive.app.ui.model.ParkedShutdown.isSocCutoffLatched()) {
             // The camera daemon may go as soon as it sees the latch, and push and Telegram still have to deliver.
             if (told) android.os.SystemClock.sleep(LOW_12V_NOTICE_MS);

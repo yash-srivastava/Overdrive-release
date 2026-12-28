@@ -23,7 +23,7 @@ public class NearlyEmpty12vStopContractTest {
         ordered(end, "if (!latestSentryTransition.keepAwakeEnabled()) return true;",
                 "SocCutoffMonitor.isOff()",
                 "boolean told = com.overdrive.app.power.PowerNotice.send(",
-                "KIND_LOW_12V_STOP, why)",
+                "KIND_EMPTY_12V_PARK_END, why)",
                 "if (!com.overdrive.app.ui.model.ParkedShutdown.isSocCutoffLatched()) {",
                 "if (told) android.os.SystemClock.sleep(LOW_12V_NOTICE_MS);",
                 // Switched on while the notice went out: a latch now would follow the car into the drive.
@@ -41,10 +41,9 @@ public class NearlyEmpty12vStopContractTest {
     public void onlyALatchedParkIsEndedByTheNotice() throws Exception {
         String ipc = read("server/SurveillanceIpcServer.java");
         String notice = ipc.substring(ipc.indexOf("case \"POWER_NOTICE\": {"), ipc.indexOf("case \"STATUS\": {"));
-        ordered(notice, ".publish(", "if (com.overdrive.app.power.PowerNotice.KIND_LOW_12V_STOP.equals(kind)) {",
+        ordered(notice, ".publish(", "if (com.overdrive.app.power.PowerNotice.KIND_EMPTY_12V_PARK_END.equals(kind)) {",
                 "CameraDaemon.endParkOnceLatched();", "response.put(\"success\", true);");
         assertEquals(1, notice.split("endParkOnceLatched", -1).length - 1);
-        // The older low-battery stop sends the same notice but latches nothing: it only pauses Sentry.
         ordered(body(read("daemon/CameraDaemon.java"), "public static void endParkOnceLatched() {"),
                 "< until) {", "if (!com.overdrive.app.ui.model.ParkedShutdown.isSocCutoffLatched()) continue;",
                 "reconcileOperatingModeForCurrentAccState();", "return;", "end.start();");
