@@ -287,6 +287,11 @@
 -keepclassmembers class com.hierynomus.** {
     @net.engio.mbassy.listener.Handler <methods>;
 }
+# It also creates its handler invocation by reflection, from this constructor. Without it every
+# SMB client fails to start in a shrunk build.
+-keepclassmembers class * extends net.engio.mbassy.dispatch.HandlerInvocation {
+    public <init>(net.engio.mbassy.subscription.SubscriptionContext);
+}
 # SafeKeep's SMB test names the exception types it hit; keep them readable.
 -keepnames class com.hierynomus.** extends java.lang.Throwable
 
