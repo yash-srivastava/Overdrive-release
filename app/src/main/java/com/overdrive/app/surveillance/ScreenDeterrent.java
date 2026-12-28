@@ -107,6 +107,8 @@ public final class ScreenDeterrent {
     /** Poll period while the feature is off outside DiLink 5: nothing reads the cache then. */
     static final long HOT_CACHE_IDLE_POLL_MS = 10_000;
     private static final long GATE_REFRESH_INTERVAL_MS = 1_000;
+    /** How often a running warning looks whether the screen is still lit. */
+    private static final long PANEL_CHECK_MS = 100;
     private static final long INPUT_READY_TIMEOUT_MS = 4_000;
     private static final long INPUT_READY_POLL_MS = 50;
     /** DI5: pause after the app saw the car awake when it was asked to show a deterrent. */
@@ -207,6 +209,11 @@ public final class ScreenDeterrent {
     }
     private long lastGateWriteElapsedMs = 0;
     private long lastWakeReassertElapsedMs = 0;
+    private long lastPanelCheckElapsedMs = 0;
+    private boolean litSinceWake = false;
+    /** This session's first frame, and how often the screen went dark under it. Render thread only. */
+    private long firstFrameElapsedMs = 0;
+    private int relights = 0;
     private boolean restorePanelAfterSession = false;
 
     private ScreenDeterrent() {
@@ -542,6 +549,7 @@ public final class ScreenDeterrent {
     }
 
     private void cleanup() {
+        logSessionShown();
         clearSessionGate();
 
         // Restore stealth backlight unless somebody else owns the wake (ACC-on).
@@ -596,6 +604,20 @@ public final class ScreenDeterrent {
             // Do not clobber a fresh session that started after inFlight=false.
             extendDeadlineElapsedMs.compareAndSet(pendingDeadline, 0);
         }
+    }
+
+    private void logSessionShown() {
+        long since = firstFrameElapsedMs;
+        int again = relights;
+        firstFrameElapsedMs = 0;
+        relights = 0;
+        // The next session's first frame lights the screen again: it may have gone dark while the activity came up.
+        lastWakeReassertElapsedMs = 0;
+        litSinceWake = false;
+        if (since == 0) return;
+        logger.info("Screen deterrent shown for " + (SystemClock.elapsedRealtime() - since) / 1000 + " s"
+                + (again == 0 ? "" : "; something else switched the screen off " + again
+                        + " times, lit again each time"));
     }
 
     private void clearSessionGate() {
@@ -720,6 +742,7 @@ public final class ScreenDeterrent {
 
     /** Runs once the first frame is on the layer: completes a preview, or marks a motion session as shown. */
     private void noteLayerDrawn() {
+        if (firstFrameElapsedMs == 0) firstFrameElapsedMs = SystemClock.elapsedRealtime();
         java.util.concurrent.CompletableFuture<String> outcome = previewOutcome;
         if (outcome != null) outcome.complete(null);
         else session.drawn();
@@ -965,13 +988,19 @@ public final class ScreenDeterrent {
         }
     }
 
+    /** Every frame. Something else on the head unit may switch the screen off while the warning shows. */
     private void maybeReassertWake() {
         long now = SystemClock.elapsedRealtime();
-        if (now - lastWakeReassertElapsedMs > 5_000) {
-            Context ctx = resolveContext();
-            if (ctx != null) wakePanel(ctx);
-            lastWakeReassertElapsedMs = now;
-        }
+        if (now - lastPanelCheckElapsedMs < PANEL_CHECK_MS) return;
+        lastPanelCheckElapsedMs = now;
+        Context ctx = resolveContext();
+        boolean dark = com.overdrive.app.power.StealthPanel.isPanelOff(ctx);
+        if (!dark) litSinceWake = true;
+        if (!ScreenDeterrentPolicy.wakeDue(now, lastWakeReassertElapsedMs, dark, litSinceWake)) return;
+        if (dark && litSinceWake && firstFrameElapsedMs != 0) relights++;
+        litSinceWake = false;
+        if (ctx != null) wakePanel(ctx);
+        lastWakeReassertElapsedMs = now;
     }
 
     private static boolean panelIsAlreadyDark(Context ctx) {
