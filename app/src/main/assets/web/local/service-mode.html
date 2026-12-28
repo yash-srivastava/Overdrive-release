@@ -324,6 +324,18 @@
                             </div>
                             <div class="setting-row">
                                 <div class="setting-info">
+                                    <div class="setting-name" data-i18n="service_mode.rear_view">Rear view in reverse</div>
+                                    <div class="setting-desc" data-i18n="service_mode.rear_view_desc">Hide the rear-camera picture over the car's reverse screen without changing its settings.</div>
+                                </div>
+                                <div class="setting-control">
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" id="smPauseRearView">
+                                        <span class="toggle-slider"></span>
+                                    </label>
+                                </div>
+                            </div>
+                            <div class="setting-row">
+                                <div class="setting-info">
                                     <div class="setting-name" data-i18n="service_mode.widgets">Widgets</div>
                                     <div class="setting-desc" data-i18n="service_mode.widgets_desc">Hide the OverDrive widgets overlay until Service Mode ends.</div>
                                 </div>
@@ -467,7 +479,7 @@
     <script src="../shared/auth.js?v=20"></script>
     <script src="../shared/core.js?v=34"></script>
     <script src="../shared/update-flow.js?v=8"></script>
-    <script src="../shared/service-mode.js?v=10"></script>
+    <script src="../shared/service-mode.js?v=11"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');

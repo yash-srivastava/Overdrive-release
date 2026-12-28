@@ -47,7 +47,7 @@ public class ServiceModeHiddenTest {
     private static final String GLOBAL = "show_hidden_icon_apps_enabled";
     private static final String APP = "com.example.app";
     private static final List<String> ALL_BUT_DASHCAM = Arrays.asList(
-            "automations", "keymap", "proximity", "roadsense", "widgets", "seat_positions",
+            "automations", "keymap", "proximity", "roadsense", "rear_view", "widgets", "seat_positions",
             "vehicle_assistance", "deterrence", "remote_communication",
             "voice_assistant", "navigation", "updates", "hotspot_autostart");
 

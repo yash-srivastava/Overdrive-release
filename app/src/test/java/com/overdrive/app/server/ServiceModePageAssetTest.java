@@ -19,8 +19,32 @@ public class ServiceModePageAssetTest {
     @Test
     public void scriptVersionIsBumped() throws Exception {
         String html = read(HTML);
-        assertTrue(html.contains("../shared/service-mode.js?v=10\""));
-        for (int old = 5; old <= 9; old++) assertFalse(html.contains("service-mode.js?v=" + old + "\""));
+        assertTrue(html.contains("../shared/service-mode.js?v=11\""));
+        for (int old = 5; old <= 10; old++) assertFalse(html.contains("service-mode.js?v=" + old + "\""));
+    }
+
+    @Test
+    public void rearViewInReverseCanBePausedDuringServiceMode() throws Exception {
+        String html = read(HTML);
+        assertTrue(html.contains("id=\"smPauseRearView\""));
+        assertTrue(html.contains("data-i18n=\"service_mode.rear_view\""));
+        String js = read(JS);
+        assertTrue(js.contains("rear_view: 'smPauseRearView'"));
+        assertTrue(js.contains("rear_view: this.t('feature_rear_view', 'Rear view in reverse')"));
+
+        JSONObject serviceMode = new JSONObject(read("app/src/main/assets/web/i18n/en.json"))
+                .getJSONObject("service_mode");
+        assertEquals("Rear view in reverse", serviceMode.getString("rear_view"));
+        assertTrue(serviceMode.getString("rear_view_desc").contains("without changing its settings"));
+
+        String manager = read("app/src/main/java/com/overdrive/app/server/ServiceModeManager.java");
+        assertTrue(manager.contains("\"rear_view\""));
+        assertTrue(manager.contains("platform.featurePauseChanged(\"rear_view\")"));
+        String platform = read("app/src/main/java/com/overdrive/app/server/ServiceModePlatform.java");
+        assertTrue(platform.contains("\"rear_view\".equals(feature)"));
+        String view = read("app/src/main/java/com/overdrive/app/camera/rearview/ReverseRearView.java");
+        assertTrue(view.contains("ServiceModeFeatureGate.isPaused(\"rear_view\")"));
+        assertTrue(view.contains("featureEnabled = config.enabled && !paused;"));
     }
 
     @Test

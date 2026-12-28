@@ -61,7 +61,7 @@ public final class ServiceModeManager {
     private static final int SDK_APP_INFO_ICONS = 29;
     /** Every feature a visit can pause, in the page's order. */
     private static final String[] FEATURES = {
-            "automations", "keymap", "proximity", "roadsense", "widgets", "seat_positions",
+            "automations", "keymap", "proximity", "roadsense", "rear_view", "widgets", "seat_positions",
             "dashcam", "vehicle_assistance", "deterrence", "remote_communication",
             "voice_assistant", "navigation", "updates", "hotspot_autostart"};
     private static final int ENTRY_OFF = PackageManager.COMPONENT_ENABLED_STATE_DISABLED;
@@ -825,6 +825,7 @@ public final class ServiceModeManager {
         ServiceModeParticipants.dispatch(active, hidden);
         boolean wasProximityPaused = ServiceModeFeatureGate.isPaused("proximity");
         boolean wasRoadSensePaused = ServiceModeFeatureGate.isPaused("roadsense");
+        boolean wasRearViewPaused = ServiceModeFeatureGate.isPaused("rear_view");
         boolean wasWidgetsPaused = ServiceModeFeatureGate.isPaused("widgets");
         boolean wasDashcamPaused = ServiceModeFeatureGate.isPaused("dashcam");
         ServiceModeFeatureGate.apply(active ? state.optJSONArray("disabledFeatures") : null);
@@ -834,6 +835,9 @@ public final class ServiceModeManager {
         }
         if (wasRoadSensePaused != ServiceModeFeatureGate.isPaused("roadsense")) {
             platform.featurePauseChanged("roadsense");
+        }
+        if (wasRearViewPaused != ServiceModeFeatureGate.isPaused("rear_view")) {
+            platform.featurePauseChanged("rear_view");
         }
         if (wasWidgetsPaused != ServiceModeFeatureGate.isPaused("widgets")) {
             platform.featurePauseChanged("widgets");
