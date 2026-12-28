@@ -1612,16 +1612,6 @@ public class CameraDaemon {
         com.overdrive.app.server.StreamingApiHandler.startBsSelfHealTicker();
         com.overdrive.app.server.StreamingApiHandler.resolveBlindSpotLifecycle();
 
-        // Recover gracefully if the app cast onto the cluster (or the persisted ACC-on
-        // auto-start app) is uninstalled: tear down a live cast + mirror in the SF-safe
-        // order and clear a stale auto-start package. Runtime-registered (manifest
-        // PACKAGE_REMOVED receivers don't fire on API 26+); no-op if no app context.
-        try {
-            com.overdrive.app.receiver.CastPackageWatcher.register(getAppContext());
-        } catch (Throwable t) {
-            log("CastPackageWatcher register failed: " + t.getMessage());
-        }
-
         // Register the cluster-view mirror Binder service so the Projection screen can hand
         // its TextureView Surface across the process boundary for SurfaceFlinger to composite
         // the cluster into (the resize-correct mirror path — HTTP can't carry a Surface).
@@ -3349,7 +3339,6 @@ public class CameraDaemon {
             // Best effort: the displays go with this process either way.
         }
         try {
-            com.overdrive.app.receiver.CastPackageWatcher.unregister(getAppContext());
             com.overdrive.app.surveillance.ClusterViewMirrorService
                 .forceDetachIfActive("daemon-shutdown");
             com.overdrive.app.surveillance.ClusterMirrorController.shutdownIfActive();
@@ -3962,11 +3951,6 @@ public class CameraDaemon {
                     com.overdrive.app.rails.panes.PaneHost.stop("shutdown-hook");
                 } catch (Throwable ignored) {
                     // Best effort: the displays go with this process either way.
-                }
-                try {
-                    com.overdrive.app.receiver.CastPackageWatcher.unregister(getAppContext());
-                } catch (Exception e) {
-                    log("Shutdown hook: CastPackageWatcher unregister error: " + e.getMessage());
                 }
                 try {
                     com.overdrive.app.surveillance.ClusterViewMirrorService.forceDetachIfActive("daemon-shutdown");
