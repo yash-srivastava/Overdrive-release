@@ -202,18 +202,21 @@ public class TripApiHandlerTest {
         engine.isPhev = true;
         engine.fuelPctStart = 60;
         engine.fuelPctEnd = 55;
+        TripRecord metered = tripOf(10, 0, 0);   // no kWh pair, only the car's consumption counter
+        metered.elecConStart = 0;
+        metered.elecConEnd = 1.5;
         TrackingManager manager = new TrackingManager();
         manager.database = new TrackingDatabase();
-        manager.database.period = Arrays.asList(normal, recovered, downhill, engine);
+        manager.database.period = Arrays.asList(normal, recovered, downhill, engine, metered);
 
         JSONObject period = new TripApiHandler(manager)
                 .handleRequest("/api/trips/summary", "GET", new HashMap<>(), null).getJSONObject("period");
 
-        assertEquals(75, period.getDouble("totalDistanceKm"), 0.001);
-        assertEquals(3.5, period.getDouble("totalEnergyKwh"), 0.001);
-        assertEquals(30, period.getDouble("consumptionKm"), 0.001);
-        assertEquals(2, period.getDouble("consumptionKwh"), 0.001);   // 3 drawn, 1 regained
-        assertEquals(60, period.getDouble("fuelKm"), 0.001);          // all but the recovered trip
+        assertEquals(85, period.getDouble("totalDistanceKm"), 0.001);
+        assertEquals(5, period.getDouble("totalEnergyKwh"), 0.001);
+        assertEquals(40, period.getDouble("consumptionKm"), 0.001);
+        assertEquals(3.5, period.getDouble("consumptionKwh"), 0.001);   // 4.5 drawn, 1 regained
+        assertEquals(70, period.getDouble("fuelKm"), 0.001);          // all but the recovered trip
         assertFalse(normal.toSummaryJson().getBoolean("engineRan"));
         assertTrue(engine.toSummaryJson().getBoolean("engineRan"));
         assertFalse(TripApiHandler.currentTripJson(normal).getJSONObject("trip").getBoolean("engineRan"));
