@@ -47,6 +47,22 @@ final class BarOverscan {
         return out;
     }
 
+    /**
+     * lv2-cambar: the px of {@code applied} (display 0's overscan as last written) beyond {@code original}'s on the
+     * natural edge that is the screen's bottom at {@code rotation}: what the band keeps from every app along the bottom
+     * as the screen stands. A band written for a screen that has turned since (the write that would move it waiting for
+     * BYD's camera view) lies along a side, none of it at the bottom.
+     */
+    static int bandAtBottom(@NonNull int[] applied, @NonNull int[] original, int rotation) {
+        int edge = naturalEdge(BOTTOM, rotation);
+        return Math.max(0, applied[edge] - original[edge]);
+    }
+
+    /** {@link #bandAtBottom(int[], int[], int)} for rects. */
+    static int bandAtBottom(@NonNull Rect applied, @NonNull Rect original, int rotation) {
+        return bandAtBottom(edges(applied), edges(original), rotation);
+    }
+
     /** Display 0's rotation now (0 when it can't be read: the natural orientation, as before). */
     static int rotationOf(@Nullable Display display) {
         try {

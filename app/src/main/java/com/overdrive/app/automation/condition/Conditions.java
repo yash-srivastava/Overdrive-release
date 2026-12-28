@@ -271,6 +271,14 @@ public class Conditions {
                         new Label("idle", "automation.call_idle"),
                         new Label("ringing", "automation.call_ringing"),
                         new Label("offhook", "automation.call_active"))));
+        // A route being navigated, relayed from the app process (RouteEvent): "on" as it starts, "off" as it ends.
+        addCondition(new EventCondition(
+                new Label("routeGuidance", "automation.route_guidance"),
+                "automation.route_guidance_description",
+                new EnumType(
+                        new Label("state", "automation.state"),
+                        new Label("on", "automation.route_running"),
+                        new Label("off", "automation.route_not_running"))));
         addCondition(new EventCondition(
                 new Label("speed", "automation.speed"),
                 "automation.speed_description",
@@ -375,6 +383,11 @@ public class Conditions {
                 new Label("btDeviceName", "automation.bt_device_name"),
                 "automation.bt_device_name_description",
                 new StringType(new Label("name", "automation.bt_device_name"), 64)));
+        // The Google account of the seat position applied last; "" when it has none.
+        addCondition(new EventCondition(
+                new Label("seatPositionGoogleAccount", "automation.seat_position_google_account"),
+                "automation.seat_position_google_account_description",
+                new StringType(new Label("account", "automation.seat_position_google_account"), 254)));
         // Location zone — fires when the car enters/leaves a geofence. The value is a
         // zone NAME (as defined in Safe Locations, map-picked with a radius down to
         // 15m), or "none" when outside every zone. So "location = Home" matches while
@@ -631,6 +644,21 @@ public class Conditions {
         // (mirrors VariableCondition), keyed identically to BydEvent.mqttTrigger.
         addCondition(new MqttTriggerCondition(
                 new Label("mqttTrigger", "automation.mqtt_trigger"), "automation.mqtt_trigger_description"));
+        // Where an app's window is visible, and Android's audio mode: read live (condition-only).
+        addCondition(new AppWindowCondition());
+        addCondition(new AudioModeCondition());
+        // Whether an app has a live process, shown or in the background: read live from /proc (condition-only).
+        addCondition(new AppRunningCondition());
+        // Steering-wheel key press (trigger-only). Never published into the state map:
+        // evaluated only by the key-grab fast path, Automations.matchKeyNow.
+        addCondition(new SteeringKeyTrigger());
+        // A saved seat position was applied (trigger-only), published by PositionsApiHandler.
+        addCondition(new SeatPositionAppliedTrigger());
+        // Another app's media session, read live when conditions are evaluated
+        // (condition-only; see MediaSessionCondition for how it plugs into getStateValue).
+        addCondition(new MediaSessionCondition());
+        // Whether an app is cast onto the driver cluster, read live (condition-only).
+        addCondition(new ClusterProjectionCondition());
         // ── SafeKeep backup signals (published only while SafeKeep is on) ──
         addCondition(new EventCondition(
                 new Label("safeKeepState", "automation.safekeep_state"),
@@ -717,16 +745,20 @@ public class Conditions {
                 }
                 String category = com.overdrive.app.automation.AutomationCategories.forId(
                         condition.getLabel().getId());
-                JSONObject triggerJson = condition.toJson();
-                triggerJson.remove("comparator");
-                triggerJson.remove("value");
-                triggerJson.put("category", category); // cosmetic grouping only
-                triggersList.put(triggerJson);
+                if (condition.canTrigger()) {
+                    JSONObject triggerJson = condition.toJson();
+                    triggerJson.remove("comparator");
+                    triggerJson.remove("value");
+                    triggerJson.put("category", category); // cosmetic grouping only
+                    triggersList.put(triggerJson);
+                }
 
-                // Requires a new copy as removing keys will mutate the object
-                JSONObject conditionJson = condition.toJson();
-                conditionJson.put("category", category);
-                conditionsList.put(conditionJson);
+                if (condition.canCondition()) {
+                    // Requires a new copy as removing keys will mutate the object
+                    JSONObject conditionJson = condition.toJson();
+                    conditionJson.put("category", category);
+                    conditionsList.put(conditionJson);
+                }
             }
             triggers.put("options", triggersList);
             conditions.put("options", conditionsList);

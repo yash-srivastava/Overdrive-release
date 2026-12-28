@@ -600,8 +600,9 @@ public class ParkingControllerLifecycleTest {
         assertNull(controller.currentSession());
         ParkingHooks.onAccOff(1);          // the daemon's boot edge: ACC is OFF, same park
         await(() -> sid.equals(ParkingHooks.currentSessionId()), 3000);
+        // The row is saved right after the session is adopted.
+        await(() -> controller.store().getSession(sid).transitionGeneration == 1L, 3000);
         assertEquals(1, controller.store().countSessions());
-        assertEquals(1L, controller.store().getSession(sid).transitionGeneration);
     }
 
     @Test
@@ -1030,13 +1031,18 @@ public class ParkingControllerLifecycleTest {
     }
 
     @Test
-    public void orphanAssetDirectoriesAreReclaimedByPrune() throws Exception {
+    public void foldersWithoutRowsAreReclaimedByRetentionNotOnSight() throws Exception {
         startEnabled();
-        File orphan = controller.sessionDir("park_20250101_101010");
-        assertTrue(orphan.mkdirs());
-        Files.write(new File(orphan, "arrived_front.jpg").toPath(), new byte[] {1});
+        // A store file replaced after corruption forgets rows, never folders: a row alone decides nothing.
+        File recent = controller.sessionDir("park_20231113_101010");
+        File old = controller.sessionDir("park_20220101_101010");
+        for (File d : new File[] {recent, old}) {
+            assertTrue(d.mkdirs());
+            Files.write(new File(d, "arrived_front.jpg").toPath(), new byte[] {1});
+        }
         controller.prune();
-        assertFalse("no row → the folder is unreachable garbage", orphan.exists());
+        assertTrue("inside the retention", recent.exists());
+        assertFalse("past the retention", old.exists());
     }
 
     @Test
@@ -1436,6 +1442,9 @@ public class ParkingControllerLifecycleTest {
         assertNotNull(live);
         assertTrue(live.getBoolean("live"));
         assertFalse(live.getBoolean("measurable"));
+
+        env.soc = 43; env.remainKwh = 32.48;           // the gauge climbed, unplugged
+        assertFalse(controller.liveEnergyJson(s).getBoolean("charged"));
 
         env.soc = 52; env.remainKwh = 39.85;           // charging in the garage
         live = controller.liveEnergyJson(s);

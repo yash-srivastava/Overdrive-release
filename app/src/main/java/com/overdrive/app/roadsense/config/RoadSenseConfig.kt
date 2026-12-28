@@ -64,6 +64,16 @@ object RoadSenseConfig {
     private const val K_YAW_FLOOR = "cornerYawFloorRps"            // bar floor (rad/s)
     private const val K_YAW_CEIL = "cornerYawCeilRps"             // bar ceil (rad/s)
 
+    /**
+     * Service Mode keeps the app-side overlay off: during a hidden visit, and while a visit pauses RoadSense. The
+     * daemon side already stops for that pause; this keeps the app's own starts (app start, keep-alive, settings
+     * screens) from bringing the pill back. Both reads are cached, so the overlay's poll can ask.
+     */
+    @JvmStatic
+    fun overlayPausedByServiceMode(): Boolean =
+        com.overdrive.app.config.ServiceVisit.isHiddenInConfig() ||
+            com.overdrive.app.config.ServiceModeFeatureGate.isPausedInConfig("roadsense")
+
     /** Warn delivery mode. */
     enum class WarnMode { VISUAL, AUDIO, BOTH;
         companion object {
@@ -136,13 +146,15 @@ object RoadSenseConfig {
     ) {
         /** Should the app-side floating overlay be on screen right now? It needs the
          *  master feature ON (nothing to render otherwise) AND the user not to have hidden
-         *  it. The single gate every start site + the service's own poll consult, so the
-         *  start/keep-warm/regime-edge paths can't disagree about visibility. */
+         *  it AND Service Mode not to keep it off ([overlayPausedByServiceMode], read only
+         *  when the switches allow it). The single gate every start site + the service's own
+         *  poll consult, so the start/keep-warm/regime-edge paths can't disagree about
+         *  visibility. */
         fun overlayShouldShow(): Boolean =
             com.overdrive.app.roadsense.overlay.RoadSenseOverlayPolicy.shouldShow(
                 enabled,
                 overlayVisible
-            )
+            ) && !overlayPausedByServiceMode()
         /** Should a hazard of [severityLevel] (1=minor,2=moderate,3=severe) with
          *  [confidence] produce a warning at all, per the gates? (Distance is the
          *  WarningCoordinator's separate job.) */

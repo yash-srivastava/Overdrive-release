@@ -34,7 +34,7 @@ public class SdRemountBackoffTest {
     public void watchdogGuardsTheRemountCall() throws Exception {
         String src = read("app/src/main/java/com/overdrive/app/storage/StorageManager.java");
         assertTrue(src.contains("if (!shouldAttemptSdRemount(sdWatchdogConsecutiveFailures, sdPhysicallyPresent)) {"));
-        assertTrue(src.contains("} else if (ensureSdCardMounted(true)) {"));
+        assertTrue(src.contains("} else if (ensureSdCardMounted(true, true)) {"));
     }
 
     private static String read(String relativePath) throws Exception {

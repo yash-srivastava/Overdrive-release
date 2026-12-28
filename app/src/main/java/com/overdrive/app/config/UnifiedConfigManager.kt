@@ -1291,6 +1291,9 @@ object UnifiedConfigManager {
         if (!vehicle.has("assistOffElka")) vehicle.put("assistOffElka", false)
         if (!vehicle.has("assistOffDms")) vehicle.put("assistOffDms", false)
         if (!vehicle.has("assistOffSlw")) vehicle.put("assistOffSlw", false)
+        if (!vehicle.has("assistOffChime")) vehicle.put("assistOffChime", false)
+        // DiLink 5 DMS choice: "all" off (default) or "distraction" alerts only.
+        if (!vehicle.has("assistOffDmsMode")) vehicle.put("assistOffDmsMode", "all")
         // Owner opt-in, default OFF: apply the selected switch-offs even when already driving.
         if (!vehicle.has("assistOffWhileDriving")) vehicle.put("assistOffWhileDriving", false)
         // Optional native vehicle writes remain unavailable until the owner explicitly selects
@@ -1311,7 +1314,9 @@ object UnifiedConfigManager {
         // into the new shape. The fold is one-shot and idempotent — once the
         // sub-objects exist applyDefaults is a no-op. Without this, users who
         // had the feature enabled under the old schema would silently lose
-        // the toggle on first run after upgrade.
+        // the toggle on first run after upgrade. The new embedLocation key
+        // also copies each existing flow's enabled choice once, preserving
+        // the previous MediaMuxer location-tag behaviour.
         val geocoding = config.optJSONObject("geocoding") ?: JSONObject().also {
             config.put("geocoding", it)
         }
@@ -1328,12 +1333,21 @@ object UnifiedConfigManager {
         }
         if (!recordingGeo.has("enabled")) recordingGeo.put("enabled", legacyEnabled)
         if (!recordingGeo.has("allowOnline")) recordingGeo.put("allowOnline", legacyOnline)
+        // Preserve the old coupling on upgrade: before this switch existed,
+        // enabling place tagging also captured GPS for MediaMuxer.setLocation.
+        // New installs default the two choices independently to OFF.
+        if (!recordingGeo.has("embedLocation")) {
+            recordingGeo.put("embedLocation", recordingGeo.optBoolean("enabled", false))
+        }
 
         val surveillanceGeo = geocoding.optJSONObject("surveillance") ?: JSONObject().also {
             geocoding.put("surveillance", it)
         }
         if (!surveillanceGeo.has("enabled")) surveillanceGeo.put("enabled", legacyEnabled)
         if (!surveillanceGeo.has("allowOnline")) surveillanceGeo.put("allowOnline", legacyOnline)
+        if (!surveillanceGeo.has("embedLocation")) {
+            surveillanceGeo.put("embedLocation", surveillanceGeo.optBoolean("enabled", false))
+        }
 
         val advancedGeo = geocoding.optJSONObject("advanced") ?: JSONObject().also {
             geocoding.put("advanced", it)
@@ -1475,7 +1489,8 @@ object UnifiedConfigManager {
                     // nested keys wouldn't exist.
                     //
                     // Detect "needs migration" cheaply (legacy key at the
-                    // top of geocoding, or missing new sections).
+                    // top of geocoding, missing flow sections, or missing
+                    // per-flow clip-metadata preferences).
                     val migrationNeeded = run {
                         if (!config.has("cloudflared")) return@run true
                         // Trips default-ON one-shot: existing installs carry a
@@ -1500,9 +1515,13 @@ object UnifiedConfigManager {
                         if (!vehicle.has("modelSource")) return@run true
                         if (!vehicle.has(NATIVE_VEHICLE_PROFILE_KEY)) return@run true
                         val geo = config.optJSONObject("geocoding") ?: return@run true
+                        val recordingGeo = geo.optJSONObject("recording")
+                        val surveillanceGeo = geo.optJSONObject("surveillance")
                         geo.has("enabled") || geo.has("allowOnline")
                             || geo.has("customNominatimBase")
                             || geo.has("nominatimCooldownUntilMs")
+                            || recordingGeo == null || !recordingGeo.has("embedLocation")
+                            || surveillanceGeo == null || !surveillanceGeo.has("embedLocation")
                     }
                     if (migrationNeeded) {
                         applyDefaults(config)
@@ -2821,16 +2840,6 @@ object UnifiedConfigManager {
                 com.overdrive.app.camera.Byd100fParkedSentryGate.KEY_OPT_IN, false)) ?: false
         } catch (t: Throwable) { false }
 
-    /** BYD100F only (#1911): the owner's test switch that lifts the parked Sentry 4-minute
-     *  camera limit ([com.overdrive.app.camera.Byd100fParkedWindow]). Fail-CLOSED (false); has
-     *  no effect unless [isByd100fParkedSentryEnabled] is also on. */
-    @JvmStatic
-    fun isByd100fParkedNoTimeLimitEnabled(): Boolean =
-        try {
-            (loadConfig().optJSONObject("surveillance")?.optBoolean(
-                com.overdrive.app.camera.Byd100fParkedSentryGate.KEY_NO_TIME_LIMIT, false)) ?: false
-        } catch (t: Throwable) { false }
-
     /** The hotspot config section — the USER'S INTENT for the WiFi hotspot:
      *  {enabled, ssid, password, dataCapMb, dataUsedBytes, proxySystemWide,
      *   proxyForClients, autoStartBoot, keepAlive, suppressedByHotspot,
@@ -3869,10 +3878,12 @@ object UnifiedConfigManager {
             put("recording", JSONObject().apply {
                 put("enabled", false)
                 put("allowOnline", false)
+                put("embedLocation", false)
             })
             put("surveillance", JSONObject().apply {
                 put("enabled", false)
                 put("allowOnline", false)
+                put("embedLocation", false)
             })
             put("advanced", JSONObject().apply {
                 put("customNominatimBase", "")
@@ -3897,6 +3908,21 @@ object UnifiedConfigManager {
             val geo = loadConfig().optJSONObject("geocoding") ?: return false
             val sec = geo.optJSONObject(flow) ?: return false
             return sec.optBoolean("enabled", false)
+        } catch (t: Throwable) {
+            return false
+        }
+    }
+
+    /**
+     * Whether recordings in this flow should carry their start coordinates
+     * in the MP4 container's ISO 6709 location metadata.
+     */
+    @JvmStatic
+    fun isClipLocationMetadataEnabledForFlow(flow: String): Boolean {
+        try {
+            val geo = loadConfig().optJSONObject("geocoding") ?: return false
+            val sec = geo.optJSONObject(flow) ?: return false
+            return sec.optBoolean("embedLocation", false)
         } catch (t: Throwable) {
             return false
         }

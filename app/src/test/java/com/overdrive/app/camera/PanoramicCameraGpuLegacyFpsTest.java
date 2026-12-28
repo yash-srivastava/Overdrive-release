@@ -179,9 +179,17 @@ public class PanoramicCameraGpuLegacyFpsTest {
 
     @Test
     public void retiredHandleCannotConsumePendingOrReplacementUpdate() throws Exception {
+        checkRetiredHandle(true);
+        checkRetiredHandle(false);
+    }
+
+    private static void checkRetiredHandle(boolean accepted) throws Exception {
         PanoramicCameraGpu pipeline = pipeline();
+        List<Runnable> queued = new ArrayList<>();
+        field("legacyFpsExecutor").set(pipeline, (Executor) queued::add);
         FakeCamera old = new FakeCamera();
         attach(pipeline, old);
+        old.accepted = accepted;
         CountDownLatch entered = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         old.onRate = fps -> {
@@ -204,7 +212,12 @@ public class PanoramicCameraGpuLegacyFpsTest {
             release.countDown();
             inFlight.get(WAIT_SECONDS, TimeUnit.SECONDS);
             assertEquals(List.of(15, 5), old.requests);
+            int lastAsk = field("halFpsAsked").getInt(pipeline);
+            // The first frame on the replacement must not ask for its rate twice.
+            call(pipeline, "maybeReapplyHalFps", new Class<?>[] {});
+            runAll(queued);
             assertEquals(List.of(7), next.requests);
+            assertEquals(7, lastAsk);
         } finally {
             release.countDown();
             caller.shutdownNow();

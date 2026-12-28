@@ -110,6 +110,9 @@ public class DataUsageMonitor {
     private static final Object lock = new Object();
 
     private Connection connection;
+    // A store file that no longer opens is replaced once per process; the original stays in <db>.corrupt-<ms>/.
+    private final com.overdrive.app.storage.H2StoreSalvage storeSalvage =
+            new com.overdrive.app.storage.H2StoreSalvage(DB_PATH, logger);
     private volatile boolean isInitialized = false;
     private volatile boolean isRunning = false;
     private ScheduledExecutorService scheduler;
@@ -222,17 +225,29 @@ public class DataUsageMonitor {
         synchronized (lock) {
             if (isInitialized) return;
             try {
-                connection = DriverManager.getConnection(JDBC_URL, "sa", "");
-                try (Statement st = connection.createStatement()) {
-                    st.execute("SET CACHE_SIZE 1024");
-                }
-                createTables();
+                connection = storeSalvage.open(() -> {
+                    connection = DriverManager.getConnection(JDBC_URL, "sa", "");
+                    try (Statement st = connection.createStatement()) {
+                        st.execute("SET CACHE_SIZE 1024");
+                    }
+                    createTables();
+                    return connection;
+                }, this::dropConnection);
                 isInitialized = true;
                 shuttingDown = false;
                 logger.info("DataUsageMonitor: H2 initialized at " + DB_PATH);
             } catch (Throwable t) {
                 logger.error("DataUsageMonitor: init failed: " + t.getMessage(), t);
             }
+        }
+    }
+
+    /** Drops a half-open connection before its store file is replaced. */
+    private void dropConnection() {
+        Connection c = connection;
+        connection = null;
+        if (c != null) {
+            try { c.close(); } catch (Throwable ignored) { /* a corrupt store may throw here */ }
         }
     }
 
@@ -625,6 +640,7 @@ public class DataUsageMonitor {
                     if (com.overdrive.app.storage.H2StoreFaults.isStoreDead(t)) throw t;
                     logger.warn("DataUsageMonitor: reset checkpoint failed (persists within WRITE_DELAY): " + t.getMessage());
                 }
+                com.overdrive.app.storage.H2StoreSalvage.deleteIncidents(DB_PATH);
                 return true;
             } catch (Throwable t) {
                 if (healDeadStore(t)) return retryAfterHeal(this::resetHistory);

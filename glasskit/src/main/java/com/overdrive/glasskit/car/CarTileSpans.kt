@@ -82,6 +82,12 @@ object CarTileSpans {
         return if (shape == SHAPE_CIRCLE && roundSuits(c)) KEY_ROUND else KEY
     }
 
+    /**
+     * A key tile that isn't a car control (the launcher's talk button), in its [shape]: a control key's spans, 1×1 to
+     * 3×2, and as a circle only 1×1 and 2×2.
+     */
+    fun key(shape: String?): Range = if (shape == SHAPE_CIRCLE) KEY_ROUND else KEY
+
     /** Whether the tile is drawn round: a circle asked for, in a style that may be. */
     fun isRound(valueKey: String?, controlId: String?, style: String?, shape: String?): Boolean {
         if (shape != SHAPE_CIRCLE) return false

@@ -715,12 +715,9 @@ public final class LauncherApiHandler {
             o.put("kwh", kwh > 0 ? round1(kwh) : (Object) JSONObject.NULL);
             o.put("socStart", trip.socStart > 0 ? (Object) (int) Math.round(trip.socStart) : JSONObject.NULL);
             o.put("socEnd", trip.socEnd > 0 ? (Object) (int) Math.round(trip.socEnd) : JSONObject.NULL);
-            // a hybrid's engine ran: the kWh figures then cover only part of the distance. Null when
-            // a hybrid's engine use wasn't captured (the trip began before the powertrain was known)
-            boolean ran = trip.iceSeconds() > 0 || trip.litresUsed > 0.05
-                    || (trip.fuelPctStart >= 0 && trip.fuelPctEnd >= 0 && trip.fuelPctStart - trip.fuelPctEnd >= 2);
-            boolean captured = trip.fuelPctStart >= 0 || trip.fuelConStart >= 0;
-            o.put("engine", ran ? Boolean.TRUE : trip.isPhev && !captured ? JSONObject.NULL : (Object) Boolean.FALSE);
+            // a hybrid's engine ran: the kWh figures then cover only part of the distance (null: not captured)
+            Boolean engine = trip.engineRan();
+            o.put("engine", engine != null ? (Object) engine : JSONObject.NULL);
             o.put("fuelL", trip.litresUsed > 0.05 ? round1(trip.litresUsed) : (Object) JSONObject.NULL);
             // whPerKm from kWh/km × 1000; null when no energy figure exists.
             o.put("whPerKm", trip.energyPerKm > 0 ? (int) Math.round(trip.energyPerKm * 1000.0) : (Object) JSONObject.NULL);

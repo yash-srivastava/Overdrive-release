@@ -57,7 +57,7 @@ public class ReversePriorityHooksTest {
         String reconcile = body(runtime, "public static void reconcile(");
         assertOrdered(reconcile, "boolean held = PriorityClient.held();", "if (held) {", "heldBack = cfg;",
                 "startLocked(cfg, false);", "engine.setPaused(held);");
-        assertTrue(body(runtime, "public static void pushToTalk()").contains("startLocked(heldBack"));
+        assertTrue(body(runtime, "public static boolean pushToTalk()").contains("startLocked(heldBack"));
         String engine = read(MAIN + "voice/VoiceEngine.java");
         assertTrue(body(engine, "void ensureCapture()").contains("(wakeLoaded && !paused) || wantsCapture"));
         assertTrue(body(engine, "private void beginTurn(").contains("if (wake == null || paused) {"));

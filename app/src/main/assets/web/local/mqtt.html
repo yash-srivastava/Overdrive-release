@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <title data-i18n="app.mqtt_title">MQTT - OverDrive</title>
     <link rel="icon" type="image/webp" href="../shared/app-icon-dark.webp">
-    <script src="../shared/theme.js?v=14"></script>
-    <script src="../shared/app-shell.js?v=40"></script>
+    <script src="../shared/theme.js?v=15"></script>
+    <script src="../shared/app-shell.js?v=43"></script>
     <!--
       Bottom-tab manifest for MQTT — three task-based tabs:
         Connections — broker list (or empty-state with a CTA that switches to Add)
@@ -32,7 +32,7 @@
             return false;
         };
     </script>
-    <script src="../shared/app-tabs.js?v=5"></script>
+    <script src="../shared/app-tabs.js?v=6"></script>
     <link rel="stylesheet" href="../shared/styles.css?v=39">
     <link rel="stylesheet" href="../shared/revamp.css?v=4">
     <style>
@@ -176,6 +176,7 @@
         .icon-btn:hover { background: var(--bg-elevated); color: var(--text-primary); }
         .icon-btn.danger { color: var(--danger); }
         .icon-btn.danger:hover { border-color: var(--danger); background: rgba(239,68,68,0.08); color: var(--danger); }
+        .toggle-switch { flex-shrink: 0; }
     </style>
 </head>
 <body class="r-settings">
@@ -332,6 +333,16 @@
                                     <span class="toggle-slider"></span>
                                 </label>
                             </div>
+                            <div id="formHaEventsRow" style="display:none;align-items:center;justify-content:space-between;">
+                                <div>
+                                    <div style="font-size:14px;color:var(--text-primary);font-weight:500;" data-i18n="mqtt.ha_events">Send alerts as events</div>
+                                    <div style="font-size:12px;color:var(--text-muted);margin-top:2px;" data-i18n="mqtt.ha_events_desc">Send Sentry, charging, door, tyre and other alerts to Home Assistant, so they can start an automation. Only the type, severity, title and time are sent. Off by default.</div>
+                                </div>
+                                <label class="toggle-switch">
+                                    <input type="checkbox" id="formHaEvents">
+                                    <span class="toggle-slider"></span>
+                                </label>
+                            </div>
                             <div id="formAllowControlRow" style="display:none;align-items:center;justify-content:space-between;">
                                 <div>
                                     <div style="font-size:14px;color:var(--text-primary);font-weight:500;" data-i18n="mqtt.allow_control">Allow vehicle control</div>
@@ -394,10 +405,10 @@
     <div class="sidebar-overlay" id="sidebarOverlay" onclick="toggleSidebar()"></div>
     <div id="toastContainer" class="toast-container"></div>
 
-    <script src="../shared/auth.js?v=19"></script>
-    <script src="../shared/core.js?v=33"></script>
+    <script src="../shared/auth.js?v=20"></script>
+    <script src="../shared/core.js?v=34"></script>
     <script src="../shared/update-flow.js?v=8"></script>
-    <script src="../shared/mqtt.js?v=9"></script>
+    <script src="../shared/mqtt.js?v=10"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');

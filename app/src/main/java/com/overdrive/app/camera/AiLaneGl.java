@@ -1,5 +1,6 @@
 package com.overdrive.app.camera;
 
+import com.overdrive.app.diagnostics.PipelineStats;
 import com.overdrive.app.logging.DaemonLogger;
 import com.overdrive.app.surveillance.FoveatedCropper;
 import com.overdrive.app.surveillance.GpuDownscaler;
@@ -338,7 +339,11 @@ public final class AiLaneGl {
         final Object camLock = cameraState.cameraTextureLock();
         byte[] frameForWorker = null;
         SurveillanceEngineGpu.FoveatedServiceResult pendingFoveated = null;
+        long requested = (seq & 15) == 0 && com.overdrive.app.diagnostics.DebugTrace.sampler != null
+            ? System.nanoTime() : 0L;
+        long acquired;
         synchronized (camLock) {
+            acquired = requested != 0L ? System.nanoTime() : 0L;
             if (!cameraState.isCameraTextureValid()) return;
 
             // Readback pacing gate. Two mutually-exclusive modes:
@@ -399,6 +404,11 @@ public final class AiLaneGl {
             // encoder may update/release it.
             if (sampledCameraTexture) gpuSampleBarrier();
         }
+        if (requested != 0L) {
+            long released = System.nanoTime();
+            PipelineStats.timing(PipelineStats.LOCK_WAIT, acquired - requested);
+            PipelineStats.timing(PipelineStats.LOCK_HELD, released - acquired);
+        }
 
         // These operations touch only app-owned CPU arrays / worker state, not
         // the camera OES texture. Keep them outside cameraTextureLock so the
@@ -446,9 +456,11 @@ public final class AiLaneGl {
                 // CONDITION/SIGNALED mean the wait succeeded.)
                 if (r == android.opengl.GLES30.GL_TIMEOUT_EXPIRED
                         || r == android.opengl.GLES30.GL_WAIT_FAILED) {
+                    PipelineStats.count(PipelineStats.FINISH);
                     android.opengl.GLES20.glFinish();
                 }
             } else {
+                PipelineStats.count(PipelineStats.FINISH);
                 // No fence (GLES2 fallback context) → hard finish.
                 android.opengl.GLES20.glFinish();
             }

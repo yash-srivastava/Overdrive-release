@@ -68,6 +68,11 @@ public final class Retention {
         if (path != null) pins.remove(path);
     }
 
+    boolean isPinned(File f) {
+        Entry e = f == null ? null : pins.get(f.getAbsolutePath());
+        return e != null && System.currentTimeMillis() - e.since <= PIN_MAX_AGE_MS;
+    }
+
     /** Unpins once no destination still has the file queued or in flight. */
     void unpinIfIdle(String path, Ledger ledger) {
         if (path != null && !ledger.hasOpenRowForPath(path)) unpin(path);

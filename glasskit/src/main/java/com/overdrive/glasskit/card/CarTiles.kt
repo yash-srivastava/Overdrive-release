@@ -617,10 +617,12 @@ class ControlFace(ctx: Context, private val id: String) : CardFace(ctx) {
                 else -> if (shownState() == 1.0) 0 else 1
             }
             CarControls.Kind.CYCLE -> {
+                // seat-levels: only the choices this car has (a seat's third level where it has one)
+                val n = caps.choices(c)
                 val pick = once?.let { o -> c.options.indexOfFirst { it.value == o } } ?: -1
-                if (pick >= 0) return pick
+                if (pick >= 0) return if (pick < n) pick else null
                 val i = shownState()?.toInt() ?: -1
-                if (i < 0) 0 else (i + 1) % c.options.size
+                if (i < 0) 0 else (i + 1) % n
             }
             CarControls.Kind.STEP -> {
                 val dir = if (region == ID_PLUS) 1 else -1
@@ -671,7 +673,11 @@ class ControlFace(ctx: Context, private val id: String) : CardFace(ctx) {
         }
         if (isBusy(region)) return
         val arg = argFor(region) ?: run {
-            say(str(if (c.kind == CarControls.Kind.STEP && carState() != null) R.string.ct_at_limit else R.string.ct_not_known))
+            say(str(when {
+                c.kind == CarControls.Kind.STEP && carState() != null -> R.string.ct_at_limit
+                c.kind == CarControls.Kind.CYCLE -> R.string.glass_card_not_on_car // seat-levels: a one-shot choice it hasn't
+                else -> R.string.ct_not_known
+            }))
             return
         }
         note = ""; noteUntil = 0L

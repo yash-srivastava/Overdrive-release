@@ -40,14 +40,17 @@ public final class TripBriefingAsk {
      * the briefing, else the car. No directions context goes with it.
      */
     public final boolean followUp;
+    /** The cluster follow-up where the map takes the whole cluster from the driver's layout: the AI has to say so. */
+    public final boolean takesCluster;
 
     public TripBriefingAsk(String id, String spokenLine, String destLabel, int durationMin, String extraLine,
                            List<String> apps, long timeoutMs) {
-        this(id, spokenLine, destLabel, durationMin, extraLine, apps, timeoutMs, null, false);
+        this(id, spokenLine, destLabel, durationMin, extraLine, apps, timeoutMs, null, false, false);
     }
 
     public TripBriefingAsk(String id, String spokenLine, String destLabel, int durationMin, String extraLine,
-                           List<String> apps, long timeoutMs, String promptClip, boolean followUp) {
+                           List<String> apps, long timeoutMs, String promptClip, boolean followUp,
+                           boolean takesCluster) {
         this.id = id;
         this.spokenLine = spokenLine;
         this.destLabel = destLabel;
@@ -57,6 +60,7 @@ public final class TripBriefingAsk {
         this.timeoutMs = timeoutMs;
         this.promptClip = promptClip;
         this.followUp = followUp;
+        this.takesCluster = takesCluster;
     }
 
     /** Called once, on the main thread. [app] is null unless the driver named one. */

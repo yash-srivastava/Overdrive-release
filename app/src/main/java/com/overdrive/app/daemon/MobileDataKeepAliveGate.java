@@ -21,7 +21,7 @@ final class MobileDataKeepAliveGate {
         return "1".equals(dataEnabled) && "1".equals(alwaysOn);
     }
 
-    /** Blind on the first tick and every 30 ticks, like the Wi-Fi keep-alive. */
+    /** Blind on the first tick and every 90 ticks, like the Wi-Fi keep-alive. */
     boolean shouldRunEnable(long tick) {
         return tick % WifiKeepAliveGate.BLIND_EVERY_TICKS == 0 || !isAllOn();
     }

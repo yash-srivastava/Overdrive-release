@@ -17,6 +17,8 @@ import java.util.concurrent.atomic.AtomicReference;
 
 /** Daemon-side dispatch through the app's OEM cluster service binding. */
 final class ClusterCommDispatcher {
+    private static final long LISTEN_BUDGET_MS = 4_000L;
+
     private ClusterCommDispatcher() {}
 
     static final class Reply {
@@ -47,6 +49,26 @@ final class ClusterCommDispatcher {
 
     static Reply dispatch(Context context, List<Bundle> commands, long budgetMs,
             String instrumentOwner) {
+        return dispatch(context, commands, budgetMs, instrumentOwner, null);
+    }
+
+    /**
+     * Only makes sure that {@code events} still hears what the instrument reports: the app or the car's service may have
+     * restarted. Waits for nothing.
+     */
+    static void listen(Context context, ResultReceiver events) {
+        if (context == null) return;
+        try {
+            context.sendBroadcast(request(new ArrayList<>(), SystemClock.elapsedRealtime() + LISTEN_BUDGET_MS, null,
+                    new ResultReceiver(null), events));
+        } catch (Throwable unavailable) {
+            // The next request subscribes as well.
+        }
+    }
+
+    /** {@code events}, when given, hears from then on what the instrument reports. */
+    static Reply dispatch(Context context, List<Bundle> commands, long budgetMs,
+            String instrumentOwner, ResultReceiver events) {
         if (context == null) return new Reply(false, false, -1, "", 0, "daemon_context_unavailable");
         long deadline = SystemClock.elapsedRealtime() + budgetMs;
         CountDownLatch done = new CountDownLatch(1);
@@ -59,20 +81,8 @@ final class ClusterCommDispatcher {
                 done.countDown();
             }
         };
-        Intent intent = new Intent(ClusterCommContract.ACTION)
-                .setComponent(new ComponentName(BuildConfig.APPLICATION_ID, ClusterCommContract.RECEIVER))
-                // BYD's power service force-stops the app at ACC-off; stopped apps get no broadcasts.
-                .addFlags(Intent.FLAG_RECEIVER_FOREGROUND | Intent.FLAG_INCLUDE_STOPPED_PACKAGES)
-                .putExtra(ClusterCommContract.EXTRA_DEADLINE, deadline)
-                .putExtra(ClusterCommContract.EXTRA_REPLY, receiver);
-        if (instrumentOwner == null) {
-            intent.putParcelableArrayListExtra(ClusterCommContract.EXTRA_COMMANDS,
-                    new ArrayList<>(commands));
-        } else {
-            intent.putExtra(ClusterCommContract.EXTRA_INSTRUMENT_OWNER, instrumentOwner);
-        }
         try {
-            context.sendBroadcast(intent);
+            context.sendBroadcast(request(commands, deadline, instrumentOwner, receiver, events));
         } catch (SecurityException denied) {
             return new Reply(false, false, -1, "", 0, "broadcast_denied");
         } catch (Throwable failure) {
@@ -86,4 +96,21 @@ final class ClusterCommDispatcher {
         return new Reply(true, false, -1, "", 0, "app_unavailable");
     }
 
+    private static Intent request(List<Bundle> commands, long deadline, String instrumentOwner,
+            ResultReceiver reply, ResultReceiver events) {
+        Intent intent = new Intent(ClusterCommContract.ACTION)
+                .setComponent(new ComponentName(BuildConfig.APPLICATION_ID, ClusterCommContract.RECEIVER))
+                // BYD's power service force-stops the app at ACC-off; stopped apps get no broadcasts.
+                .addFlags(Intent.FLAG_RECEIVER_FOREGROUND | Intent.FLAG_INCLUDE_STOPPED_PACKAGES)
+                .putExtra(ClusterCommContract.EXTRA_DEADLINE, deadline)
+                .putExtra(ClusterCommContract.EXTRA_REPLY, reply);
+        if (events != null) intent.putExtra(ClusterCommContract.EXTRA_EVENTS, events);
+        if (instrumentOwner == null) {
+            intent.putParcelableArrayListExtra(ClusterCommContract.EXTRA_COMMANDS,
+                    new ArrayList<>(commands));
+        } else {
+            intent.putExtra(ClusterCommContract.EXTRA_INSTRUMENT_OWNER, instrumentOwner);
+        }
+        return intent;
+    }
 }

@@ -10,7 +10,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="theme-color" content="#00876C">
-    <script src="../shared/theme.js?v=14"></script>
+    <script src="../shared/theme.js?v=15"></script>
     <script src="../shared/skeleton.js?v=4"></script>
     <!-- View-mode bootstrap. Runs before first paint so the lite/immersive
          chrome renders without flicker. 'lite' (default) boots controls-only:
@@ -35,10 +35,10 @@
             window.OT_setActiveTab = function (tab) { window.VC_PENDING_TAB = String(tab || ''); return true; };
         })();
     </script>
-    <script src="../shared/app-shell.js?v=40"></script>
+    <script src="../shared/app-shell.js?v=43"></script>
     <link rel="stylesheet" href="../shared/styles.css?v=39">
     <link rel="stylesheet" href="../shared/revamp.css?v=4">
-    <link rel="stylesheet" href="../shared/vehicle-control.css?v=60">
+    <link rel="stylesheet" href="../shared/vehicle-control.css?v=62">
 </head>
 <body>
     <div class="app-layout">
@@ -819,6 +819,16 @@
                                         <span class="toggle-slider"></span>
                                     </label>
                                 </div>
+                                <div class="vc-safety-row">
+                                    <div class="vc-safety-info">
+                                        <span class="vc-safety-name" id="vcSafetyClusterAppWindowName" data-i18n="automation.safety_cluster_app_window">App window on the cluster</span>
+                                        <span class="vc-safety-desc" id="vcSafetyClusterAppWindowDesc" data-i18n="automation.safety_cluster_app_window_desc">Block automations from opening an app window on the driver cluster. The head-unit screen remains available.</span>
+                                    </div>
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" role="switch" data-vc-safety-key="clusterAppWindow" checked aria-labelledby="vcSafetyClusterAppWindowName" aria-describedby="vcSafetyClusterAppWindowDesc">
+                                        <span class="toggle-slider"></span>
+                                    </label>
+                                </div>
                                 <div class="vc-safety-fixed" data-i18n="automation.safety_always_on">Vehicle power on/off and head unit restart always require the car to be parked. These guards cannot be turned off.</div>
                             </div>
                             <!-- Face ID / fingerprint lock. Stays hidden until /api/stepup/status answers. -->
@@ -1049,12 +1059,12 @@
     <!-- auth.js MUST load before any other script that calls fetch(), so it can
          install its global fetch override that auto-attaches the JWT bearer
          token (works through tunnels where cookies are stripped). -->
-    <script src="../shared/auth.js?v=19"></script>
+    <script src="../shared/auth.js?v=20"></script>
     <script src="../shared/pwa-init.js?v=index1"></script>
     <!-- core.js polls /status every 5s and populates the sidebar status card
          (12V, ACC, SOC, range, SOH, fuel, network). Without it those values
          all stay unread since vehicle-control.js only manages the 3D scene. -->
-    <script src="../shared/core.js?v=33"></script>
+    <script src="../shared/core.js?v=34"></script>
     <script src="../shared/update-flow.js?v=8"></script>
     <!-- Mode-gated loader. In immersive mode this injects the heavy stack
          (SotaPlayer + three.js + Draco/GLTF/Orbit + gsap ≈ 820 KB of script,
@@ -1076,7 +1086,7 @@
                 '../shared/vendor/gsap.min.js?v=12'
             ];
             var chain = window.VC_LITE ? [] : window.VC_VENDOR_CHAIN.slice();
-            chain.push('../shared/vehicle-control.js?v=vclite69');
+            chain.push('../shared/vehicle-control.js?v=vclite72');
             for (var i = 0; i < chain.length; i++) {
                 var s = document.createElement('script');
                 s.src = chain[i];

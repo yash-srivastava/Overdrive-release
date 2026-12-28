@@ -646,7 +646,7 @@ public class CameraDaemon {
         try {
             log("Cluster transport: "
                     + com.overdrive.app.camera.dilink5.ClusterTransport
-                            .refresh());
+                            .refresh() + ", build " + android.os.Build.VERSION.INCREMENTAL);
         } catch (Throwable t) {
             log("Cluster transport resolution failed: " + t.getMessage());
         }
@@ -675,10 +675,13 @@ public class CameraDaemon {
                     + ")");
         }
         log("PID: " + android.os.Process.myPid() + ", UID: " + android.os.Process.myUid());
+        // Why the head unit last booted (background thread, logging only).
+        BootReasonLog.logAsync("camera", false, CameraDaemon::log);
 
         // Global exception handler - NEVER let the daemon die from uncaught exceptions
         Thread.setDefaultUncaughtExceptionHandler((thread, throwable) -> {
             if (!(throwable instanceof ThreadDeath)) {
+                com.overdrive.app.diagnostics.DebugTrace.fatal(throwable);
                 log("FATAL: Uncaught exception in " + thread.getName() + ": " + throwable);
                 Throwable current = throwable;
                 int depth = 0;
@@ -750,6 +753,22 @@ public class CameraDaemon {
         // Camera scan disabled — opening/closing all camera IDs can briefly
         // disrupt the BYD dashcam. Camera ID is auto-detected in GpuSurveillancePipeline.init()
 
+        // A Service Mode visit survives a daemon restart: its persisted gates go in here, before anything below that
+        // carries an ACC edge or starts a surface (the TCP, HTTP and IPC servers, the ACC monitor, initSurveillance,
+        // the cluster session owners, the launcher bundle). This only installs the gates and the worker; HttpServer's
+        // own start stays and changes nothing after it. The sound stop listens first, so a sound an earlier run left
+        // playing stops too.
+        try {
+            com.overdrive.app.byd.AudioPlaybackController.installServiceVisitStop();
+        } catch (Throwable error) {
+            log("Service Mode sound stop not installed: " + error.getMessage());
+        }
+        try {
+            com.overdrive.app.server.ServiceModeManager.start();
+        } catch (Throwable error) {
+            log("Service Mode startup failed: " + error.getMessage());
+        }
+
         // === RECOVERY-FIRST STARTUP ===
         // Construct + spawn the HTTP/TCP/IPC servers BEFORE any subsystem that
         // can block on external state (StorageManager mount probes,
@@ -804,6 +823,8 @@ public class CameraDaemon {
         new Thread(httpServer::start, "HttpServer").start();
         new Thread(ipcServer, "SurveillanceIPC").start();
         new Thread(aacIngestServer, "AacIngest").start();
+        // Exclusive wheel-key capture (opt-in, keymap.exclusiveCapture). Starts nothing while it is off.
+        com.overdrive.app.keygrab.KeyGrabDaemon.start(nativeLibDir);
 
         if (leavingDiLink5) {
             Thread avmCleanup = new Thread(() -> {
@@ -843,6 +864,8 @@ public class CameraDaemon {
         com.overdrive.app.camera.BydCameraViewWatch.start();
         // OverDrive steps back while BYD's camera view is up, and non-critical work waits out the ACC-on start-up.
         com.overdrive.app.priority.ReversePriority.start();
+        // The small rear view over BYD's reverse screen; nothing runs unless it's turned on.
+        com.overdrive.app.camera.rearview.ReverseRearView.sync();
 
         try {
             com.overdrive.app.launcher.ClusterAppDensity.recoverAtBoot();
@@ -853,6 +876,11 @@ public class CameraDaemon {
             com.overdrive.app.launcher.ClusterLayouts.recoverAtBoot();
         } catch (Throwable failure) {
             log("Cluster layout boot recovery unavailable: " + failure.getClass().getSimpleName());
+        }
+        try {
+            com.overdrive.app.launcher.DiLink5ClusterCast.finishD50fCastAtBoot();
+        } catch (Throwable failure) {
+            log("D50F cluster recovery unavailable: " + failure.getClass().getSimpleName());
         }
         // Custom Layouts: owner of its cluster session in this process only; idle costs nothing.
         try {
@@ -2228,8 +2256,12 @@ public class CameraDaemon {
                         + attempt + ")");
                 }
                 lastReading = reading;
-                log("ACC HW probe (" + tag + ") returned trustworthy accIsOff="
-                    + reading + " level=" + level + " on attempt " + (attempt + 1));
+                // A clean OFF is the expected result of the parked watchdog.
+                // Keep edge, retry and failure diagnostics without logging every tick.
+                if (!"disarm-watchdog".equals(tag) || !reading || attempt > 0) {
+                    log("ACC HW probe (" + tag + ") returned trustworthy accIsOff="
+                        + reading + " level=" + level + " on attempt " + (attempt + 1));
+                }
                 return new AccProbeResult(reading, true, sourceElapsedMs.get());
             }
             log("WARN: ACC HW probe (" + tag + ") attempt " + attempt
@@ -4002,6 +4034,13 @@ public class CameraDaemon {
                     com.overdrive.app.geo.GeoCache.getInstance().flushNow();
                 } catch (Exception e) {
                     log("Shutdown hook: GeoCache flush error: " + e.getMessage());
+                }
+                // Automation run history writes are coalesced the same way; keep the runs
+                // (e.g. a car-off rule) that finished just before this shutdown.
+                try {
+                    com.overdrive.app.automation.AutomationRunHistory.flushIfLoaded();
+                } catch (Exception e) {
+                    log("Shutdown hook: automation run history flush error: " + e.getMessage());
                 }
 
                 // 1.6 Stop the OEM Dashcam pipeline outright. Pano's stop()
@@ -7844,7 +7883,7 @@ public class CameraDaemon {
                     // treat a slow mount as "slow storage", never "wedged HAL"
                     // (see ACC_STORAGE_PHASE_THREADS).
                     enterAccStoragePhase();
-                    if (storage.ensureSdCardMounted(true)) {
+                    if (storage.ensureSdCardMounted(true, true)) {
                         log("SD card force mounted (ACC OFF, async)");
                     } else {
                         log("WARNING: ACC-OFF SD force mount incomplete - using internal"
@@ -8820,6 +8859,7 @@ public class CameraDaemon {
         }
 
         log("ACC state changed: " + (accIsOff ? "OFF (entering sentry)" : "ON (exiting sentry)"));
+        DaemonThreads.accChanged(accIsOff);
         com.overdrive.app.telenav.DeferredNavManager.onAccStateChanged(accIsOff);
         try {
             com.overdrive.app.briefing.daemon.TripBriefingService.get().onAccChanged(!accIsOff);
@@ -9608,6 +9648,10 @@ public class CameraDaemon {
         try {
             // R: OverDrive steps back for BYD's camera view (posts and returns).
             com.overdrive.app.priority.ReversePriority.onGear(gear);
+        } catch (Throwable ignored) {}
+        try {
+            // R: the small rear view over BYD's reverse screen, when it's turned on (posts and returns).
+            com.overdrive.app.camera.rearview.ReverseRearView.onGear(gear);
         } catch (Throwable ignored) {}
         try {
             com.overdrive.app.briefing.daemon.DaemonBriefingEnv.onGear(gear);
@@ -10831,6 +10875,9 @@ public class CameraDaemon {
         // directly via TelegramNotifier) so there is no double-send.
         com.overdrive.app.notifications.NotificationBus.get()
                 .subscribe(new com.overdrive.app.notifications.sinks.TelegramSink());
+        // To Home Assistant, for MQTT connections that have "Send alerts as events" on.
+        com.overdrive.app.notifications.NotificationBus.get()
+                .subscribe(new com.overdrive.app.notifications.sinks.MqttSink());
 
         // All sinks are now wired. Seal the bus: flush the buffered
         // boot-window events to every subscribed sink (once each) and switch to
@@ -11117,7 +11164,7 @@ public class CameraDaemon {
                         log("createAppContext: post-timeout currentActivityThread also failed");
                     }
                 } else if (error[0] != null) {
-                    log("createAppContext: systemMain failed: " + error[0].getMessage());
+                    log("createAppContext: systemMain failed: " + DaemonLogger.describe(error[0]));
                 } else {
                     activityThread = result[0];
                     log("createAppContext: systemMain = " + activityThread);

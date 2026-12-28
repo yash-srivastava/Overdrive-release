@@ -61,10 +61,11 @@ class RouteTrafficOverlay {
     // ── Glass ───────────────────────────────────────────────────────────────
 
     /**
-     * Adds `od-traffic` and its layers right above [aboveLayerId] (else below [belowLayerId], else on top) and
-     * redraws. Returns the id of the topmost layer added, for chaining.
+     * Adds `od-traffic` and its layers in [palette]'s colours right above [aboveLayerId] (else below [belowLayerId], else
+     * on top) and redraws. Returns the id of the topmost layer added, for chaining.
      */
-    fun install(style: Style, night: Boolean, lowTier: Boolean, aboveLayerId: String?, belowLayerId: String? = null): String? {
+    fun install(style: Style, night: Boolean, lowTier: Boolean, aboveLayerId: String?, belowLayerId: String? = null,
+                palette: MapGlassPalette = MapGlassPalette.of(night)): String? {
         dropRefs()
         if (!loaded(style)) return aboveLayerId
         return try {
@@ -72,7 +73,7 @@ class RouteTrafficOverlay {
             val src = GeoJsonSource(GLASS_SOURCE_ID, EMPTY, GeoJsonOptions().withLineMetrics(true))
             style.addSource(src)
             var above = aboveLayerId
-            for (l in glassLayers(MapGlassPalette.of(night), lowTier)) {
+            for (l in glassLayers(palette, lowTier)) {
                 add(style, l, above, belowLayerId)
                 above = l.id
             }
@@ -101,6 +102,27 @@ class RouteTrafficOverlay {
         this.cutM = cutM
         this.endM = endM
         render()
+    }
+
+    /** The layers in [p]'s colours (the map's theme changed, its style didn't): paints only, the spans stay as drawn. */
+    fun restyle(p: MapGlassPalette) {
+        val s = style ?: return
+        if (!loaded(s)) { dropRefs(); return }
+        try {
+            for (lv in LEVELS) {
+                val r = ribbon(p, lv)
+                paint(s, "od-traffic-$lv-glow", fade(lv, r.glow))
+                paint(s, "od-traffic-$lv-rim", fade(lv, r.rim))
+                paint(s, "od-traffic-$lv-body", fade(lv, r.body))
+                paint(s, "od-traffic-$lv-core", fade(lv, r.core))
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "restyle failed: ${t.javaClass.simpleName}")
+        }
+    }
+
+    private fun paint(style: Style, id: String, gradient: Expression) {
+        (style.getLayer(id) as? LineLayer)?.setProperties(PropertyFactory.lineGradient(gradient))
     }
 
     fun detach() = dropRefs()

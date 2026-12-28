@@ -50,6 +50,11 @@ public final class UploadSignals {
     private static final long LATCH_RELEASE_MS = 10_000L;
     private static final long RECORDER_REFRESH_MS = 100L;
     private static Snap lastRecorder;
+
+    /** Whether {@code nowMs} is past the head unit's pre-NTP boot clock. */
+    static boolean validClock(long nowMs) {
+        return nowMs > MIN_VALID_CLOCK_MS;
+    }
     private static long recorderAtElapsed = -1L;
     private static final String[] DAYS =
             {"sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"};
@@ -78,6 +83,7 @@ public final class UploadSignals {
         public boolean devView;
         /** OverDrive steps back (BYD's camera view, the ACC-on start-up): clips wait as for the views above. */
         public boolean priorityHeld;
+        /** Claimed Sentry start or recording; motion candidates alone do not qualify. */
         public boolean eventActive;
         public boolean writing;
         public long writerLagMs;
@@ -114,7 +120,7 @@ public final class UploadSignals {
     public Snap capture(long maxAgeMs) {
         Snap s = last;
         long el = android.os.SystemClock.elapsedRealtime();
-        if (s != null && el >= lastAtElapsed && el - lastAtElapsed <= maxAgeMs) return s;
+        if (maxAgeMs > 0 && s != null && el >= lastAtElapsed && el - lastAtElapsed <= maxAgeMs) return s;
         s = read(System.currentTimeMillis());
         last = s;
         lastAtElapsed = el;
@@ -169,7 +175,7 @@ public final class UploadSignals {
         Snap s = new Snap();
         s.at = now;
         s.net = NetRoute.probe();
-        s.clockValid = now > MIN_VALID_CLOCK_MS;
+        s.clockValid = validClock(now);
         Calendar c = Calendar.getInstance();
         s.minuteOfDay = c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE);
         s.day = DAYS[c.get(Calendar.DAY_OF_WEEK) - 1];
@@ -299,7 +305,7 @@ public final class UploadSignals {
             GpuSurveillancePipeline p = CameraDaemon.getGpuPipeline();
             if (p != null) {
                 SurveillanceEngineGpu sentry = p.getSentry();
-                s.eventActive = sentry != null && sentry.hasActiveMotion();
+                s.eventActive = sentry != null && sentry.isRecordingOrStarting();
                 s.drops = readEncoder(s, p.getRecordingEncoder(), now);
             }
         } catch (Throwable ignored) {

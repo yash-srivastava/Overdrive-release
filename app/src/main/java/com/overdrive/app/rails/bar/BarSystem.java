@@ -27,9 +27,9 @@ import java.lang.reflect.Method;
  * SettingsProvider's external access (the daemon's own ContentResolver is not attached to the activity manager), the
  * display's overscan and stable insets through the window manager, key injection through the input manager, and
  * external provider references through the activity manager. Every method is bounded and throws only checked failures
- * the caller logs; nothing here spawns a process.
+ * the caller logs; nothing here spawns a process. {@link #globalGet} is also how Service Mode reads a global setting.
  */
-final class BarSystem {
+public final class BarSystem {
     static final String POLICY_CONTROL = "policy_control";
     private static final String SETTINGS_AUTHORITY = "settings";
     private static final String SHELL_PACKAGE = "com.android.shell";
@@ -71,11 +71,44 @@ final class BarSystem {
 
     /** A global setting, or null when unset. Throws when SettingsProvider can't be reached. */
     @Nullable
-    static String globalGet(String name) throws Exception {
+    public static String globalGet(String name) throws Exception {
         Bundle reply = settingsCall("GET_global", name, null);
         if (reply == null) return null;
         Object v = reply.get("value");
         return v != null ? String.valueOf(v) : null;
+    }
+
+    /**
+     * One global setting read again and again: it keeps the provider, so each read is a single call. (SettingsProvider lives
+     * in the system server; the reference goes with this process.)
+     */
+    public static final class GlobalReader {
+        private final String name;
+        private final IBinder token = new Binder();
+        private Object holder;
+
+        public GlobalReader(String name) {
+            this.name = name;
+        }
+
+        /** The setting, or null when unset. Throws when SettingsProvider can't be reached. */
+        @Nullable
+        public synchronized String read() throws Exception {
+            int user = Math.max(0, currentUser());
+            if (holder == null) holder = providerAcquire(SETTINGS_AUTHORITY, user, token, TAG);
+            if (holder == null) throw new IllegalStateException("SettingsProvider unavailable");
+            try {
+                Bundle args = new Bundle();
+                args.putInt("_user", user);
+                Bundle reply = providerCall(holder, SETTINGS_AUTHORITY, "GET_global", name, args);
+                Object v = reply != null ? reply.get("value") : null;
+                return v != null ? String.valueOf(v) : null;
+            } catch (Exception e) {
+                holder = null;
+                providerRelease(SETTINGS_AUTHORITY, token, user);
+                throw e;
+            }
+        }
     }
 
     /** Writes a global setting; null deletes it. */
@@ -620,7 +653,7 @@ final class BarSystem {
      * .startActivityAsUser} with no caller (the daemon's own Context has no Instrumentation to start through). Returns
      * the activity manager's result code (>= 0 started or brought forward; negative refused).
      */
-    static int startActivity(android.content.Intent intent, @Nullable Bundle options, int userId) throws Exception {
+    public static int startActivity(android.content.Intent intent, @Nullable Bundle options, int userId) throws Exception {
         bypassHiddenApi();
         Method m = startAsUser;
         Object atm = taskManager;

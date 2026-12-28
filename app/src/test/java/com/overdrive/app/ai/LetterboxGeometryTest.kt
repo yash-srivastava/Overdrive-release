@@ -1,8 +1,10 @@
 package com.overdrive.app.ai
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.nio.ByteBuffer
 
 /**
  * JVM tests for the letterbox fit + box mapping the detector uses for every
@@ -49,6 +51,41 @@ class LetterboxGeometryTest {
         assertEquals(480, g.contentH)
         assertEquals(80f, g.padX, 0f)
         assertEquals(0f, g.padY, 0f)
+    }
+
+    @Test
+    fun bypassesTheCanvasOnlyForAnExactFloatRgbBackingArray() {
+        val g = LetterboxGeometry.fit(320, 240, 640, 480)
+        val bytes = 640 * 480 * 3
+        val source = ByteBuffer.wrap(ByteArray(bytes))
+        assertTrue(g.canReuseResizedArray(640, 480, false, source))
+        assertFalse(g.canReuseResizedArray(640, 480, true, source))
+        assertFalse(g.canReuseResizedArray(640, 480, false, source.asReadOnlyBuffer()))
+        assertFalse(g.canReuseResizedArray(640, 480, false, ByteBuffer.allocateDirect(bytes)))
+        assertFalse(g.canReuseResizedArray(640, 480, false, ByteBuffer.allocate(bytes + 1)))
+        assertFalse(g.canReuseResizedArray(640, 480, false,
+            ByteBuffer.wrap(ByteArray(bytes + 8), 0, bytes)))
+        assertFalse(g.canReuseResizedArray(640, 480, false,
+            ByteBuffer.wrap(ByteArray(bytes + 8), 8, bytes).slice()))
+        source.limit(bytes - 1)
+        assertFalse(g.canReuseResizedArray(640, 480, false, source))
+        source.limit(bytes)
+        source.position(1)
+        assertFalse(g.canReuseResizedArray(640, 480, false, source))
+    }
+
+    @Test
+    fun zeroLeadingPadsDoNotHideOnePixelOfTrailingPadding() {
+        val horizontal = LetterboxGeometry.fit(639, 480, 640, 480)
+        val vertical = LetterboxGeometry.fit(640, 479, 640, 480)
+        val exact = ByteBuffer.allocate(640 * 480 * 3)
+        for (g in listOf(horizontal, vertical)) {
+            assertEquals(0f, g.padX, 0f)
+            assertEquals(0f, g.padY, 0f)
+            assertFalse(g.canReuseResizedArray(640, 480, false, exact))
+        }
+        val rollback = LetterboxGeometry.fit(320, 240, 640, 640)
+        assertFalse(rollback.canReuseResizedArray(640, 640, false, ByteBuffer.allocate(640 * 640 * 3)))
     }
 
     @Test

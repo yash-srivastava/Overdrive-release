@@ -391,6 +391,9 @@ BYD.storagePage = {
         v.maxLimitMb = data.maxLimitMb || 100000;
         v.maxLimitMbSdCard = data.maxLimitMbSdCard || 100000;
         v.maxLimitMbUsb = data.maxLimitMbUsb || 100000;
+        const restart = this._el('sdRestartEnabled');
+        if (restart && !this._sdRestartPending) restart.checked = !!data.sdStuckRestart;
+        if (this._el('sdRestartCard')) this._el('sdRestartCard').style.display = data.sdStuckRestartSupported ? '' : 'none';
         this.budget = data.storageBudget || [];
         this.renderAll();
         return true;
@@ -1201,6 +1204,21 @@ BYD.storagePage = {
         if (diffSec < 3600) return this._tr('recording.minutes_ago', { n: Math.floor(diffSec / 60) });
         if (diffSec < 86400) return this._tr('recording.hours_ago', { n: Math.floor(diffSec / 3600) });
         return this._tr('recording.days_ago', { n: Math.floor(diffSec / 86400) });
+    },
+
+    async toggleSdRestart() {
+        const toggle = this._el('sdRestartEnabled');
+        if (!toggle || this._sdRestartPending) return;
+        const on = toggle.checked;
+        this._sdRestartPending = toggle.disabled = true;
+        try {
+            const data = await this._postJson('/api/settings/storage', { sdStuckRestart: on });
+            toggle.checked = data ? !!data.sdStuckRestart : !on;
+            if (!data) this._toast(this._tr('storage.sd_restart_failed'), 'error');
+        } finally {
+            this._sdRestartPending = toggle.disabled = false;
+        }
+        this.loadStorageSettings();  // a read from before the change must not paint over it
     },
 
     async toggleCdrCleanup() {

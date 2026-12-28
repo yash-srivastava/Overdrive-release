@@ -312,7 +312,7 @@ public class ChargingFrontendContractTest {
                 "'Energy estimated'"));
         assertTrue(charging.contains(
                 "this._t('charge.not_measured', 'Not measured')"));
-        assertTrue(html.contains("charging.js?v=61"));
+        assertTrue(html.contains("charging.js?v=62"));
     }
 
     @Test

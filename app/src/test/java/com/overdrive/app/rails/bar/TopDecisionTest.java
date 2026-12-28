@@ -101,6 +101,30 @@ public class TopDecisionTest {
     }
 
     @Test
+    public void fullscreenReceiverWhoseStripsAreKnown_staysShownForEverythingElse() {
+        // projbands: BYD's receiver hiding the status bar leaves its top strip all the same: the band stays over it
+        TopDecision.TopInputs in = shown();
+        in.fullscreen = true;
+        in.knownBands = true;
+        assertEquals(BarContract.TOP_ASIDE_NONE, TopDecision.aside(in));
+        // every other reason still puts it aside
+        in.pull = TopDumps.PULL_OPEN;
+        assertEquals(BarContract.TOP_ASIDE_PULLDOWN, TopDecision.aside(in));
+        in = shown();
+        in.knownBands = true;
+        in.nativeScreen = true;
+        assertEquals(BarContract.TOP_ASIDE_NATIVE, TopDecision.aside(in));
+        in = shown();
+        in.knownBands = true;
+        in.overlay = true;
+        assertEquals(BarContract.TOP_ASIDE_OVERLAY, TopDecision.aside(in));
+        in = shown();
+        in.knownBands = true;
+        in.enabled = false;
+        assertEquals(BarContract.TOP_ASIDE_OFF, TopDecision.aside(in));
+    }
+
+    @Test
     public void pullOpenOverFullscreen_isPulldown() {
         // The fullscreen check reads false while the shade shows; with both set the pull-down still wins.
         TopDecision.TopInputs in = shown();

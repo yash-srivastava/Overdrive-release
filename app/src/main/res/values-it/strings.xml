@@ -2544,4 +2544,8 @@ Questa azione non puo essere annullata.</string>
         <item quantity="one">%d evento eliminato</item>
         <item quantity="other">%d eventi eliminati</item>
     </plurals>
+    <string name="pin_lock_service_exit_title">Termina la Modalità servizio</string>
+    <string name="pin_lock_service_exit_subtitle">Inserisci il PIN per terminare la visita.</string>
+    <string name="pin_lock_service_exit_ending">Chiusura della Modalità servizio…</string>
+    <string name="service_exit_end_failed">Impossibile terminare la Modalità servizio. Riprova.</string>
 </resources>

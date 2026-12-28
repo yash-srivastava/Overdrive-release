@@ -10,8 +10,8 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="theme-color" content="#00876C">
-    <script src="../shared/theme.js?v=14"></script>
-    <script src="../shared/app-shell.js?v=40"></script>
+    <script src="../shared/theme.js?v=15"></script>
+    <script src="../shared/app-shell.js?v=43"></script>
     <!--
       Storage: every storage option on one page (moved here from the Surveillance,
       Recording and Trips pages). Location + limit picks are staged and committed
@@ -306,6 +306,7 @@
                                 <div class="slider-control">
                                     <span class="slider-value" id="storageLimitValue">500 MB</span>
                                     <input type="range" class="slider" id="storageLimitSlider" min="100" max="100000" step="100" value="500" oninput="StoragePage.updateTripLimit(this.value)" data-i18n-attr="aria-label:trip.settings.storage_limit" aria-label="Storage Limit">
+                                    <label class="st-no-limit"><input type="checkbox" id="tripsNoLimit" onchange="StoragePage.setNoLimit('trips', this.checked)"><span data-i18n="storage.no_limit">No Limit</span></label>
                                 </div>
                             </div>
                         </div>
@@ -316,6 +317,25 @@
                         <div class="storage-fallback-banner st-banner" id="tripBudgetBanner" style="display:none;" role="status" aria-live="polite">
                             <span class="sd-status-dot st-dot-warn"></span>
                             <span data-budget-text></span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Head unit restart for a card reader that hangs: DiLink 3 only, off by default. -->
+                <div class="card" id="sdRestartCard" style="display:none;">
+                    <div class="card-header"><div class="card-title"><span data-i18n="storage.sd_restart_title">Stuck SD Card</span></div></div>
+                    <div class="card-body">
+                        <div class="setting-row" style="border-bottom:none;">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="storage.sd_restart_name">Restart the head unit automatically</div>
+                                <div class="setting-desc" data-i18n="storage.sd_restart_desc">If the SD card stops responding, only a restart brings it back. OverDrive does that once the car has been off for ten minutes, at most once a day. Sentry and remote access are gone for about two minutes.</div>
+                            </div>
+                            <div class="setting-control">
+                                <label class="toggle-switch">
+                                    <input type="checkbox" id="sdRestartEnabled" onchange="StoragePage.toggleSdRestart()">
+                                    <span class="toggle-slider"></span>
+                                </label>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -469,13 +489,13 @@
     <div class="sidebar-overlay" id="sidebarOverlay" onclick="toggleSidebar()"></div>
     <div id="toastContainer" class="toast-container"></div>
 
-    <script src="../shared/auth.js?v=19"></script>
+    <script src="../shared/auth.js?v=20"></script>
     <script src="../shared/pwa-init.js?v=index1"></script>
-    <script src="../shared/core.js?v=33"></script>
+    <script src="../shared/core.js?v=34"></script>
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/storage-budget.js?v=9"></script>
     <script src="../shared/settings-hydration.js?v=1"></script>
-    <script src="../shared/storage.js?v=13"></script>
+    <script src="../shared/storage.js?v=14"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');

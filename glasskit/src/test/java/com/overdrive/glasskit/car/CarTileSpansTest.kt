@@ -66,4 +66,14 @@ class CarTileSpansTest {
         val step = CarTileSpans.control("charge_limit", null)
         assertEquals(3 shl 8 or 1, step.nearestPacked(1, 1))
     }
+
+    @Test
+    fun aKeyTileTakesAControlsSpans() {
+        // the launcher's talk button: a key that isn't a car control, sized and shaped as a control's key
+        assertEquals(grid(1..3, 1..2), spans(CarTileSpans.key(null)))
+        assertEquals(grid(1..3, 1..2), spans(CarTileSpans.key(CarTileSpans.SHAPE_BOX)))
+        assertEquals(setOf(1 to 1, 2 to 2), spans(CarTileSpans.key(CarTileSpans.SHAPE_CIRCLE)))
+        assertEquals(2, CarTileSpans.key(null).defaultW)
+        assertEquals(1, CarTileSpans.key(CarTileSpans.SHAPE_CIRCLE).defaultW)
+    }
 }

@@ -72,14 +72,19 @@ class CardValues(private val values: Map<String, Any?>, val currency: String = "
 /**
  * Car controls: what the car's core can do: [available] false while it can't run any (an older core, core away;
  * [older] says it is the first); [unsupported] the controls it can't do on this car (com.overdrive.glasskit.car.CarControls
- * ids); [locked] the ones a Launcher Mode locks now. Immutable, equal by content.
+ * ids); [locked] the ones a Launcher Mode locks now; seat-levels: [more] the cycles whose choices past their usual ones
+ * this car has (CarControls.Control.usual: a seat with a third level). Immutable, equal by content.
  */
 data class CardControls(
     val available: Boolean = false,
     val unsupported: Set<String> = emptySet(),
     val locked: Set<String> = emptySet(),
     val older: Boolean = false,
-)
+    val more: Set<String> = emptySet(),
+) {
+    /** seat-levels: how many of [c]'s choices this car takes: all of them where it has [more], else its usual ones. */
+    fun choices(c: com.overdrive.glasskit.car.CarControls.Control): Int = if (c.id in more) c.options.size else c.usual
+}
 
 /**
  * lv2-weather: the weather where the car is, as core last fetched it (Open-Meteo, through the widgets extension).
@@ -261,6 +266,10 @@ data class CardTrip(
     val socEnd: Int = NONE,
     /** Consumption (or speed) along the trip, for the sparkline. */
     val spark: CardSeries? = null,
+    /** The car's usual consumption, which the trip's own is judged by; NONE with too few trips yet. */
+    val usualWhPerKm: Int = NONE,
+    /** [YES]: a hybrid's engine ran, so the electric figures cover only part of the way; NONE unknown. */
+    val engine: Int = NONE,
 )
 
 /** The drive figures that change slowly; speed and power arrive as samples. */
@@ -300,6 +309,11 @@ data class CardClimate(
      * whose seats ventilate but don't heat, or the owner's choice) or [SEAT_KEY_NONE] (no seat key).
      */
     val seatKey: Int = SEAT_KEY_HEAT,
+    /**
+     * seat-levels: the seat key's top level: 2 (off, low, high), or 3 where the driver's seat has a third level of the
+     * key's function, as the car proved it.
+     */
+    val seatKeyTop: Int = 2,
 ) {
     companion object {
         const val SEAT_KEY_NONE = 0
@@ -327,6 +341,17 @@ data class CardMedia(
     val canNext: Boolean = true,
     /** The player's package, for opening it. */
     val pkg: String? = null,
+    /**
+     * audiosrc: what kind of source plays (AudioSources' wire words: "radio", "dab", "bluetooth", "usb", "local",
+     * "carplay", "androidauto", "app", "media"), for the source chip's glyph; null when the host doesn't say.
+     */
+    val sourceKind: String? = null,
+    /** audiosrc: what the source tunes ("FM 101.3", a DAB station), shown when there is no track title (the radio). */
+    val detail: String? = null,
+    /** audiosrc: the host has an audio source picker: the source chip opens it ([CardAction.MEDIA_SOURCE]). */
+    val sources: Boolean = false,
+    /** The label of a second chip beside the source's ([CardAction.MEDIA_SOUND]); null: none. */
+    val sound: String? = null,
 )
 
 /** Sentry and its latest event. */

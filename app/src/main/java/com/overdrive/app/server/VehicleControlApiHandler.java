@@ -10,6 +10,8 @@ import com.overdrive.app.byd.routing.DrivingSafetyGuard;
 import com.overdrive.app.byd.routing.VehicleCommandRouter;
 import com.overdrive.app.byd.routing.VehicleCommandRouter.CommandResult;
 import com.overdrive.app.byd.routing.VehicleCommandRouter.VehicleCommand;
+import com.overdrive.app.config.ServiceModeFeatureGate;
+import com.overdrive.app.config.ServiceVisit;
 import com.overdrive.app.config.UnifiedConfigManager;
 import com.overdrive.app.genai.GenAiRoutineLearner;
 import com.overdrive.app.launcher.dilink5.cluster.Sealion7HdmiProjection;
@@ -32,6 +34,7 @@ import java.util.Map;
  *
  * Endpoints:
  *   GET  /api/vehicle/state         — current door/window/trunk/lock state
+ *   GET  /api/vehicle/steering      — live steering-wheel angle while the car is on
  *   GET  /api/vehicle/cloud-status  — BYD Cloud connection status
  *   GET  /api/vehicle/cloud-lock    — cached cloud lock state (REST refresh if stale)
  *   POST /api/vehicle/lock          — SDK_FIRST on the local rail, cloud as confirmed fallback
@@ -53,7 +56,7 @@ import java.util.Map;
  *   POST /api/vehicle/setting       — SDK_ONLY
  *   POST /api/vehicle/media         — media volume (AudioManager) + screen brightness (setting HAL)
  *   POST /api/system/ivi-reboot     — parked-only Android head-unit reboot
- *   POST /api/vehicle/battery-heat  — CLOUD_ONLY
+ *   POST /api/vehicle/battery-heat  — CLOUD_FIRST (SDK while awake)
  *   GET  /api/vehicle/charging-schedule  — cloud state with local last-known fallback
  *   POST /api/vehicle/charging-schedule  — { startChargeTime, endChargeTime, chargeWay, enabled } cloud-first, local fallback
  *   POST /api/vehicle/start-charging      — CLOUD_ONLY, terminally confirmed
@@ -143,9 +146,6 @@ public class VehicleControlApiHandler {
     private static final String BOOT_ID_PATH = "/proc/sys/kernel/random/boot_id";
     private static final Object IVI_REBOOT_LOCK = new Object();
 
-    /** Upper bound for the assist-off status file; anything larger is treated as corrupt. */
-    private static final long DI5_ASSIST_OFF_STATUS_MAX_BYTES = 64L * 1024L;
-
     /**
      * GET /api/vehicle/di5-assist-off — diagnostics for the opt-in DiLink 5 assist-off profile.
      * The applier runs in the app process and publishes its per-cycle status into the app's
@@ -164,6 +164,8 @@ public class VehicleControlApiHandler {
                 com.overdrive.app.byd.assist.DiLink5AssistOffProfile.fromVehicle(vehicle).toJson());
         response.put("whileDriving",
                 com.overdrive.app.byd.assist.DiLink5AssistOffProfile.whileDrivingFromVehicle(vehicle));
+        response.put("dmsMode",
+                com.overdrive.app.byd.assist.DiLink5AssistOffProfile.dmsModeFromVehicle(vehicle));
         response.put("modelId", modelId);
         response.put("modelSource", modelSource);
         response.put("modelConfirmed",
@@ -172,7 +174,7 @@ public class VehicleControlApiHandler {
         response.put("cameraMode",
                 com.overdrive.app.camera.dilink5.DiLink5Platform.currentActiveMode());
         JSONObject status = com.overdrive.app.byd.assist.DiLink5AssistOffStatus
-                .readLatest(DI5_ASSIST_OFF_STATUS_MAX_BYTES);
+                .readLatest();
         response.put("status", status == null ? JSONObject.NULL : status);
         response.put("statusFile",
                 com.overdrive.app.byd.assist.DiLink5AssistOffStatus.daemonReadCandidates()[0]
@@ -239,8 +241,42 @@ public class VehicleControlApiHandler {
         context.start();
     }
 
+    /** POST routes that stay open to every caller during a hidden Service Mode visit: the app's own feeds and stops. */
+    private static final java.util.Set<String> OPEN_DURING_SERVICE_VISIT = new java.util.HashSet<>(
+            java.util.Arrays.asList(
+                    "/api/vehicle/drive-mode-window/resumed",
+                    "/api/vehicle/di5-diag",
+                    "/api/vehicle/stop-audio",
+                    "/api/vehicle/cluster-stop",
+                    "/api/vehicle/cluster-mirror-publish"));
+
+    /**
+     * Whether a hidden Service Mode visit refuses this request. OverDrive does nothing to the car or the head unit by
+     * itself during one, so a POST that acts must come from the owner's phone (any caller off the car screen). It is
+     * refused from an automation or a timer (in-process, no caller), and from a mapped key, the voice assistant, the
+     * Glass widgets, the launcher or the car screen (OverDrive's own apps over loopback). Reads, the app's own feeds
+     * and the stops stay open. Outside a hidden visit nothing is refused.
+     */
+    static boolean refusedDuringServiceVisit(String method, String cleanPath, HttpServer.CallerFacts caller) {
+        if (!ServiceVisit.isHidden() || !"POST".equals(method)) return false;
+        if (!cleanPath.startsWith("/api/vehicle/") && !"/api/system/ivi-reboot".equals(cleanPath)) return false;
+        if (OPEN_DURING_SERVICE_VISIT.contains(cleanPath)) return false;
+        return caller == null || StepUpGate.fromCarScreen(caller);
+    }
+
     public static boolean handle(String method, String path, String body, OutputStream out) throws Exception {
         String cleanPath = path.contains("?") ? path.substring(0, path.indexOf("?")) : path;
+
+        // A hidden Service Mode visit: nothing OverDrive asks of the car by itself goes through; the owner's phone
+        // commands still do.
+        if (refusedDuringServiceVisit(method, cleanPath, HttpServer.callerFacts())) {
+            logger.info("Refused during a hidden Service Mode visit: " + method + " " + cleanPath);
+            JSONObject refused = new JSONObject();
+            refused.put("success", false);
+            refused.put("error", Messages.get("service_mode.paused_hidden"));
+            HttpResponse.sendJson(out, 423, refused.toString());
+            return true;
+        }
 
         if (cleanPath.equals("/api/system/ivi-reboot")
                 && method.equals("POST")) {
@@ -325,6 +361,15 @@ public class VehicleControlApiHandler {
         // GET /api/vehicle/state
         if (cleanPath.equals("/api/vehicle/state") && method.equals("GET")) {
             handleGetState(out);
+            return true;
+        }
+
+        if (cleanPath.equals("/api/vehicle/steering") && method.equals("GET")) {
+            boolean accOn = isAccConfirmedOn();
+            JSONObject steering = new JSONObject().put("success", true).put("accOn", accOn)
+                    .put("ts", System.currentTimeMillis());
+            putLiveSteering(steering, accOn);
+            HttpResponse.sendJson(out, steering.toString());
             return true;
         }
 
@@ -658,7 +703,9 @@ public class VehicleControlApiHandler {
             boolean known = sample != null && com.overdrive.app.monitor.GearMonitor.isValidGearMode(sample.gear);
             state.put("gearKnown", known)
                     .put("parked", known && sample.gear == com.overdrive.app.monitor.GearMonitor.GEAR_P)
-                    .put("observedAtElapsedMs", known ? sample.observedAtElapsedMs : 0L);
+                    .put("observedAtElapsedMs", known ? sample.observedAtElapsedMs : 0L)
+                    // The window GearMonitor trusts this sample's source for.
+                    .put("maxAgeMs", known ? sample.maxAgeMs : 0L);
             HttpResponse.sendJson(out, state.toString());
             return true;
         }
@@ -1117,7 +1164,7 @@ public class VehicleControlApiHandler {
                     android.content.Context context = com.overdrive.app.daemon.CameraDaemon.getAppContext();
                     response.put("sealion7FullHdmiSupported",
                             context != null && Sealion7HdmiProjection.isSupported(context));
-                    response.put(Sealion7HdmiProjection.CONFIG_KEY, Sealion7HdmiProjection.isOptedIn(projectionConfig));
+                    response.put(Sealion7HdmiProjection.CONFIG_KEY, Sealion7HdmiProjection.isWindowSwitchOn(projectionConfig));
                     // #1827: opt-in test mode for untested HDMI-cluster head units (never a measured Sealion 7 build or D50F).
                     boolean experimentHeadUnit = Sealion7HdmiProjection.isExperimentHeadUnit();
                     boolean experimentOn = experimentHeadUnit && Sealion7HdmiProjection.isExperimentOn(projectionConfig);
@@ -1128,6 +1175,11 @@ public class VehicleControlApiHandler {
                             .switchObserved(context, experimentOn) && !experimentOn) {
                         com.overdrive.app.launcher.DiLink5ClusterCast.onInstrumentAccOn();
                     }
+                }
+                if (com.overdrive.app.remoteaccess.KeyFobD50fExperiment.isD50f()) {
+                    response.put("d50fClusterDisplayAvailable", true);
+                    response.put(com.overdrive.app.launcher.dilink5.cluster.D50fClusterDisplay.CONFIG_KEY,
+                            com.overdrive.app.launcher.dilink5.cluster.D50fClusterDisplay.isOn(projectionConfig));
                 }
                 response.put("di5HostedWidthPercent", di5Config.getWidthPercent());
                 response.put("di5HostedHeightPercent", di5Config.getHeightPercent());
@@ -1246,6 +1298,18 @@ public class VehicleControlApiHandler {
         HttpResponse.sendJson(out, response.toString());
     }
 
+    private static boolean isAccConfirmedOn() {
+        return com.overdrive.app.monitor.AccMonitor.isAccStateAuthoritative()
+                && com.overdrive.app.monitor.AccMonitor.isAccOn();
+    }
+
+    /** Live steering-wheel angle in degrees, sign as the car reports it; omitted while off. */
+    private static void putLiveSteering(JSONObject response, boolean accOn) throws Exception {
+        if (!accOn) return;
+        int angle = BydDataCollector.getInstance().readSteeringNow();
+        if (angle != BydVehicleData.UNAVAILABLE) response.put("steeringAngleDeg", angle);
+    }
+
     /**
      * Returns current vehicle state relevant to the control page:
      * doors, windows, trunk, lock status, SOC, range.
@@ -1269,6 +1333,7 @@ public class VehicleControlApiHandler {
         }
 
         response.put("success", true);
+        putLiveSteering(response, isAccConfirmedOn());
 
         // Door lock status: 1=locked, 2=unlocked, -1=unknown
         // Index: 0=LF, 1=RF, 2=LR, 3=RR, 4=trunk, 5=unused, 6=overall(derived)
@@ -1634,10 +1699,14 @@ public class VehicleControlApiHandler {
         }
         // 3 on a seat that has a max cooling level, so the page can offer it.
         JSONArray coolTop = new JSONArray();
+        // The same for heating: 3 on a seat that proved a third level, else 2.
+        JSONArray heatTop = new JSONArray();
         for (int position = 1; position <= 2; position++) {
             coolTop.put(collector.getSeatCoolingTopLevel(position));
+            heatTop.put(collector.getSeatHeatingTopLevel(position));
         }
         seats.put("coolTopLevel", coolTop);
+        seats.put("heatTopLevel", heatTop);
         // Equipment the car says it lacks, so the page can disable those tiles. Unknown is
         // left out (seat heat as null), which keeps the control usable.
         JSONArray heatSupport = new JSONArray();
@@ -2075,10 +2144,18 @@ public class VehicleControlApiHandler {
         }
         response.put("powerBefore", before).put("powerAfter", after)
                 .put("latencyMs", android.os.SystemClock.elapsedRealtime() - started);
+        String carReports = "";
+        if (on && r.outcome == VehicleCommandRouter.Outcome.SUCCESS && !confirmed) {
+            // Accepted but ignored: include the car's own reason, read-only.
+            JSONObject diagnostics = collector.readPowerOnRefusal()
+                    .put("frameFormat", com.overdrive.app.byd.RemoteKeyControl.frameFormat());
+            response.put("powerOnDiagnostics", diagnostics);
+            carReports = " car=" + diagnostics;
+        }
         logger.info("VehiclePower: on=" + on + " result=" + r.outcome + " path=" + r.path
                 + " confirmation=" + (confirmed ? "local" : "none")
                 + " outcome=" + response.optString("outcome")
-                + " before=" + before + " after=" + after);
+                + " before=" + before + " after=" + after + carReports);
         HttpResponse.sendJson(out, response.toString());
     }
 
@@ -2091,6 +2168,17 @@ public class VehicleControlApiHandler {
         } catch (RuntimeException | LinkageError unavailable) {
             logger.info("LocalControlCapabilities: unavailable ("
                     + unavailable.getClass().getSimpleName() + ")");
+        }
+    }
+
+    /** Whether the traction battery is being preheated, as the vehicle page shows it; null when nothing fresh says. */
+    public static Boolean batteryHeating(BydVehicleData data, VehicleCloudSnapshot cloud, long nowMs) {
+        try {
+            JSONObject status = new JSONObject();
+            putBatteryHeatStatus(status, data, cloud, nowMs);
+            return status.has("batteryHeat") ? (Boolean) status.getBoolean("batteryHeat") : null;
+        } catch (org.json.JSONException e) {
+            return null;
         }
     }
 
@@ -2121,7 +2209,7 @@ public class VehicleControlApiHandler {
         if (observedAt > 0L) response.put("batteryHeat", "on".equals(status));
     }
 
-    /** Dispatch the manual preheating request through the existing cloud route. */
+    /** Dispatch the manual preheating request: the head unit's own switch while awake, else BYD Cloud. */
     private static void handleBatteryHeat(OutputStream out, String body) throws Exception {
         JSONObject response = new JSONObject();
         try {
@@ -2643,6 +2731,11 @@ public class VehicleControlApiHandler {
                 case "power_off":
                     cmd = new VehicleCommandRouter.ClimateOffCommand();
                     break;
+                // climate-parity: the climate on with the car's last settings, as BYD's own power key (the launcher's bar
+                // and climate panel): no setpoint is written, where power_on writes one (22 C when none is given)
+                case "resume":
+                    cmd = new VehicleCommandRouter.ClimateResumeCommand();
+                    break;
                 // Arm/cancel the "run for N minutes then switch off" timer WITHOUT touching
                 // the AC's current power state, so it can be set independently of the on
                 // command (from the UI, HA, or a second automation step). Zero cancels; positive
@@ -2831,6 +2924,17 @@ public class VehicleControlApiHandler {
                 case "purify_off": cmd = new VehicleCommandRouter.AirPurifyCommand(false); break;
                 case "steering_heat_on":  cmd = new VehicleCommandRouter.SteeringWheelHeatCommand(true);  break;
                 case "steering_heat_off": cmd = new VehicleCommandRouter.SteeringWheelHeatCommand(false); break;
+                // DiLink 5: the heated wheel on at strength 1 low, 2 medium or 3 high.
+                case "steering_heat_level": {
+                    Integer level = jsonInteger(req, "level");
+                    if (!com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()
+                            || level == null || level < 1 || level > 3) {
+                        sendClimateInputError(out, response, "level must be 1, 2 or 3 (DiLink 5 only)");
+                        return;
+                    }
+                    cmd = new VehicleCommandRouter.SteeringWheelHeatLevelCommand(level.intValue());
+                    break;
+                }
                 // Airflow mode: OEM AC_WINDMODE 1..7, or its name (face, face_foot, foot,
                 // foot_defrost, defrost, face_foot_defrost, face_defrost). Cars that offer
                 // only 5 modes (AC_WIND_MODE_NUM) refuse 6 and 7.
@@ -2856,20 +2960,22 @@ public class VehicleControlApiHandler {
                 case "defrost_front_off": cmd = new VehicleCommandRouter.FrontDefrostCommand(false); break;
                 case "defrost_rear_on":  cmd = new VehicleCommandRouter.RearDefrostCommand(true);  break;
                 case "defrost_rear_off": cmd = new VehicleCommandRouter.RearDefrostCommand(false); break;
-                // Rear cabin (separate from the front-zone climate entities above).
-                // Offered only where the rear readback answers; the router refuses
-                // otherwise (isRearAcSupported gate in the commands).
+                // Rear cabin (separate from the front-zone climate entities above), on a
+                // car that has a rear A/C; the router refuses otherwise.
                 case "rear_power_on":  cmd = new VehicleCommandRouter.RearAcPowerCommand(true);  break;
                 case "rear_power_off": cmd = new VehicleCommandRouter.RearAcPowerCommand(false); break;
                 case "set_rear_fan": {
                     Integer rearFanValue = jsonInteger(req, "fan");
-                    if (rearFanValue == null || rearFanValue.intValue() < 1 || rearFanValue.intValue() > 4) {
-                        sendClimateInputError(out, response, "fan must be an integer from 1 to 4");
+                    int rearTop = BydDataCollector.getInstance().rearAcFanTop();
+                    if (rearFanValue == null || rearFanValue.intValue() < 1 || rearFanValue.intValue() > rearTop) {
+                        sendClimateInputError(out, response, "fan must be an integer from 1 to " + rearTop);
                         return;
                     }
                     cmd = new VehicleCommandRouter.RearAcFanCommand(rearFanValue.intValue());
                     break;
                 }
+                case "rear_lock_on":  cmd = new VehicleCommandRouter.RearAcLockCommand(true);  break;
+                case "rear_lock_off": cmd = new VehicleCommandRouter.RearAcLockCommand(false); break;
                 // Front vent mode per side: { side: driver|passenger, mode: free|focus|avoid|swing|off }.
                 case "vent_mode": {
                     int side = climateSide(req);
@@ -2904,7 +3010,7 @@ public class VehicleControlApiHandler {
                     }
                     VehicleCommandRouter.AcVentDirectionCommand dir =
                             new VehicleCommandRouter.AcVentDirectionCommand(
-                                    vent, h.intValue(), v.intValue(), isRightHandDrive());
+                                    vent, h.intValue(), v.intValue(), ventsRightHandDrive());
                     CommandResult dr = VehicleCommandRouter.getInstance().execute(dir);
                     invalidateClimateLiveReadbacks();
                     logger.info("Climate: action=vent_direction vent=" + vent + " h=" + h + " v=" + v
@@ -2928,6 +3034,23 @@ public class VehicleControlApiHandler {
             // A climate start or absolute setpoint can switch an off car on (router wake).
             if (("power_on".equals(action) || cmd.wakeVehicleIfOff())
                     && !StepUpGate.require(StepUpGate.POWER_ON, out)) return;
+            // An off car answers a climate start with success and stays off; tell the owner when
+            // it can be woken instead. Automations keep the existing routing.
+            if ("power_on".equals(action) && !HttpServer.isAutomationRequest()) {
+                long holdMs = VehicleCommandRouter.getInstance().climateWakeHoldOffMs(cmd);
+                if (holdMs > 0L) {
+                    long seconds = (holdMs + 999L) / 1000L;
+                    logger.info("Climate: action=power_on held: switched off "
+                            + "too recently to wake, retry in " + seconds + " s");
+                    JSONObject held = routedResponse(CommandResult.failed(
+                            VehicleCommandRouter.Path.NONE,
+                            Messages.get("vehicle_control.climate_wake_after_off", seconds),
+                            0L, null), action);
+                    held.put("retryAfterSeconds", seconds);
+                    HttpResponse.sendJson(out, held.toString());
+                    return;
+                }
+            }
             CommandResult r = VehicleCommandRouter.getInstance().execute(cmd);
             invalidateClimateLiveReadbacks();
             logger.info("Climate: action=" + action + " " + r.outcome + " path=" + r.path);
@@ -3148,13 +3271,14 @@ public class VehicleControlApiHandler {
      * fresh complete driver/passenger state from local telemetry or BYD cloud.
      *
      * Body: { "action": "heating"|"ventilation"|"position"|"save",
-     *         "position": 1|2, "level": 0-2 (0-3 for cooling on a seat with max),
+     *         "position": 1|2, "level": 0-2 (0-3 on a seat with a third level),
      *         "driverHeat": 0-2, "driverVent": 0-3,
      *         "passengerHeat": 0-2, "passengerVent": 0-3 }
      *
-     * <p>{@code level} is 0=off / 1=low / 2=high — the HAL has three states. The doc previously
-     * advertised 0-3; a 3 was accepted, silently collapsed to 2, and echoed back as 3, so a caller
-     * was told a level the seat never reached. Out-of-range is now refused.
+     * <p>{@code level} is 0=off / 1=low / 2=high, and 3 on a seat that proved a third level
+     * ({@code coolTopLevel} / {@code heatTopLevel} 3). A 3 used to be accepted, silently collapsed
+     * to 2, and echoed back as 3, so a caller was told a level the seat never reached; a level above
+     * the seat's top is refused.
      *
      * <p>"position" recalls a stored driver-seat memory slot (1-2); "save" stores
      * the seat's current physical position into that slot. Both are driver-only,
@@ -3175,6 +3299,15 @@ public class VehicleControlApiHandler {
                 response.put("success", false);
                 response.put("error", "seat action must be heating, ventilation, position, or save");
                 HttpResponse.sendJson(out, response.toString());
+                return;
+            }
+            // Service Mode's Seat Positions pause covers the car's own seat memory too: a recall moves the seat and a
+            // save rewrites its slot. The router refuses them on every other route.
+            if (("position".equals(action) || "save".equals(action))
+                    && ServiceModeFeatureGate.isPaused("seat_positions")) {
+                response.put("success", false);
+                response.put("error", Messages.get("errors.seatpos_paused_by_service_mode"));
+                HttpResponse.sendJson(out, 423, response.toString());
                 return;
             }
             Integer positionValue = jsonInteger(req, "position");
@@ -3208,7 +3341,8 @@ public class VehicleControlApiHandler {
                 cmd = new VehicleCommandRouter.SeatMemoryCommand(position, true);
             } else {
                 int topLevel = "ventilation".equals(action)
-                        ? BydDataCollector.getInstance().getSeatCoolingTopLevel(position) : 2;
+                        ? BydDataCollector.getInstance().getSeatCoolingTopLevel(position)
+                        : BydDataCollector.getInstance().getSeatHeatingTopLevel(position);
                 if (levelValue == null || levelValue.intValue() < 0 || levelValue.intValue() > topLevel) {
                     response.put("success", false);
                     response.put("error", Messages.get("errors.vehicle_seat_level_range",
@@ -3299,6 +3433,18 @@ public class VehicleControlApiHandler {
                     return;
                 }
                 cmd = VehicleCommandRouter.AmbientColourCommand.rgb(rgb, zone);
+            } else if ("ambientColour".equals(target) && isDiLink5AutomationColour(req)) {
+                // A DiLink 5 automation restoring a captured colour above 31: the collector checks
+                // it against the car's own count. The pages keep 1-31.
+                String zone = req.has("zone") ? jsonString(req, "zone") : "both";
+                if (!"front".equals(zone) && !"rear".equals(zone) && !"both".equals(zone)) {
+                    response.put("success", false);
+                    response.put("error", "ambientColour zone must be front, rear, or both");
+                    HttpResponse.sendJson(out, response.toString());
+                    return;
+                }
+                cmd = new VehicleCommandRouter.AmbientColourCommand(
+                        jsonInteger(req, "value").intValue(), zone);
             } else if ("ambientColour".equals(target)) {
                 Integer value = jsonInteger(req, "value");
                 if (value == null || value.intValue() < 1 || value.intValue() > 31) {
@@ -3390,6 +3536,14 @@ public class VehicleControlApiHandler {
             response.put("error", e.getMessage());
             HttpResponse.sendJson(out, response.toString());
         }
+    }
+
+    /** A DiLink 5 automation's colour 32-127 (a captured one, say); only the collector knows the car's count. */
+    private static boolean isDiLink5AutomationColour(JSONObject req) {
+        Integer value = jsonInteger(req, "value");
+        return value != null && value.intValue() > 31 && value.intValue() <= 127
+                && HttpServer.isAutomationRequest()
+                && com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected();
     }
 
     /**
@@ -3487,8 +3641,9 @@ public class VehicleControlApiHandler {
             response.put("esp", esp);
             JSONObject itac = new JSONObject();
             itac.put("raw", itacRaw);
-            if (itacRaw == 1) itac.put("on", true);
-            else if (itacRaw == 0) itac.put("on", false);
+            // Inverted as well: 0 = on
+            if (itacRaw == 0) itac.put("on", true);
+            else if (itacRaw == 1) itac.put("on", false);
             response.put("itac", itac);
             HttpResponse.sendJson(out, response.toString());
         } catch (Exception e) {
@@ -3565,6 +3720,32 @@ public class VehicleControlApiHandler {
         return null;
     }
 
+    /** {@code {"target":"hud_height","value":1-21}} on DiLink 5; refused unless confirmed parked. */
+    private static void handleHudHeight(OutputStream out, JSONObject req) throws Exception {
+        JSONObject response = new JSONObject();
+        Integer value = jsonInteger(req, "value");
+        if (value == null || value < 1 || value > 21) {
+            response.put("success", false);
+            response.put("error", "value must be 1-21");
+            HttpResponse.sendJson(out, response.toString());
+            return;
+        }
+        if (DrivingSafetyGuard.isActionBlocked(DrivingSafetyGuard.GUARD_HUD_HEIGHT)) {
+            response.put("success", false);
+            response.put("outcome", "blocked_driving");
+            response.put("error", Messages.get("vehicle_control.blocked_driving"));
+            HttpResponse.sendJson(out, 409, response.toString());
+            return;
+        }
+        CommandResult routed = VehicleCommandRouter.getInstance().execute(
+                new VehicleCommandRouter.HudHeightCommand(value));
+        logger.info("Media: target=hud_height value=" + value + " " + routed.outcome);
+        JSONObject resp = routedResponse(routed, "hud-height");
+        resp.put("target", "hud_height");
+        resp.put("value", value.intValue());
+        HttpResponse.sendJson(out, resp.toString());
+    }
+
     private static void handleMedia(OutputStream out, String body) throws Exception {
         JSONObject response = new JSONObject();
         try {
@@ -3579,6 +3760,12 @@ public class VehicleControlApiHandler {
             // The voice assistant's hold of the head unit's own assistant duck (state / duck / release).
             if ("media_duck".equals(target)) {
                 HttpResponse.sendJson(out, MediaDuckControl.handle(req).toString());
+                return;
+            }
+            // DiLink 5 HUD height: BYD's raw 1-21 (its screen shows raw - 11), parked only.
+            if ("hud_height".equals(target)
+                    && com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
+                handleHudHeight(out, req);
                 return;
             }
             // Volume is an ABSOLUTE step index (0..stream max, ~40 for media on this head
@@ -3759,6 +3946,8 @@ public class VehicleControlApiHandler {
             // Remote speech in the cabin makes voice refuse gated intents for a while.
             boolean ok = com.overdrive.app.byd.AudioPlaybackController.speak(text, channel, queue);
             response.put("success", ok);
+            String refused = ok ? null : com.overdrive.app.byd.AudioPlaybackController.refusal();
+            if (refused != null) response.put("error", refused);
             HttpResponse.sendJson(out, response.toString());
         } catch (Exception e) {
             logger.warn("speak failed: " + e.getMessage());
@@ -3902,11 +4091,7 @@ public class VehicleControlApiHandler {
                             response.put("success", false);
                             response.put("error", Messages.get("vehicle_control.blocked_driving"));
                         } else {
-                            new ProcessBuilder(
-                                    "sh", "-c",
-                                    com.overdrive.app.util.ScratchRoot.remap("sleep 1; svc power reboot >/dev/null 2>&1 & "
-                                            + "sleep 2; reboot >/dev/null 2>&1"))
-                                    .start();
+                            restartHeadUnit();
                             response.put("success", true);
                             response.put("message", Messages.get("vehicle_control.ivi_reboot_requested"));
                             logger.info("IVI reboot requested from "
@@ -3922,6 +4107,16 @@ public class VehicleControlApiHandler {
             response.put("error", e.getMessage());
         }
         HttpResponse.sendJson(out, response.toString());
+    }
+
+    /** Restarts Android in a second. The caller has checked that the car is parked. */
+    public static void restartHeadUnit() {
+        try {
+            new ProcessBuilder("sh", "-c", com.overdrive.app.util.ScratchRoot.remap(
+                    "sleep 1; svc power reboot >/dev/null 2>&1 & sleep 2; reboot >/dev/null 2>&1")).start();
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
     }
 
     /**
@@ -4073,8 +4268,15 @@ public class VehicleControlApiHandler {
                     // Stop casting any app to the driver cluster — releases the projection
                     // hold; the controller restores the gauges when no other consumer
                     // (map / blind-spot) still wants it. Idempotent.
+                    // Also drops a cast still queued behind a closing layout.
                     boolean stopped =
                             com.overdrive.app.launcher.ClusterCast.stop();
+                    // A cluster layout is taken off too. Its cleanup can outlast this call and
+                    // finishes on its own, so only the cast decides the answer.
+                    if (com.overdrive.app.launcher.ClusterLayouts.isActive()
+                            || com.overdrive.app.launcher.ClusterLayouts.isBusy()) {
+                        com.overdrive.app.launcher.ClusterLayouts.stop();
+                    }
                     response.put("success", stopped);
                     if (!stopped) {
                         response.put(
@@ -4178,8 +4380,9 @@ public class VehicleControlApiHandler {
      * (exists, readable, under an allowed media root) and plays asynchronously, so
      * this returns as soon as playback is queued.
      */
-    /** Any caller off the car screen: remote cabin audio needs the lock's approval. */
+    /** Any caller off the car screen, or an agent's automation run: remote cabin audio needs the lock's approval. */
     static boolean isRemoteCaller() {
+        if (AutomationApiHandler.onAgentRun()) return true;
         HttpServer.CallerFacts f = HttpServer.callerFacts();
         return f != null && !StepUpGate.fromCarScreen(f);
     }
@@ -4245,7 +4448,10 @@ public class VehicleControlApiHandler {
             response.put("success", ok);
             response.put("path", resolved);
             response.put("channel", channel);
-            if (!ok) response.put("error", Messages.get("errors.vehicle_play_audio_failed"));
+            if (!ok) {
+                String refused = com.overdrive.app.byd.AudioPlaybackController.refusal();
+                response.put("error", refused != null ? refused : Messages.get("errors.vehicle_play_audio_failed"));
+            }
             HttpResponse.sendJson(out, response.toString());
         } catch (Exception e) {
             logger.warn("play-audio failed: " + e.getMessage());
@@ -4405,6 +4611,8 @@ public class VehicleControlApiHandler {
     static boolean dispatchMediaKey(String key) {
         int code;
         switch (key == null ? "" : key.trim().toLowerCase()) {
+            // audiosrc: the next audio source that can play (core's one audio-source model, as the Music card's picker)
+            case "source_next": return nextAudioSource();
             case "play_pause":
             case "toggle":     code = android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE; break; // 85
             case "play":       code = android.view.KeyEvent.KEYCODE_MEDIA_PLAY; break;        // 126
@@ -4419,6 +4627,28 @@ public class VehicleControlApiHandler {
         boolean ok = runDetachedShell("input keyevent " + code);
         logger.info("dispatchMediaKey: " + key + " (code=" + code + ") injected ok=" + ok);
         return ok;
+    }
+
+    /**
+     * audiosrc: plays the next audio source after the current one that can play now and that core starts by itself
+     * (BYD's own sources, a player with a session), as the Music card's picker would. Waits only for the switch to go
+     * out, never for it to read back (the hub confirms it on its own).
+     */
+    static boolean nextAudioSource() {
+        java.util.concurrent.CountDownLatch first = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicBoolean started = new java.util.concurrent.atomic.AtomicBoolean(false);
+        com.overdrive.app.audio.source.AudioSourceHub.get().next((phase, reason) -> {
+            if (first.getCount() == 0) return;
+            started.set(phase != com.overdrive.rails.CommandResult.PHASE_REVERTED);
+            first.countDown();
+        });
+        try {
+            first.await(3, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        logger.info("dispatchMediaKey: source_next " + (started.get() ? "switching" : "nothing else to play"));
+        return started.get();
     }
 
     /**
@@ -5241,7 +5471,7 @@ public class VehicleControlApiHandler {
             putIfKnown(live, "auto", collector.readAcAutoModeNow());
             putIfKnown(live, "defrostFront", collector.readAcDefrostNow(1));
             putIfKnown(live, "defrostRear", collector.readAcDefrostNow(2));
-            JSONObject vents = collector.readAcVentStateNow(isRightHandDrive());
+            JSONObject vents = collector.readAcVentStateNow(ventsRightHandDrive());
             if (vents != null) live.put("vents", vents);
             climateLiveCache = live;
             climateLiveAtMs = android.os.SystemClock.elapsedRealtime();
@@ -5273,6 +5503,15 @@ public class VehicleControlApiHandler {
      * — `message` is a localized user-facing string,
      * — `commandSuccess` mirrors `success` so legacy UI branches still work.
      */
+    /**
+     * climate-vents: the drive side a front vent's reach is taken for: the car's own (DriveSide), else the app's setting,
+     * as the launcher's snapshot lays the vents out. The setting alone defaults to right-hand drive, which gave a
+     * left-hand-drive car's vents each other's reach.
+     */
+    private static boolean ventsRightHandDrive() {
+        return com.overdrive.app.byd.DriveSide.rightHandDrive(isRightHandDrive());
+    }
+
     /** Same setting and default as DoorEventNotifier: anything but "lhd" is right-hand drive. */
     private static boolean isRightHandDrive() {
         try {

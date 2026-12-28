@@ -13,8 +13,8 @@ import org.junit.Test;
 
 /**
  * Source-level contract of the opt-in DiLink 5 assist-off profile: the new routes are isolated
- * from the lane/CPD/ADAS command paths, the DMS route can never claim verification, and the
- * settings surface stays explicit per control with confirmation.
+ * from the lane/CPD/ADAS command paths, the DMS route claims verification only from its callback
+ * readback, and the settings surface stays explicit per control with confirmation.
  */
 public class DiLink5AssistOffContractTest {
 
@@ -170,15 +170,17 @@ public class DiLink5AssistOffContractTest {
                 "lane_assist", "adas_elka", "KeymapApiHandler", "transact("}) {
             assertFalse(forbidden, applier.contains(forbidden));
         }
-        // The DMS branch only ever reports request_sent / pending / failed / skipped / disabled, and
-        // its final state comes from the per-transaction delivery record (partial → request_sent).
+        // The DMS branch is verified only from a matching callback readback, never applied; without
+        // an answer its final state comes from the per-transaction delivery record (partial →
+        // request_sent).
         int helpers = applier.indexOf("// ── Helpers", dms);
         assertTrue(helpers > dms);
         String dmsBody = applier.substring(dms, helpers);
-        assertFalse(dmsBody.contains("State.VERIFIED"));
+        assertTrue(dmsBody.contains(
+                "if (result.outcome == DiLink5DmsSettingsClient.Outcome.MATCHED) {"));
         assertFalse(dmsBody.contains("State.APPLIED"));
         assertTrue(dmsBody.contains("State.REQUEST_SENT"));
-        assertTrue(dmsBody.contains("DiLink5DmsSettingsClient.requestOff("));
+        assertTrue(dmsBody.contains("DiLink5DmsSettingsClient.apply("));
         assertTrue(dmsBody.contains("new DiLink5DmsSettingsClient.Delivery()"));
         assertTrue(dmsBody.contains("delivery.finalResult(failureDetail)"));
         assertTrue(dmsBody.contains("delivery.anyAcknowledged()"));
@@ -188,7 +190,7 @@ public class DiLink5AssistOffContractTest {
     }
 
     @Test
-    public void dmsClientIsARawParcelRouteWithoutAnyVerifiedState() throws IOException {
+    public void dmsClientIsARawParcelRouteReadBackThroughItsCallback() throws IOException {
         String client = read(DMS_CLIENT);
         assertTrue(client.contains("\"com.ts.appservice.settings\""));
         assertTrue(client.contains("\"com.ts.appservice.settings.SettingsService\""));
@@ -198,7 +200,7 @@ public class DiLink5AssistOffContractTest {
         assertTrue(client.contains("data.writeString(ADAPTER_DMS);"));
         assertTrue(client.contains("\"dms\""));
         assertTrue(client.contains("reply.readStrongBinder()"));
-        // The three IDmsSettingsService off-writes: switch (2), fatigue (4), attention (5), value 0,
+        // The three IDmsSettingsService writes: switch (2), fatigue (4), attention (5), 0 off / 1 on,
         // each its own transaction whose outcome is recorded per setting (partial delivery).
         assertTrue(client.contains("DMS_TX_SWITCH = 2;"));
         assertTrue(client.contains("DMS_TX_FATIGUE = 4;"));
@@ -207,8 +209,14 @@ public class DiLink5AssistOffContractTest {
         assertTrue(client.contains("MONITORING(\"monitoring\", DMS_TX_SWITCH)"));
         assertTrue(client.contains("FATIGUE(\"fatigue\", DMS_TX_FATIGUE)"));
         assertTrue(client.contains("ATTENTION(\"attention\", DMS_TX_ATTENTION)"));
-        assertTrue(client.contains("for (Setting setting : delivery.pending()) {"));
-        assertTrue(client.contains("sendOff(dms, setting.transactionCode);"));
+        assertTrue(client.contains("for (Setting setting : mode.writeOrder()) {"));
+        assertTrue(client.contains(
+                "send(session.dms, setting.transactionCode, mode.target(setting));"));
+        // Read back through the subscribed callback: queries 6/7/8, subscribe 11, unsubscribe 12.
+        assertTrue(client.contains("DMS_TX_QUERY_SWITCH = 6;"));
+        assertTrue(client.contains("DMS_TX_SUBSCRIBE = 11;"));
+        assertTrue(client.contains("DMS_TX_UNSUBSCRIBE = 12;"));
+        assertTrue(client.contains("\"com.ts.lib.settings.dms.IDmsSettingsCallback\""));
         assertTrue(client.contains("delivery.record(setting, true);"));
         assertTrue(client.contains("delivery.record(setting, false);"));
         // A not-fully-acknowledged attempt reports through the tested helper, so an all-failed
@@ -216,11 +224,11 @@ public class DiLink5AssistOffContractTest {
         assertTrue(client.contains(
                 "return new Result(Outcome.FAILED, delivery.attemptDetail(firstError));"));
         assertFalse(client.contains("\"partial: \" + delivery.summary()"));
-        assertTrue(client.contains("data.writeInt(DMS_OFF);"));
+        assertTrue(client.contains("if (value != null) data.writeInt(value);"));
         assertTrue(client.contains("dms.transact(transactionCode, data, reply, 0);"));
         assertTrue(client.contains("Context.BIND_AUTO_CREATE"));
         assertTrue(client.contains("safeUnbind(context, connection);"));
-        // No verified vocabulary anywhere on this route.
+        // The client reports readback facts; the status vocabulary stays with the applier.
         assertFalse(client.contains("VERIFIED"));
         assertFalse(client.contains("verified"));
         assertTrue(client.contains("REQUEST_SENT"));

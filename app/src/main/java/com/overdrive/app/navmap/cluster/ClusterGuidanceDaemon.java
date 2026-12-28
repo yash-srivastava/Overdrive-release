@@ -4,6 +4,8 @@ import android.os.Build;
 import android.os.SystemClock;
 
 import com.overdrive.app.camera.dilink5.ClusterTransport;
+import com.overdrive.app.config.ServiceModeFeatureGate;
+import com.overdrive.app.config.ServiceVisit;
 import com.overdrive.app.config.UnifiedConfigManager;
 import com.overdrive.app.monitor.AccMonitor;
 
@@ -33,6 +35,7 @@ public final class ClusterGuidanceDaemon {
     private static JSONObject delivery = new JSONObject();
     private static volatile boolean watchdogStarted;
     private static final ClusterGuidanceDi5Writer DI5_WRITER = new ClusterGuidanceDi5Writer();
+    private static final WindshieldHudWriter HUD_WRITER = new WindshieldHudWriter();
     private static boolean writtenDi5, di5RestoreQueued;
     private static int di5AdoptAttempts;
 
@@ -90,7 +93,8 @@ public final class ClusterGuidanceDaemon {
         return UnifiedConfigManager.loadConfig().optJSONObject("projection");
     }
 
-    public static boolean enabledForPlatform() {
+    /** What the strip side has always required. */
+    static boolean stripEnabledForPlatform() {
         JSONObject settings = settings();
         if (settings == null) return false;
         return ClusterTransport.isDiLink5()
@@ -98,16 +102,34 @@ public final class ClusterGuidanceDaemon {
                 : di3() && settings.optBoolean("clusterGuidanceEnabled", false);
     }
 
+    static boolean hudEnabledForPlatform() {
+        JSONObject settings = settings();
+        return settings != null && ClusterTransport.isDiLink5()
+                && settings.optBoolean("clusterGuidanceDi5HudEnabled", false);
+    }
+
+    public static boolean enabledForPlatform() {
+        return stripEnabledForPlatform() || hudEnabledForPlatform();
+    }
+
     public static boolean submit(ClusterGuidanceFrame frame, long sequence) {
+        // A Service Mode navigation pause: nothing new reaches the cluster strip or HUD.
+        if (ServiceVisit.isHidden() || ServiceModeFeatureGate.isPaused("navigation")) return false;
         if (!enabledForPlatform()) return false;
+        boolean strip = stripEnabledForPlatform(), hud = hudEnabledForPlatform();
         synchronized (LOCK) {
             queueDi5RestoreLocked();
+            // Again under the lock, so a frame racing a pause is never written.
+            if (ServiceVisit.isHidden() || ServiceModeFeatureGate.isPaused("navigation")) return false;
             if (accOff || !AccMonitor.isAccStateAuthoritative() || !AccMonitor.isAccOn()) return false;
             if (!SESSION.submit(frame.source, sequence, SystemClock.elapsedRealtime())) return false;
-            pending = frame;
-            revision++;
-            state = "queued";
-            scheduleLocked();
+            if (hud) HUD_WRITER.show(frame);
+            if (strip) {
+                pending = frame;
+                revision++;
+                state = "queued";
+                scheduleLocked();
+            }
             if (!watchdogStarted) {
                 watchdogStarted = true;
                 WORKER.scheduleWithFixedDelay(ClusterGuidanceDaemon::expire, 5, 5, TimeUnit.SECONDS);
@@ -162,6 +184,7 @@ public final class ClusterGuidanceDaemon {
                 scheduleLocked();
             }
         }
+        HUD_WRITER.retry();
     }
 
     private static void clearLocked() {
@@ -170,6 +193,7 @@ public final class ClusterGuidanceDaemon {
         revision++;
         needsClear |= written;
         state = needsClear ? "clearing" : "idle";
+        HUD_WRITER.clear();
         scheduleLocked();
     }
 
@@ -227,7 +251,7 @@ public final class ClusterGuidanceDaemon {
     }
 
     private static boolean isCurrent(long expected) {
-        if (!enabledForPlatform()) return false;
+        if (!stripEnabledForPlatform()) return false;
         synchronized (LOCK) {
             return revision == expected && !accOff
                     && AccMonitor.isAccStateAuthoritative() && AccMonitor.isAccOn();
@@ -242,12 +266,15 @@ public final class ClusterGuidanceDaemon {
                     .put("success", true)
                     .put("enabled", settings != null && settings.optBoolean("clusterGuidanceEnabled", false))
                     .put("di5StripEnabled", settings != null && settings.optBoolean("clusterGuidanceDi5StripEnabled", false))
+                    .put("di5HudEnabled", settings != null && settings.optBoolean("clusterGuidanceDi5HudEnabled", false))
+                    .put("di5HudSupported", di5)
                     .put("platformSupported", di3 || di5)
                     .put("windshieldHudSupported", di3)
                     .put("di5StripExperimental", di5)
                     .put("capability", di5 ? "experimental_cluster_service"
                             : di3 ? "di3_cluster_and_hud_unverified" : "unsupported_or_unknown_platform")
                     .put("di5", DI5_WRITER.status())
+                    .put("hud", HUD_WRITER.status())
                     .put("state", state).put("source", SESSION.source())
                     .put("ageMs", SESSION.source().isEmpty() ? -1 : SystemClock.elapsedRealtime() - SESSION.lastUpdateMs())
                     .put("delivery", new JSONObject(delivery.toString()));

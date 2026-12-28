@@ -136,6 +136,8 @@ class MapGlassLayers {
     private var style: Style? = null
     private var hazardStyle: Style? = null
     private var night = false
+    /** The colours the layers were last painted in ([install], [restyle]). */
+    private var palette: MapGlassPalette? = null
     private var lowTier = false
     private var topBelowId: String? = null
 
@@ -200,6 +202,7 @@ class MapGlassLayers {
         this.lowTier = lowTier
         topBelowId = topBelowLayerId
         val pal = palette
+        this.palette = pal
         cacheColors(pal)
         try {
             removeOwn(style)
@@ -240,6 +243,37 @@ class MapGlassLayers {
         val s = hazardStyle ?: return
         if (!loaded(s)) { hazardStyle = null; return }
         applyHazardFilter(s)
+    }
+
+    /**
+     * The overlay in [palette]'s colours on the style it is installed on (the map's theme changed, its style didn't: the
+     * launcher's accent): paints only, so nothing is written again and nothing blinks. Hazard, pin and arrow-head images
+     * are MapGlassArt's, registered again in the new theme by the caller. No-op before [install] or once the style went.
+     */
+    fun restyle(palette: MapGlassPalette) {
+        if (palette === this.palette) return
+        this.palette = palette
+        val s = style ?: return
+        if (!live()) return
+        cacheColors(palette)
+        try {
+            (s.getLayer("od-route-far-rim") as? LineLayer)?.setProperties(
+                PropertyFactory.lineColor(levelColor(palette.route.rim, palette.slow.rim, palette.jam.rim)))
+            (s.getLayer("od-route-far-body") as? LineLayer)?.setProperties(
+                PropertyFactory.lineColor(levelColor(palette.route.body, palette.slow.body, palette.jam.body)))
+            for (r in ribbons) {
+                val applied = if (r.appliedValid) r.applied else null
+                for (k in 0 until 5) {
+                    r.layers[k]?.setProperties(PropertyFactory.lineGradient(if (applied != null) gradient(k, applied) else plain(k)))
+                }
+            }
+            for ((id, color) in arrowColors(palette)) {
+                (s.getLayer(id) as? LineLayer)?.setProperties(PropertyFactory.lineGradient(GlassLines.fadeIn(color, 0.32)))
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "restyle failed: ${t.javaClass.simpleName}")
+        }
+        traffic.restyle(palette)
     }
 
     /** Drops style references (onDestroy). State is kept; install() redraws it. */
@@ -641,9 +675,6 @@ class MapGlassLayers {
             PropertyFactory.lineColor(alt.core), PropertyFactory.lineWidth(GlassLines.wz(GlassLines.BODY, 0.4)),
             PropertyFactory.lineBlur(GlassLines.wz(GlassLines.BODY, 0.24))))
 
-        val lv = Expression.get(RouteTrafficOverlay.PROP_LEVEL)
-        fun levelColor(route: Int, slow: Int, jam: Int) = Expression.match(lv, Expression.color(route),
-            Expression.stop("slow", Expression.color(slow)), Expression.stop("jam", Expression.color(jam)))
         chain.add(line("od-route-far-rim", FAR_SOURCE_ID, false).withProperties(
             PropertyFactory.lineColor(levelColor(pal.route.rim, pal.slow.rim, pal.jam.rim)),
             PropertyFactory.lineWidth(GlassLines.wz(GlassLines.BODY, 1.0, 5.0))))
@@ -674,8 +705,16 @@ class MapGlassLayers {
             for (l in r.layers) if (l != null) chain.add(l)
         }
 
-        traffic.install(style, night, lowTier, chain.last, below)
+        traffic.install(style, night, lowTier, chain.last, below, pal)
     }
+
+    /** The far ribbon's colour by its congestion level. */
+    private fun levelColor(route: Int, slow: Int, jam: Int) = Expression.match(Expression.get(RouteTrafficOverlay.PROP_LEVEL),
+        Expression.color(route), Expression.stop("slow", Expression.color(slow)), Expression.stop("jam", Expression.color(jam)))
+
+    /** The turn arrow's shaft layers and their colours ([addArrowGroup]). */
+    private fun arrowColors(pal: MapGlassPalette) = arrayOf("od-arrow-shadow" to pal.shadow, "od-arrow-side" to pal.arrowRim,
+        "od-arrow-rim" to pal.arrowRim, "od-arrow-body" to pal.arrowBody)
 
     private fun addArrowGroup(style: Style, pal: MapGlassPalette) {
         val chain = Chain(style, null, firstExisting(style, HAZARD_CONTACT_LAYER_ID, PIN_CONTACT_LAYER_ID, topBelowId))
@@ -849,6 +888,10 @@ class MapGlassLayers {
             clear[k][slot] = GlassLines.rgba(ribbonColor[k][slot], 0.0)
         }
     }
+
+    /** Ribbon layer [kind] in the route's colour end to end: as a ribbon starts, before its trim is applied. */
+    private fun plain(kind: Int): Expression = Expression.interpolate(Expression.linear(), Expression.lineProgress(),
+        Expression.stop(0.0, solid[kind][0]!!), Expression.stop(1.0, solid[kind][0]!!))
 
     private fun gradient(kind: Int, st: Stops): Expression {
         val out = Array(st.n) { i ->

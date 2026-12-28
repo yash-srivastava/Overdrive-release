@@ -90,10 +90,23 @@ public class BydCarTypeCodesTest {
         }
         if (found == null) throw new AssertionError(e.modelId + " missing from the manifest");
         assertEquals(e.nominalKwh, found.getDouble("nominalKwh"), 1e-9);
-        // No mesh of its own: it draws the bundled Seal, so no download is ever attempted.
-        assertEquals(true, found.getBoolean("bundled"));
-        assertEquals("seal.glb", found.getString("file"));
         assertNotEquals("seal6-ev", manifest().getString("default"));
+    }
+
+    @Test
+    public void theQinLDrawsTheHan() throws Exception {
+        // No mesh of its own yet. The Han's body is closer to it than the Seal's; the Seal 6 EV is the Qin L EV.
+        JSONArray models = manifest().getJSONArray("models");
+        java.util.Map<String, JSONObject> byId = new java.util.HashMap<>();
+        for (int i = 0; i < models.length(); i++) byId.put(models.getJSONObject(i).getString("id"), models.getJSONObject(i));
+        JSONObject han = byId.get("han");
+        for (String id : new String[] {"seal6-ev", "qin-l-dmi"}) {
+            JSONObject qin = byId.get(id);
+            for (String field : new String[] {"file", "sizeBytes", "sha256", "bundled", "forwardAxis"}) {
+                assertEquals(id + " " + field, String.valueOf(han.get(field)), String.valueOf(qin.get(field)));
+            }
+            assertEquals(id, han.optString("paintMeshHint"), qin.optString("paintMeshHint"));
+        }
     }
 
     // #2336: 2025 Song Plus EV on DiLink 5, persist.sys.car.type=243, vehicle_40d_code=0.

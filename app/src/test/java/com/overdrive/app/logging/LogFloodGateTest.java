@@ -35,6 +35,35 @@ public class LogFloodGateTest {
         assertTrue(manager.contains("DaemonLogger.CONSOLE_ALL_LEVELS || level.ordinal >= LogLevel.WARN.ordinal"));
     }
 
+    @Test
+    public void normalParkedPanelChecksAreDebugButBacklightChangesRemainVisible() throws Exception {
+        String src = source("app/src/main/java/com/overdrive/app/daemon/AccSentryDaemon.java");
+        assertTrue(src.contains("logger.debug(\"Setting backlight: \""));
+        assertTrue(src.contains("logger.debug(\"Screen OFF - skipping userActivity\")"));
+        assertFalse(src.contains("log(\"Setting backlight: \""));
+        assertFalse(src.contains("log(\"Screen OFF - skipping userActivity\")"));
+        assertTrue(src.contains("log(\"Backlight: PowerManager."));
+        assertTrue(src.contains("log(\"Backlight shell fallback failed:"));
+    }
+
+    @Test
+    public void accStatusAndMemorySnapshotsUseOneLineEach() throws Exception {
+        String src = source("app/src/main/java/com/overdrive/app/daemon/AccSentryDaemon.java");
+        String memory = src.substring(src.indexOf("private static void logMemoryStatus()"),
+                src.indexOf("private static void startStatusMonitoring()"));
+        assertTrue(memory.contains("log(\"Memory status: available="));
+        assertTrue(memory.contains("lowMemory="));
+        assertFalse(memory.contains("=== MEMORY STATUS ==="));
+        String status = src.substring(src.indexOf("private static void startStatusMonitoring()"),
+                src.indexOf("private static void stopStatusMonitoring()"));
+        assertTrue(status.contains("Status check: uptime="));
+        assertTrue(status.contains("log(status);"));
+        assertTrue(status.contains("currentMcuStatus=unavailable"));
+        assertTrue(status.contains("pumpFallbackReconcilerRetries();"));
+        assertTrue(status.contains("serviceVisitTelegram.tick();"));
+        assertFalse(status.contains("=== STATUS CHECK ==="));
+    }
+
     private static String source(String relativePath) throws java.io.IOException {
         java.nio.file.Path current = Paths.get(System.getProperty("user.dir")).toAbsolutePath().normalize();
         while (current != null) {

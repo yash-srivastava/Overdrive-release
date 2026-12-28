@@ -232,11 +232,14 @@ class TripBarView @JvmOverloads constructor(context: Context, attrs: AttributeSe
         return true
     }
 
-    fun setNight(night: Boolean) {
-        if (theme.night == night) return
-        theme = GlassTheme.of(night)
+    fun setNight(night: Boolean) = setTheme(GlassTheme.of(night))
+
+    /** The map's glass ([HudPanelView.setTheme]); the delay pill in its slow colour ([com.overdrive.app.navmap.glass.TrafficColours]). */
+    fun setTheme(t: GlassTheme) {
+        if (theme === t) return
+        theme = t
         shell.invalidate()
-        muteKey.setNight(night); overviewKey.setNight(night); endKey.setNight(night)
+        muteKey.setTheme(t); overviewKey.setTheme(t); endKey.setTheme(t)
         applyColors(); invalidate()
     }
 
@@ -315,11 +318,13 @@ class TripBarView @JvmOverloads constructor(context: Context, attrs: AttributeSe
         ampmPaint.color = t.text2
         mainPaint.color = t.text
         dotPaint.color = t.text3
-        delayPaint.color = t.warn
-        pillFill.color = GlassColor.alpha(t.glowWarn, 0.17f)
-        pillRing.color = GlassColor.alpha(t.glowWarn, 0.42f)
-        pillDot.color = t.glowWarn
-        pillDotRing.color = GlassColor.alpha(t.glowWarn, 0.25f)
+        // the traffic delay: slow's colours, as its stretch of the route shows them (out of the accent's way)
+        val slow = com.overdrive.app.navmap.glass.MapGlassPalette.of(t).traffic
+        delayPaint.color = slow.slowTone
+        pillFill.color = GlassColor.alpha(slow.slowGlow, 0.17f)
+        pillRing.color = GlassColor.alpha(slow.slowGlow, 0.42f)
+        pillDot.color = slow.slowGlow
+        pillDotRing.color = GlassColor.alpha(slow.slowGlow, 0.25f)
         sepPaint.shader = null
     }
 

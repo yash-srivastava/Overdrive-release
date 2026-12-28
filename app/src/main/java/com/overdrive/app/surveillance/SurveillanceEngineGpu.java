@@ -1089,10 +1089,10 @@ public class SurveillanceEngineGpu {
     // post-commit event initialization, and the complete stop/finalization
     // transaction. A successor event therefore cannot inherit or be damaged
     // by the previous event's clocks, listener, timeline, actor, or native
-    // tracker cleanup. recordingStartInFlight is the claim token (guarded by
-    // the lock).
+    // tracker cleanup. recordingStartInFlight is the claim token (writes under
+    // the lock; SafeKeep reads it without locking).
     private final Object recordingLifecycleLock = new Object();
-    private boolean recordingStartInFlight = false;  // guarded by recordingLifecycleLock
+    private volatile boolean recordingStartInFlight = false;  // writes guarded by recordingLifecycleLock
     // elapsedRealtime of the impact waiting for a start to claim it, 0 = none. Time-stamped (not a
     // flag) so a start that never commits cannot leak it into a later clip; guarded by recordingLifecycleLock.
     private long impactTriggerPendingAtMs = 0L;
@@ -1951,6 +1951,33 @@ public class SurveillanceEngineGpu {
     private final Object segmentMetadataDrainLock = new Object();
     
     /**
+     * DiLink 5: YOLO runs only in a smart-mode arm, which reloads a detector closed for the drive
+     * (preloadYoloForArm / ensureYoloForArm). Without a smart sentry, start in that closed state
+     * instead of loading the model at every daemon start and closing it 5 minutes later.
+     */
+    private boolean deferYoloToArmOnDiLink5(android.content.Context context,
+                                            android.content.res.AssetManager assetManager) {
+        if (!com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()
+                || (context == null && assetManager == null)) {
+            return false;
+        }
+        try {
+            org.json.JSONObject surv = com.overdrive.app.config.UnifiedConfigManager.getSurveillance();
+            if (surv.optBoolean("surveillanceEnabled", false)
+                    && !"continuous".equals(surv.optString("accOffMode", "smart"))) {
+                return false;
+            }
+        } catch (Throwable t) {
+            return false;
+        }
+        synchronized (yoloLifecycleLock) {
+            if (yoloReleased || yoloDetector != null) return false;
+            yoloClosedForDrive = true;
+        }
+        return true;
+    }
+
+    /**
      * Initializes the surveillance engine.
      *
      * @param eventDir Directory for saving event recordings
@@ -1978,6 +2005,9 @@ public class SurveillanceEngineGpu {
         currentFrame.order(ByteOrder.nativeOrder());
         
         // Detect available features
+        if (deferYoloToArmOnDiLink5(context, assetManager)) {
+            logger.info("YOLO load deferred to the first smart-mode arm (DiLink 5, no smart sentry)");
+        } else
         try {
             // Initialize Java TFLite YOLO detector
             // Note: We don't have a full Context in daemon mode, but we can create one from AssetManager
@@ -8224,6 +8254,10 @@ public class SurveillanceEngineGpu {
             // pre-existing TTL/heartbeat lifecycle.
         }
 
+        // DiLink 5: a detector closed until the next arm stays closed while disarmed; that arm reloads it.
+        if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected() && !active && yoloNeedsArmReload()) {
+            return;
+        }
         // Lazily reload YOLO if it was previously closed and we now need it again
         if (aiEnabled && yoloDetector == null) {
             reloadYoloDetectorIfPossible();
@@ -13389,13 +13423,18 @@ public class SurveillanceEngineGpu {
         return recording;
     }
 
+    /** True during a claimed recording start or a recording, not an unconfirmed motion candidate. */
+    public boolean isRecordingOrStarting() {
+        return recordingStartInFlight || recording;
+    }
+
     /**
      * @return true when surveillance has active motion in flight (a candidate,
      * confirmed or not) or is recording. Derived purely from the two existing
      * single-writer fields so it is automatically correct across ALL
      * firstMotionTime reset sites (no separate flag to keep in sync). Read
-     * cross-thread by RecordingModeManager for the quiet tier (#174) and by
-     * SafeKeep. The camera rate follows {@link #holdsFullRate()} instead.
+     * cross-thread by RecordingModeManager for the quiet tier (#174).
+     * The camera rate follows {@link #holdsFullRate()} instead.
      */
     public boolean hasActiveMotion() {
         return firstMotionTime != 0 || recording;

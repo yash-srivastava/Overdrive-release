@@ -12,6 +12,7 @@ import androidx.annotation.Nullable;
 
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
+import java.util.function.Consumer;
 
 /**
  * A pane's SurfaceFlinger layers. {@link Output}: the layer a pane display renders into; the launcher parents it
@@ -29,14 +30,74 @@ final class PaneLayers {
         final int width;
         final int height;
         final SurfaceControl control;
-        final Surface surface;
+        private final Surface surface;
+        /** panecopy: draws what the display renders into {@link #surface}; null where the display renders into it. */
+        @Nullable private final PaneCopy copy;
 
-        Output(int generation, int width, int height, SurfaceControl control, Surface surface) {
+        Output(int generation, int width, int height, SurfaceControl control, Surface surface, @Nullable PaneCopy copy) {
             this.generation = generation;
             this.width = width;
             this.height = height;
             this.control = control;
             this.surface = surface;
+            this.copy = copy;
+        }
+
+        /** What the pane's display renders into. */
+        Surface target() {
+            return copy == null ? surface : copy.input();
+        }
+
+        boolean copied() {
+            return copy != null;
+        }
+
+        /** panecopy: frames copied so far. */
+        long copiedFrames() {
+            return copy == null ? 0L : copy.frames();
+        }
+
+        /**
+         * panecopy: takes the layer away from what renders into it: a screen that waits for a free buffer of it goes on
+         * drawing everything else. The layer keeps its last frame; nothing new comes into it. Any thread.
+         */
+        void letGo() {
+            use(layer -> {
+                try {
+                    SurfaceControl.class.getMethod("disconnect").invoke(layer);
+                } catch (Throwable cant) {
+                    PaneHost.logger.warn("Panes: a layer the screen waits for could not be taken away: " + cant);
+                }
+            });
+        }
+
+        private int users;
+        private boolean over;
+
+        /** panecopy: {@code r} with the layer, which stays that long; nothing once it is released. Any thread. */
+        void use(Consumer<SurfaceControl> r) {
+            synchronized (this) {
+                if (over) return;
+                users++;
+            }
+            try {
+                r.accept(control);
+            } finally {
+                boolean last;
+                synchronized (this) {
+                    last = --users == 0 && over;
+                }
+                if (last) control.release();
+            }
+        }
+
+        /**
+         * {@code r} once the layer shows the first frame of a display that was just given {@link #target}: a little after,
+         * SurfaceFlinger composes it on its next frame; panecopy: a copied one once it is drawn.
+         */
+        void whenDrawn(Handler handler, Runnable r) {
+            if (copy == null) handler.postDelayed(r, 32L);
+            else copy.whenDrawn(handler, r);
         }
 
         /**
@@ -45,19 +106,30 @@ final class PaneLayers {
          */
         void release() {
             try {
-                surface.release();
+                if (copy == null) surface.release();
+                else copy.release(); // and the surface with it, once the display left it
             } catch (Throwable ignored) {
                 // Already gone.
             }
-            try {
-                control.release();
-            } catch (Throwable ignored) {
-                // Already gone.
+            synchronized (this) {
+                if (over) return;
+                over = true;
+                if (users > 0) return; // the last one lets go of it
             }
+            control.release();
         }
     }
 
-    /** A hidden, unparented opaque buffer layer for a pane display to render into. */
+    /**
+     * Whether a layer may never show another frame once it was off the screen: Android 12's buffer queues lose track of
+     * their buffers there. The launcher takes a pane's layer off as Android takes its own surface, an app covering the
+     * home for a second.
+     */
+    static boolean stuckOnceCovered(int sdk) {
+        return sdk == 31 || sdk == 32;
+    }
+
+    /** A hidden, unparented opaque buffer layer for what a pane display renders. Host thread. */
     static Output output(String name, int generation, int width, int height) {
         SurfaceControl sc = new SurfaceControl.Builder()
                 .setName(name + " #" + generation)
@@ -66,7 +138,8 @@ final class PaneLayers {
                 .build();
         // Created on the head unit's layer stack: hide it until the launcher parents and shows it.
         new SurfaceControl.Transaction().setVisibility(sc, false).apply();
-        return new Output(generation, width, height, sc, new Surface(sc));
+        Surface s = new Surface(sc);
+        return new Output(generation, width, height, sc, s, PaneDrawing.copies() ? new PaneCopy(width, height, s, s::release) : null);
     }
 
     /**
@@ -127,6 +200,18 @@ final class PaneLayers {
     static final int PROBE_LAUNCH = 1;
     static final int PROBE_RESIZE = 2;
     static final int PROBE_WAKE = 3;
+    /**
+     * panehealth: an app moved here from another display (taken back, demoted, a refused screen brought back). Android
+     * relaunches it for this display, so like a launch it shows once it drew: settled on the first frame, as a resize
+     * is, the cover dropped on the backdrop alone while a map rebuilt its picture.
+     */
+    static final int PROBE_MOVE = 4;
+    /**
+     * panehealth: a look at what a shown pane's display draws now (back from under BYD's camera view, say). The display
+     * composes once as the probe takes over, so its first frame is the picture the pane shows: an app's, settled at
+     * once, or the backdrop alone, which the pane then brings back ({@link PaneHeal}).
+     */
+    static final int PROBE_CHECK = 5;
 
     /** Listens to a probe's verdict on the host thread. */
     interface ProbeListener {
@@ -154,15 +239,30 @@ final class PaneLayers {
      */
     static int verdict(int kind, long now, long startedAt, long deadline, int frames, long lastFrameAt, long contentAt,
                        boolean bare) {
+        return verdict(kind, now, startedAt, deadline, frames, lastFrameAt, contentAt, bare, startedAt + AWAIT_MS);
+    }
+
+    /**
+     * {@link #verdict} with the end of the wait for drawing at {@code awaitEnd} (uptime ms; {@link Long#MAX_VALUE}:
+     * until the app draws): panehealth's pane bringing its app back waits as long as that takes. Pure.
+     */
+    static int verdict(int kind, long now, long startedAt, long deadline, int frames, long lastFrameAt, long contentAt,
+                       boolean bare, long awaitEnd) {
         boolean settled;
         switch (kind) {
             case PROBE_LAUNCH:
+            case PROBE_MOVE:
                 // The first app frame (its starting window counts) plus a moment for the next.
                 settled = contentAt > 0L && (frames >= 3 || now - contentAt >= 120L);
                 break;
             case PROBE_RESIZE:
                 // At least one frame at the new size, then 64 ms without a new one: the relayout is drawn.
                 settled = frames >= 1 && now - lastFrameAt >= 64L && now - startedAt >= 48L;
+                break;
+            case PROBE_CHECK:
+                // panehealth: the frame composed as the probe took over is the picture already; one more, or a moment
+                // without one (a still app), and the pane's own layer takes it back. A live map pauses for ~100 ms.
+                settled = contentAt > 0L && (frames >= 2 || now - contentAt >= 80L);
                 break;
             default:
                 settled = contentAt > 0L && now - lastFrameAt >= 48L;
@@ -174,7 +274,7 @@ final class PaneLayers {
         // (its app drew nothing yet, or nothing since the display woke): then the launcher's cover stays until the app
         // draws. Revealed, that frame was the black pane (2026-12-16: a woken OverDrive Map drew nothing for seconds
         // on the car, "settled wake in 1546 ms after 1 frame(s) (no content yet)").
-        return kind != PROBE_RESIZE && bare && now - startedAt < AWAIT_MS ? AWAIT_DRAWING : SETTLE;
+        return kind != PROBE_RESIZE && bare && now < awaitEnd ? AWAIT_DRAWING : SETTLE;
     }
 
     /**
@@ -209,7 +309,8 @@ final class PaneLayers {
      * something other than the backdrop; after a resize when the frames went quiet (the app relayouted); after a wake
      * when content is back and quiet. Each kind has a deadline, after which it settles anyway, unless the display still
      * shows nothing but its backdrop: then it waits for the app's first frame ({@link #verdict}), the frames bringing
-     * each look, no polling, up to {@link #AWAIT_MS}. Pixels are sampled on a coarse 8×8 grid; nothing is copied.
+     * each look, no polling, up to {@link #AWAIT_MS} (panehealth: or as long as the pane says, {@link #awaitUntil}).
+     * Pixels are sampled on a coarse 8×8 grid; nothing is copied.
      */
     static final class Probe implements ImageReader.OnImageAvailableListener {
         final int kind;
@@ -221,6 +322,8 @@ final class PaneLayers {
         private final int backdropArgb;
         private final long startedAt = SystemClock.uptimeMillis();
         private final long deadline;
+        /** panehealth: until when (uptime ms) it waits for drawing past its deadline; MAX_VALUE: until it draws. */
+        private long awaitEnd;
         private long lastFrameAt;
         private long contentAt;
         int frames;
@@ -240,6 +343,7 @@ final class PaneLayers {
             this.listener = listener;
             this.backdropArgb = backdropArgb;
             this.deadline = startedAt + deadlineMs(kind);
+            this.awaitEnd = startedAt + AWAIT_MS;
             reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2);
             reader.setOnImageAvailableListener(this, handler);
             handler.postDelayed(checker, 16L);
@@ -249,7 +353,13 @@ final class PaneLayers {
 
         /** How long a probe of {@code kind} looks before it settles as things stand (see {@link #verdict}). */
         static long deadlineMs(int kind) {
-            return kind == PROBE_LAUNCH ? 6_000L : kind == PROBE_RESIZE ? 700L : 1_500L;
+            switch (kind) {
+                case PROBE_LAUNCH: return 6_000L;
+                case PROBE_MOVE: return 4_000L;
+                case PROBE_RESIZE:
+                case PROBE_CHECK: return 700L;
+                default: return 1_500L;
+            }
         }
 
         Surface surface() {
@@ -258,6 +368,28 @@ final class PaneLayers {
 
         long ageMs() {
             return SystemClock.uptimeMillis() - startedAt;
+        }
+
+        /** panehealth: past its deadline with the backdrop alone, it waits for drawing now. */
+        boolean awaiting() {
+            return awaiting && !done;
+        }
+
+        /** panehealth: it waits for drawing for as long as that takes ({@link #awaitUntil}). */
+        boolean awaitsLong() {
+            return !done && awaitEnd == Long.MAX_VALUE;
+        }
+
+        /**
+         * panehealth: waits for drawing until {@code end} (uptime ms; {@link Long#MAX_VALUE}: until the app draws, the
+         * frames bringing each look, nothing timed).
+         */
+        void awaitUntil(long end) {
+            if (done) return;
+            awaitEnd = end;
+            if (!awaiting) return;
+            handler.removeCallbacks(checker);
+            if (end != Long.MAX_VALUE) handler.postDelayed(checker, Math.max(16L, end - SystemClock.uptimeMillis()));
         }
 
         @Override
@@ -273,7 +405,7 @@ final class PaneLayers {
                 frames++;
                 lastFrameAt = SystemClock.uptimeMillis();
                 if (contentAt == 0L && hasContent(img)) contentAt = lastFrameAt;
-                if (kind != PROBE_RESIZE) bare = isBare(img); // panewake
+                bare = isBare(img); // panewake (panehealth: a resize's too, though its verdict never waits on it)
             } finally {
                 img.close();
             }
@@ -288,7 +420,7 @@ final class PaneLayers {
         private void check() {
             if (done) return;
             long now = SystemClock.uptimeMillis();
-            switch (verdict(kind, now, startedAt, deadline, frames, lastFrameAt, contentAt, bare)) {
+            switch (verdict(kind, now, startedAt, deadline, frames, lastFrameAt, contentAt, bare, awaitEnd)) {
                 case SETTLE:
                     finish(contentAt > 0L || (kind == PROBE_RESIZE && frames >= 1));
                     return;
@@ -298,8 +430,10 @@ final class PaneLayers {
                         awaiting = true;
                         waited = true;
                         listener.onAwaiting(this);
+                        if (done) return; // the listener ended it (panehealth: a step that replaces it)
                     }
-                    handler.postDelayed(checker, Math.max(16L, startedAt + AWAIT_MS - now));
+                    handler.removeCallbacks(checker);
+                    if (awaitEnd != Long.MAX_VALUE) handler.postDelayed(checker, Math.max(16L, awaitEnd - now));
                     return;
                 default:
                     handler.postDelayed(checker, 16L);

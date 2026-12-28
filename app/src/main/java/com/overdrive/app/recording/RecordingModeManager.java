@@ -2,7 +2,11 @@ package com.overdrive.app.recording;
 
 import android.content.Context;
 
+import java.util.concurrent.atomic.AtomicBoolean;
+
 import com.overdrive.app.camera.AvcHalWarmup;
+import com.overdrive.app.config.ServiceModeFeatureGate;
+import com.overdrive.app.config.ServiceVisit;
 import com.overdrive.app.config.UnifiedConfigManager;
 import com.overdrive.app.daemon.CameraDaemon;
 import com.overdrive.app.logging.DaemonLogger;
@@ -54,10 +58,26 @@ public class RecordingModeManager {
     private final GpuSurveillancePipeline pipeline;
     private final ProximityGuardController proximityController;
     private final AvcHalWarmup avcWarmup;
+    private final AtomicBoolean diskWriteFaultProbeInFlight = new AtomicBoolean(false);
     
     // User selection loaded from persisted config. DiLink 5 ACC/gear lifecycle
     // transitions change modeActive only; they must not overwrite this value.
+    // A Service Mode dashcam pause is the exception: it runs NONE here and
+    // keeps the user's selection in serviceVisitHeld.
     private volatile Mode currentMode = Mode.NONE;  // Default: no recording
+    // The user's configured mode while Service Mode holds car-on recording off
+    // (the manager runs NONE meanwhile), else null. Nothing is
+    // saved: getCurrentMode() and the persisted mode stay the user's. Written
+    // under the manager monitor.
+    private volatile Mode serviceVisitHeld = null;
+    // Hide OverDrive visit changes, followed off the notifier thread: a hold or
+    // release can take a few seconds (recording stop, warmup, camera start).
+    private final ServiceVisit.Listener serviceVisitListener = hidden -> {
+        Thread worker = new Thread(() -> followServiceVisit(hidden ? "visit started" : "visit ended"),
+                "RecordingServiceVisit");
+        worker.setDaemon(true);
+        worker.start();
+    };
     private volatile boolean accIsOn = false;  // Default: ACC OFF — wait for AccSentryDaemon to confirm
     private volatile int currentGear = GEAR_P;  // Default: Park
 
@@ -155,6 +175,13 @@ public class RecordingModeManager {
 
         // Load persisted mode from config
         loadPersistedMode();
+
+        // A hidden Service Mode visit that doesn't keep the dashcam holds car-on
+        // recording off: one already on (a daemon restart mid-visit) before the
+        // boot auto-activate below, and every later start or end. ACC still reads
+        // OFF here, so this only sets the mode.
+        ServiceVisit.addListener(serviceVisitListener);
+        reconcileServiceVisit("manager start");
 
         logger.info("RecordingModeManager initialized: mode=" + currentMode);
         
@@ -419,6 +446,13 @@ public class RecordingModeManager {
                     continue;
                 }
                 if (!resyncTickerRunning) return;
+                // Backstop for a visit whose keep options change while it stays
+                // hidden (the visit's listener hears only hidden/shown changes).
+                try {
+                    followServiceVisit("periodic check");
+                } catch (Exception e) {
+                    logger.warn("Service Mode recording check error: " + e.getMessage());
+                }
                 try {
                     resyncFromHardware("periodic");
                 } catch (Exception e) {
@@ -432,13 +466,41 @@ public class RecordingModeManager {
 
     private static final long PERIODIC_RESYNC_INTERVAL_MS = 30_000L;
 
-    // FIX (false-GREEN): how long isRecording() may be true with NO video
-    // sample reaching disk before we treat the session as wedged. Must exceed
-    // a normal between-segments gap and any brief writer backpressure, but be
-    // short enough that a real SD-unmount / ENOSPC stall surfaces as a fault
-    // rather than a sticky false-GREEN. 8s: longer than the 5s rotation grace,
-    // shorter than the 30s resync tick so a stall is caught on the first tick
-    // after it crosses the threshold.
+    /** Whether an open clip has taken no video sample for too long, whoever records it. */
+    static boolean isOutputStalled(boolean recording, boolean sourcePaused, boolean inRotationGrace,
+                                   long lastDiskWrittenAgeMs) {
+        return recording && !sourcePaused && !inRotationGrace
+                && lastDiskWrittenAgeMs > DISK_WRITE_STALL_THRESHOLD_MS;
+    }
+
+    /** Latch an external volume that stopped accepting samples without blocking the camera tick. */
+    private void reportDiskWriteFaultAsync() {
+        if (!diskWriteFaultProbeInFlight.compareAndSet(false, true)) return;
+        try {
+            Thread probe = new Thread(() -> {
+                try {
+                    String path = pipeline.getCurrentOutputPath();
+                    java.io.File dir = path != null ? new java.io.File(path).getParentFile() : null;
+                    if (dir != null) {
+                        com.overdrive.app.storage.StorageManager.getInstance().reportWriteFault(dir);
+                    }
+                } catch (Throwable t) {
+                    logger.warn("Disk-stall storage probe failed: " + t.getMessage());
+                } finally {
+                    diskWriteFaultProbeInFlight.set(false);
+                }
+            }, "RecordingDiskFaultProbe");
+            probe.setDaemon(true);
+            probe.start();
+        } catch (Throwable t) {
+            diskWriteFaultProbeInFlight.set(false);
+            logger.warn("Could not start disk-stall storage probe: " + t.getMessage());
+        }
+    }
+
+    // How long an active muxer may go without a video sample before probing its
+    // storage target. Longer than normal segment gaps/backpressure and the 5s
+    // rotation grace, shorter than the 30s resync tick.
     private static final long DISK_WRITE_STALL_THRESHOLD_MS = 8_000L;
 
     /**
@@ -713,18 +775,19 @@ public class RecordingModeManager {
             } catch (Throwable ignored) {
                 // Older pipeline build without the accessor — fall through.
             }
+            // The storage check follows the open clip, not the mode: a parked Sentry clip runs
+            // with no active mode, and Proximity Guard clips have no wedge recovery either.
+            boolean outputStalled = isOutputStalled(pipeline.isRecording(),
+                    sourcePausedForSystemAvm, inRotationGrace, lastDiskWrittenAgeMs);
             boolean diskStalled = modeActive
                     && currentMode != Mode.PROXIMITY_GUARD
-                    && !sourcePausedForSystemAvm
-                    && !inRotationGrace
-                    && pipeline.isRecording()
-                    && lastDiskWrittenAgeMs > DISK_WRITE_STALL_THRESHOLD_MS;
-            if (diskStalled) {
+                    && outputStalled;
+            if (outputStalled) {
                 logger.warn("Recording disk-write stalled (" + reason + ") — "
                     + lastDiskWrittenAgeMs + "ms since last sample written to disk "
                     + "(threshold " + DISK_WRITE_STALL_THRESHOLD_MS + "ms) while "
-                    + "isRecording()==true; treating as wedged (likely SD unmount / "
-                    + "ENOSPC / write failures — recording is NOT being saved)");
+                    + "isRecording()==true; checking the active storage target");
+                reportDiskWriteFaultAsync();
             }
             boolean wedgeSymptoms = modeActive
                     && (!recordingHealthy || pendingPrefixStuck || encoderStalled || diskStalled)
@@ -1702,9 +1765,92 @@ public class RecordingModeManager {
     // see modeActive=false, and queue a redundant retry.
     private static final long COLD_START_RESYNC_DELAY_MS = 8_000L;
     
+    // ── Service Mode: car-on recording pause ────────────────────────────────
+
+    /** A selected dashcam pause or a hidden visit without Keep Dashcam holds car-on recording off. */
+    public static boolean dashcamHeldOff() {
+        return ServiceVisit.suppresses(ServiceVisit.KEEP_DASHCAM)
+                || (!ServiceVisit.isHidden() && ServiceModeFeatureGate.isPaused("dashcam"));
+    }
+
+    /** Reconcile a selectable dashcam pause without changing the saved recording mode. */
+    public void onServiceModeFeatureChanged() {
+        Thread worker = new Thread(() -> followServiceVisit("feature pause changed"),
+                "RecordingServiceModeFeature");
+        worker.setDaemon(true);
+        worker.start();
+    }
+
+    /** Follows a Service Mode pause change; the OEM dashcam mirror resolves its car-on axis again. */
+    private void followServiceVisit(String reason) {
+        if (reconcileServiceVisit(reason)) {
+            com.overdrive.app.server.OemDashcamApiHandler.scheduleLifecycleRecalc();
+        }
+    }
+
     /**
-     * Set recording mode.
+     * Puts the manager in step with the Service Mode pause: NONE while it holds
+     * the dashcam off, the configured mode again after it. With ACC on this is the normal
+     * mode switch (recording stops, or starts again through the warmup and its
+     * usual gates). With ACC off only the mode changes, so a parked Sentry
+     * recording is never touched and the next ACC ON starts what is configured.
+     * Nothing is saved. Returns whether anything changed.
+     */
+    private boolean reconcileServiceVisit(String reason) {
+        if (dashcamHeldOff() == (serviceVisitHeld != null)) return false;  // in step (the usual case)
+        synchronized (lifecycleSerializer) {
+            if (shuttingDown) return false;
+            boolean holdOff = dashcamHeldOff();
+            Mode target;
+            synchronized (this) {
+                Mode held = serviceVisitHeld;
+                if (holdOff == (held != null)) return false;
+                if (holdOff) {
+                    serviceVisitHeld = currentMode;
+                    target = Mode.NONE;
+                } else {
+                    serviceVisitHeld = null;
+                    target = held;
+                }
+                logger.info("Service Mode " + reason + ": car-on recording "
+                    + (holdOff ? "held off (configured " + currentMode + ")" : "resumes (" + target + ")")
+                    + ", ACC " + (accIsOn ? "ON" : "OFF"));
+                if (!accIsOn || currentMode == target) {
+                    currentMode = target;
+                    return true;
+                }
+            }
+            switchMode(target, false);
+            return true;
+        }
+    }
+
+    /**
+     * Set recording mode (the user's pick; saved).
      * Enforces mutual exclusivity by deactivating current mode before activating new.
+     *
+     * <p>While a hidden Service Mode visit holds car-on recording off, the pick
+     * is saved and starts when the visit ends.
+     */
+    public void setMode(Mode mode) {
+        synchronized (lifecycleSerializer) {
+            boolean held;
+            synchronized (this) {
+                held = serviceVisitHeld != null;
+                if (held) serviceVisitHeld = mode;
+            }
+            if (held) {
+                logger.info("Recording mode " + mode + " saved; car-on recording stays off until the "
+                    + "Service Mode visit ends");
+                persistMode(mode);
+                return;
+            }
+            switchMode(mode, true);
+        }
+    }
+
+    /**
+     * Switch the recording mode, saving it only when {@code persist}.
      *
      * <p>Held under {@link #lifecycleSerializer} for the duration so concurrent
      * setMode/onAccStateChanged calls can't interleave their snapshot+I/O
@@ -1714,7 +1860,7 @@ public class RecordingModeManager {
      * post-acquire re-validation so a state change between the snapshot and
      * the I/O (e.g., ACC OFF arriving on a sibling thread) is honored.
      */
-    public void setMode(Mode mode) {
+    private void switchMode(Mode mode, boolean persist) {
         synchronized (lifecycleSerializer) {
             Mode oldMode;
             final Mode targetMode = mode;
@@ -1916,10 +2062,12 @@ public class RecordingModeManager {
             // monitor-acquisition note above). Still done EARLY (before
             // activation) so a crash during activation doesn't lose the
             // user's persisted setting.
-            try {
-                persistMode(mode);
-            } catch (Exception persistErr) {
-                logger.warn("persistMode failed for " + mode + ": " + persistErr.getMessage());
+            if (persist) {
+                try {
+                    persistMode(mode);
+                } catch (Exception persistErr) {
+                    logger.warn("persistMode failed for " + mode + ": " + persistErr.getMessage());
+                }
             }
 
             // Deactivate runs unconditionally with no re-validation.
@@ -1960,10 +2108,12 @@ public class RecordingModeManager {
     }
     
     /**
-     * Get current recording mode.
+     * Get current recording mode: the user's, also while a hidden Service Mode
+     * visit holds car-on recording off.
      */
     public Mode getCurrentMode() {
-        return currentMode;
+        Mode held = serviceVisitHeld;
+        return held != null ? held : currentMode;
     }
     
     /**
@@ -2950,6 +3100,11 @@ public class RecordingModeManager {
         reconcileCameraProfile();
     }
 
+    /** The rear view in reverse wants moving pictures now, or no longer does. */
+    public void onRearViewDemandChanged() {
+        reconcileCameraProfile();
+    }
+
     /**
      * Pushed by the surveillance engine when its full-rate hold changes (an
      * event recording starts; the hold after the event runs out) so the
@@ -3287,10 +3442,12 @@ public class RecordingModeManager {
                     : UnifiedConfigManager.getBlindSpotIdleFps();
             int camDemand = camViewKeepWarmActive()
                     ? UnifiedConfigManager.getBlindSpotActiveFps() : 0;
-            int want = Math.max(bsFps, Math.max(camDemand, streamFps));
+            int rearDemand = com.overdrive.app.camera.rearview.ReverseRearView.wantsFrames()
+                    ? UnifiedConfigManager.getBlindSpotActiveFps() : 0;
+            int want = Math.max(Math.max(bsFps, rearDemand), Math.max(camDemand, streamFps));
             return new CameraIntent(false, want, false,
                     "blind-spot keep-warm (view " + (bsViewShown() ? "SHOWN" : "hidden") + ")"
-                    + (camDemand > 0 ? "+camview" : ""));
+                    + (camDemand > 0 ? "+camview" : "") + (rearDemand > 0 ? "+rear view" : ""));
         }
         // Rung 2b: camera-view overlay (show-camera) is the consumer. Renders the pano onto
         // the native SurfaceControl lane exactly like a shown blind-spot view, so it needs a
@@ -3329,6 +3486,13 @@ public class RecordingModeManager {
     private static final long DILINK5_IDLE_SOURCE_RELEASE_MS = 5L * 60_000L;
     private long diLink5IdleSinceElapsedMs = 0L;   // guarded by reconcileLock
     private long diLink5IdleLifecycleGeneration = Long.MIN_VALUE;
+    // Whether a camera consumer held the DiLink 5 source at the last reconcile (read by the agent camera tool).
+    private volatile boolean diLink5ConsumerHeld = false;
+
+    /** True when a camera consumer held the DiLink 5 camera source at the last profile reconcile. */
+    public boolean isDiLink5CameraConsumerHeld() {
+        return diLink5ConsumerHeld;
+    }
 
     private static boolean diLink5CameraEnabled() {
         try {
@@ -3344,10 +3508,12 @@ public class RecordingModeManager {
         // An on-screen view counts as a consumer even if the ladder did not rank it.
         if (!want.idle || accIsOn || pipeline.isCamViewActive()
                 || pipeline.isBlindSpotLayerVisible()) {
+            diLink5ConsumerHeld = true;
             diLink5IdleSinceElapsedMs = 0L;
             pipeline.resumeIdleCameraSource(want.why);
             return;
         }
+        diLink5ConsumerHeld = false;
         long now = android.os.SystemClock.elapsedRealtime();
         long generation = pipeline.getLifecycleGeneration();
         if (diLink5IdleSinceElapsedMs == 0L || generation != diLink5IdleLifecycleGeneration) {
@@ -3921,20 +4087,28 @@ public class RecordingModeManager {
     private static final long ACC_OFF_CONFIRM_SPACING_MS = 180L;
 
     private void loadPersistedMode() {
+        Mode loaded;
         try {
             JSONObject recording = UnifiedConfigManager.getRecording();
             String modeStr = recording.optString("mode", "NONE");
-            
+
             try {
-                currentMode = Mode.valueOf(modeStr.toUpperCase());
-                logger.info("Loaded persisted mode: " + currentMode);
+                loaded = Mode.valueOf(modeStr.toUpperCase());
+                logger.info("Loaded persisted mode: " + loaded);
             } catch (IllegalArgumentException e) {
                 logger.warn("Invalid persisted mode: " + modeStr + ", using NONE");
-                currentMode = Mode.NONE;
+                loaded = Mode.NONE;
             }
         } catch (Exception e) {
             logger.error("Failed to load persisted mode: " + e.getMessage());
-            currentMode = Mode.NONE;
+            loaded = Mode.NONE;
+        }
+        // While a hidden Service Mode visit holds car-on recording off the
+        // manager keeps running NONE; the loaded mode starts when it ends.
+        if (serviceVisitHeld != null) {
+            serviceVisitHeld = loaded;
+        } else {
+            currentMode = loaded;
         }
     }
     
@@ -3979,6 +4153,7 @@ public class RecordingModeManager {
      */
     public void shutdown() {
         logger.info("Shutting down RecordingModeManager...");
+        ServiceVisit.removeListener(serviceVisitListener);
 
         // Set the abort flag BEFORE acquiring lifecycleSerializer. Any peer
         // setMode/onAccStateChanged/onGearChanged that's already queued on

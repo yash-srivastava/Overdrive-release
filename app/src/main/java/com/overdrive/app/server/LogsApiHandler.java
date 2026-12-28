@@ -70,6 +70,7 @@ public class LogsApiHandler {
             r.put("success", true);
             r.put("minLevel", com.overdrive.app.logging.DaemonLogger.getConfig().minLevel.name());
             r.put("savedLevel", saved != null ? saved : JSONObject.NULL);
+            r.put("writable", !CameraDaemon.isPublicMode());
             r.put("availableLevels", new JSONArray().put("DEBUG").put("INFO").put("WARN").put("ERROR"));
             HttpResponse.sendJson(out, 200, r.toString());
             return true;

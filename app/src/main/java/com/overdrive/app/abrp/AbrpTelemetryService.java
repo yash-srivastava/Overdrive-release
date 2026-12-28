@@ -78,6 +78,9 @@ public class AbrpTelemetryService {
 
     // State
     private volatile boolean running;
+    /** The last charging state that could be read, and when. Only used by collectTelemetry. */
+    private ChargingStateData lastChargingState;
+    private long lastChargingStateAtMs;
     private int consecutiveFailures;
     private long lastUploadTime;
     private long totalUploads;
@@ -168,14 +171,15 @@ public class AbrpTelemetryService {
         long ageMs = nowMs - vd.enginePowerAtMs;
         if (ageMs < 0L || ageMs > ENGINE_POWER_FRESHNESS_MS) return false;
 
-        if (vd.enginePowerKw < 0.0) {
-            // Negative means energy entering the pack. Publishing it while is_charging=0 is the
-            // frozen terminal -3 kW failure; driving regen is omitted rather than creating that
-            // contradictory ABRP pair.
-            return charging;
-        }
         boolean chargingGunConnected = vd.chargingGunState == 2
                 || vd.chargingGunState == 3 || vd.chargingGunState == 4;
+        if (vd.enginePowerKw < 0.0) {
+            // Negative means energy entering the pack: a charge, or regen while the car moves.
+            // A parked car that isn't charging must not send it: a terminal -3 kW can stay frozen.
+            boolean regen = accOn && !chargingGunConnected
+                    && vd.chargingGunState != 5 && !vd.vtolCharging && vd.speedKmh > 0.0;
+            return charging || regen;
+        }
         return accOn && !charging && !chargingGunConnected;
     }
 
@@ -210,11 +214,24 @@ public class AbrpTelemetryService {
                     vehicleDataMonitor.getChargingSnapshot();
             BydVehicleData vd = chargingSnapshot != null
                     ? chargingSnapshot.getVehicleData() : null;
-            ChargingStateData chargingState = chargingSnapshot != null
-                    ? chargingSnapshot.getChargingState() : null;
-            boolean isCharging = isChargingForTelemetry(chargingState, vd);
-            boolean accOn = collector.isAccOn();
             long telemetryNowMs = System.currentTimeMillis();
+            ChargingStateData chargingState;
+            boolean isCharging;
+            BydVehicleData powerData = vd;
+            if (chargingSnapshot != null) {
+                chargingState = chargingSnapshot.getChargingState();
+                isCharging = isChargingForTelemetry(chargingState, vd);
+                lastChargingState = chargingState;
+                lastChargingStateAtMs = telemetryNowMs;
+            } else {
+                // Only for the cable and the power, which would go out as 0 while driving; the other
+                // fields stay out without a snapshot.
+                powerData = collector.isInitialized() ? collector.getData() : null;
+                chargingState = ChargingStateData.keepRecent(
+                        lastChargingState, telemetryNowMs - lastChargingStateAtMs, powerData);
+                isCharging = isChargingForTelemetry(chargingState, powerData);
+            }
+            boolean accOn = collector.isAccOn();
 
             // utc
             payload.put("utc", System.currentTimeMillis() / 1000);
@@ -234,7 +251,7 @@ public class AbrpTelemetryService {
             // produce power=-3 with is_charging=0.
             try {
                 payload.put("power", selectTelemetryPower(
-                        vd, chargingState, telemetryNowMs, accOn, isCharging));
+                        powerData, chargingState, telemetryNowMs, accOn, isCharging));
             } catch (Exception e) {
                 payload.put("power", 0);
             }

@@ -1316,6 +1316,14 @@ public class VehicleDataMonitor {
                     return computedKwh;
                 }
 
+                // DI5: remainKwh is only the battery's own EV figure (cleared when the bridge goes
+                // stale), so a SoC-derived estimate never replaces a fresh reading. Above the
+                // nameplate ceiling (e.g. a 16-bit all-ones 131.07) it is no reading.
+                if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected() && rawKwh > 0
+                        && rawKwh <= nominal * 1.12) {
+                    return rawKwh;
+                }
+
                 // BEV: getBatteryRemainPowerEV is authoritative. Trust it within a
                 // plausible band (a pack can't exceed nameplate → 1.12 ceiling;
                 // a degraded pack reads below → 0.5 floor); else synthesize.

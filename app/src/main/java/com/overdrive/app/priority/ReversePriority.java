@@ -36,9 +36,6 @@ import java.util.ArrayDeque;
 public final class ReversePriority {
     private static final DaemonLogger log = DaemonLogger.getInstance("ReversePriority");
 
-    /** BYD's camera apps, as the bar's native screens list them: DiLink 3/4/100, and DiLink 5. */
-    private static final String[] CAMERA_APPS = {"com.byd.avc", "com.ts.avm"};
-
     /** Jobs that waited are let go this far apart, so the end of a hold isn't a storm of its own. */
     static final long FREE_SPACING_MS = 1_000L;
 
@@ -63,6 +60,7 @@ public final class ReversePriority {
 
     private volatile boolean held;
     private volatile boolean reverse;
+    private volatile long viewSince = -1L;
     private volatile long seq;
     /** The priority thread only. */
     private boolean tracking;
@@ -151,6 +149,12 @@ public final class ReversePriority {
         return p != null && p.reverse;
     }
 
+    /** Since when BYD's own camera view is up (uptime ms), or -1 when it isn't seen. Any thread. */
+    public static long cameraViewSince() {
+        ReversePriority p = instance;
+        return p == null ? -1L : p.viewSince;
+    }
+
     /**
      * Runs {@code job} on the priority thread once non-critical work may run: right away when nothing holds, else when
      * the hold ends (jobs that waited go {@link #FREE_SPACING_MS} apart, in order). Judged after every input posted
@@ -188,10 +192,12 @@ public final class ReversePriority {
         }
     }
 
-    static boolean isCameraApp(@Nullable String pkg) {
-        if (pkg == null) return false;
-        for (String p : CAMERA_APPS) if (p.equals(pkg)) return true;
-        return false;
+    /**
+     * Whether {@code pkg} is BYD's camera app (its view: R, the 360 view; {@link com.overdrive.rails.CameraApps}, the
+     * list the bar, the panes and Modes share); also the panes' (panehealth).
+     */
+    public static boolean isCameraApp(@Nullable String pkg) {
+        return com.overdrive.rails.CameraApps.isCameraApp(pkg);
     }
 
     // ── The priority thread ──────────────────────────────────────────────────────────────────────────────────
@@ -224,6 +230,7 @@ public final class ReversePriority {
 
     private void evaluate(long now) {
         int reasons = rules.reasons(now);
+        viewSince = rules.viewSince(now);
         boolean h = reasons != 0;
         boolean r = (reasons & ReversePriorityRules.REVERSE) != 0;
         if (h != held || r != reverse) changed(h, r, reasons, now);

@@ -6,7 +6,6 @@ import com.overdrive.app.mqtt.ProxyHelper;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
-import okhttp3.ResponseBody;
 
 import org.json.JSONObject;
 
@@ -327,7 +326,7 @@ public final class WeatherTemperature {
         long started = System.currentTimeMillis();
         try {
             JSONObject root = get(client, String.format(Locale.US, FORECAST_URL, rl, ro));
-            WeatherForecast f = root != null ? WeatherForecast.parse(root, rl, ro, System.currentTimeMillis()) : null;
+            WeatherForecast f = WeatherForecast.parse(root, rl, ro, System.currentTimeMillis());
             if (f == null) {
                 failed(false, "no forecast in the reply");
                 return false;
@@ -340,7 +339,7 @@ public final class WeatherTemperature {
             saveDisk();
             return true;
         } catch (Exception e) {
-            failed(false, e.getClass().getSimpleName() + (e.getMessage() != null ? ": " + e.getMessage() : ""));
+            failed(false, WeatherReply.failureReason(e));
             return false;
         }
     }
@@ -349,7 +348,7 @@ public final class WeatherTemperature {
         double rl = WeatherRefreshPolicy.round2(lat), ro = WeatherRefreshPolicy.round2(lon);
         try {
             JSONObject root = get(WEATHER_CLIENT, String.format(Locale.US, AIR_URL, rl, ro));
-            WeatherAir a = root != null ? WeatherAir.parse(root, rl, ro, System.currentTimeMillis()) : null;
+            WeatherAir a = WeatherAir.parse(root, rl, ro, System.currentTimeMillis());
             if (a == null) {
                 failed(true, "no air quality in the reply");
                 return;
@@ -359,25 +358,18 @@ public final class WeatherTemperature {
             logger.info("Weather: air quality for the card, US AQI " + a.usAqi);
             saveDisk();
         } catch (Exception e) {
-            failed(true, e.getClass().getSimpleName());
+            failed(true, WeatherReply.failureReason(e));
         }
     }
 
-    /** GET [url] as JSON, or null for a refused or oversized reply. */
+    /** GET [url] as bounded JSON; reply failures carry a log-safe reason. */
     private static JSONObject get(OkHttpClient client, String url) throws Exception {
         Request request = new Request.Builder()
                 .url(url)
                 .header("User-Agent", USER_AGENT)
                 .build();
         try (Response response = client.newCall(request).execute()) {
-            ResponseBody body = response.body();
-            if (!response.isSuccessful() || body == null) {
-                logger.debug("weather: HTTP " + response.code());
-                return null;
-            }
-            if (body.contentLength() > MAX_BODY) return null;
-            String s = body.string();
-            return s.length() > MAX_BODY ? null : new JSONObject(s);
+            return WeatherReply.read(response, MAX_BODY);
         }
     }
 

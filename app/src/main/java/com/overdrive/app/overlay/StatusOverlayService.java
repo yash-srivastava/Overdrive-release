@@ -531,8 +531,10 @@ public class StatusOverlayService extends Service {
         // chokepoint) rather than only in onDestroy's window teardown. The receivers and
         // the in-tick poll path run on main, where running is already false post-destroy.
         if (!running.get()) return;
-        boolean bsVisible = bsCardWantsClose;
-        boolean camVisible = camViewWantsClose && !bsCardWantsClose;
+        // Neither shows during a hidden Service Mode visit, whatever an edge or a poll says.
+        boolean hiddenVisit = com.overdrive.app.config.ServiceVisit.isHiddenInConfig();
+        boolean bsVisible = bsCardWantsClose && !hiddenVisit;
+        boolean camVisible = camViewWantsClose && !bsCardWantsClose && !hiddenVisit;
         setBsCloseVisible(bsVisible);
         setCamCloseVisible(camVisible);
     }
@@ -598,9 +600,13 @@ public class StatusOverlayService extends Service {
         registerReplayStateReceiver();
         // lv2-fixcore: step aside while OverDrive's home is in front (idempotent across restarts).
         registerHomeFrontReceiver();
+        // A hidden Service Mode visit's start and end reach the pill at once (idempotent across restarts).
+        com.overdrive.app.config.ServiceVisit.addListener(serviceVisitListener);
         // The MIC segment follows the microphone as it opens, closes and hears (idempotent across restarts).
         com.overdrive.app.audio.AppAudioCaptureController.setMicListener(micChanged);
         com.overdrive.app.voice.VoiceAssistantRuntime.setMicListener(micChanged);
+        // A turn's phase reaches the launcher's talk buttons at once, as the MIC segment does (idempotent).
+        com.overdrive.app.voice.VoiceTalkState.setListener(micChanged);
         // OverDrive steps back for BYD's camera view and the ACC-on start-up: the daemon's word (idempotent).
         com.overdrive.app.priority.PriorityClient.register(this, handler);
         com.overdrive.app.priority.PriorityClient.addListener(priorityChanged);
@@ -855,7 +861,13 @@ public class StatusOverlayService extends Service {
                     .setPackage(com.overdrive.rails.bar.BarContract.LAUNCHER_PACKAGE)
                     .putExtra(com.overdrive.rails.bar.HomeStatus.EXTRA_ALIVE, homeStatusAlive);
             chips.writeTo(i);
-            sendBroadcast(i, com.overdrive.rails.RailsContract.PERMISSION);
+            // the launcher's talk buttons press and watch through this link (made the first time a state goes out)
+            if (chips.voice() != com.overdrive.rails.bar.VoiceTalk.NONE) {
+                i.putExtra(com.overdrive.rails.bar.VoiceTalk.EXTRA_VOICE_LINK,
+                        com.overdrive.app.voice.VoiceTalkLink.messenger(this));
+            }
+            // lv2-contribaudit: with the rails' permission, or from a build that carries no launcher to the official one
+            HomeFront.sendToLauncher(this, i);
         } catch (Throwable t) {
             Log.w(TAG, "home status not sent: " + t.getMessage());
         }
@@ -1166,8 +1178,10 @@ public class StatusOverlayService extends Service {
         //     stop() is documented (in AppAudioCaptureController) as fast —
         //     thread joins use a bounded wait inside cleanup().
         running.set(false);
+        com.overdrive.app.config.ServiceVisit.removeListener(serviceVisitListener);
         com.overdrive.app.audio.AppAudioCaptureController.setMicListener(null);
         com.overdrive.app.voice.VoiceAssistantRuntime.setMicListener(null);
+        com.overdrive.app.voice.VoiceTalkState.setListener(null);
         // (the word's receiver stays for the process: OverDrive Map in a pane follows it too)
         com.overdrive.app.priority.PriorityClient.removeListener(priorityChanged);
         handler.removeCallbacksAndMessages(null);
@@ -2036,12 +2050,18 @@ public class StatusOverlayService extends Service {
         // (~8 KB/s of AAC the daemon discards). This is what makes the
         // pre-record buffer feature work — the controller MUST be live so
         // there's audio history available when the daemon decides to record.
+        //
+        // A hidden Service Mode visit records the clips without cabin audio
+        // unless the owner kept it for the visit (read last: it only matters
+        // when audio would be captured).
         boolean shouldCapture = audioEnabledConfig
             && daemonReachable
             && accOn
             && (configuredMode.equals("CONTINUOUS")
                 || configuredMode.equals("DRIVE_MODE")
-                || configuredMode.equals("PROXIMITY_GUARD"));
+                || configuredMode.equals("PROXIMITY_GUARD"))
+            && !com.overdrive.app.config.ServiceVisit.suppressesInConfig(
+                com.overdrive.app.config.ServiceVisit.KEEP_CABIN_AUDIO);
 
         boolean wasCapturing =
                 com.overdrive.app.audio.AppAudioCaptureController
@@ -2261,6 +2281,68 @@ public class StatusOverlayService extends Service {
         }
     }
 
+    // ==================== HIDDEN SERVICE MODE VISIT ====================
+
+    /** A hidden Service Mode visit starts or ends (on ServiceVisit's thread): {@link #onServiceVisitChanged}. */
+    private final com.overdrive.app.config.ServiceVisit.Listener serviceVisitListener = this::onServiceVisitChanged;
+
+    /**
+     * A hidden Service Mode visit started ({@code hidden}) or ended. The pill and the home's chips follow at once
+     * rather than a poll later; a Trip Briefing card and a "navigate in the car?" prompt on screen go (the prompt
+     * would otherwise stay up to 20 s); and so do the services of the features the visit pauses
+     * ({@link #syncPausedServices}). Any thread.
+     */
+    private void onServiceVisitChanged(boolean hidden) {
+        if (!running.get()) return;
+        Log.i(TAG, hidden ? "hidden Service Mode visit: pill, chips and paused overlays off"
+                : "hidden Service Mode visit over: pill and overlays back");
+        try {
+            executor.execute(() -> syncPausedServices(hidden));
+        } catch (java.util.concurrent.RejectedExecutionException stopping) {
+            return; // onDestroy shut the poll down
+        }
+        if (hidden) {
+            handler.post(com.overdrive.app.briefing.app.TripBriefingPrompt::dismiss);
+            handler.post(com.overdrive.app.telenav.NavPromptOverlay::dismiss);
+        }
+        handler.post(this::rescheduleImmediatePoll);
+    }
+
+    /**
+     * The app-side services of the features a hidden visit pauses: stopped when it starts, and started again after it
+     * through their own start paths, which read the visit (RoadSense's overlay through overlayShouldShow, the widgets
+     * through the "widgets" pause a hidden visit includes). A message on screen goes too; it is one-shot, so it doesn't
+     * come back. Poll executor: both syncs read the config.
+     */
+    private void syncPausedServices(boolean hidden) {
+        Context app = getApplicationContext();
+        try {
+            com.overdrive.app.roadsense.overlay.RoadSenseOverlayService.Companion.syncWithConfig(app);
+        } catch (Throwable t) {
+            Log.w(TAG, "RoadSense overlay not synced with the visit: " + t.getMessage());
+        }
+        try {
+            GlassWidgetsOverlayService.Companion.syncWithConfig(app);
+        } catch (Throwable t) {
+            Log.w(TAG, "Glass widgets not synced with the visit: " + t.getMessage());
+        }
+        if (hidden) {
+            try {
+                app.stopService(new Intent(app, MessageOverlayService.class));
+            } catch (Throwable t) {
+                Log.w(TAG, "message overlay not stopped: " + t.getMessage());
+            }
+        }
+    }
+
+    /** The pill, the home's chips and both close buttons, off for a hidden Service Mode visit. Main thread. */
+    private void hideForServiceVisit() {
+        removeOverlay();
+        publishHomeStatus(com.overdrive.rails.bar.HomeStatus.NONE);
+        setCamCloseVisible(false);
+        setBsCloseVisible(false);
+    }
+
     // ==================== UI ====================
 
     private void updateUI() {
@@ -2273,6 +2355,14 @@ public class StatusOverlayService extends Service {
         // sees a ghost pill they can't dismiss without killing the
         // app process.
         if (!running.get()) return;
+        // A hidden Service Mode visit: no pill, no home chips, no close
+        // buttons. Only the drawing stops; the poll runs on (cabin audio,
+        // the voice assistant, Trip Briefing and ACC edges keep their own
+        // gates), and the first poll after the visit puts the pill back.
+        if (com.overdrive.app.config.ServiceVisit.isHiddenInConfig()) {
+            hideForServiceVisit();
+            return;
+        }
         // User-facing visibility toggles. Stored in the unified config file
         // (/data/local/tmp/overdrive_config.json) rather than SharedPreferences
         // because both the app UID and the shell/daemon UID need to see the
@@ -2633,6 +2723,7 @@ public class StatusOverlayService extends Service {
         in.listenerCapturing = (mic & com.overdrive.app.audio.AppAudioCaptureController.MIC_LISTENER) != 0;
         in.voiceCapturing = (mic & com.overdrive.app.audio.AppAudioCaptureController.MIC_VOICE) != 0;
         in.voiceHearing = scripted ? debugHearing : com.overdrive.app.voice.VoiceAssistantRuntime.hearing();
+        in.voiceTalk = com.overdrive.app.voice.VoiceAssistantRuntime.talkState();
         long now = android.os.SystemClock.elapsedRealtime();
         in.audioFailedRecently = lastAudioStartFailureMs > 0
                 && (now - lastAudioStartFailureMs) < AUDIO_FAILURE_HINT_WINDOW_MS;
@@ -2744,6 +2835,15 @@ public class StatusOverlayService extends Service {
 
     private Notification buildNotification() {
         Intent intent = getPackageManager().getLaunchIntentForPackage(getPackageName());
+        // Null while a hidden Service Mode visit has the launcher entry (MainActivity) off. PendingIntent.getActivity
+        // throws on null, outside any catch here, and would take the app process down on every start: hold the
+        // explicit entry the launch intent names instead. A tap opens nothing until the entry is back.
+        if (intent == null) {
+            intent = new Intent(this, com.overdrive.app.ui.MainActivity.class)
+                    .setAction(Intent.ACTION_MAIN)
+                    .addCategory(Intent.CATEGORY_LAUNCHER)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        }
         PendingIntent pi = PendingIntent.getActivity(this, 0, intent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         Context textContext = themedContext();

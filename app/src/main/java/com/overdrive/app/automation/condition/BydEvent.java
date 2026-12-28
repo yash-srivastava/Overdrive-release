@@ -99,6 +99,8 @@ public class BydEvent {
     // has no telephony access). Enables "mute media when a call comes in" etc. Published
     // via Automations.publishExternalEvent from CallStateMonitor.
     public static final EventData CALL_STATE = new EventData("callState");
+    // Whether a route is being navigated (OverDrive map, Google Maps, Waze), relayed from the app process: RouteEvent.
+    public static final EventData ROUTE_GUIDANCE = new EventData("routeGuidance");
     // The same "speed" event is stored twice under different units so a condition can
     // pick either without any runtime unit conversion — the km/h value is the canonical
     // BydVehicleData.speedKmh, the mph value is derived once here.
@@ -160,6 +162,9 @@ public class BydEvent {
     // condition can match a specific phone — the BT analogue of WIFI_SSID.
     public static final EventData BT_STATE = new EventData("btState");
     public static final EventData BT_DEVICE_NAME = new EventData("btDeviceName");
+    // The Google account of the seat position applied last ("" when it has none), published by
+    // PositionsApiHandler on every apply, so an automation can forward it to apps.
+    public static final EventData SEAT_POSITION_GOOGLE_ACCOUNT = new EventData("seatPositionGoogleAccount");
     // Published by SafeLocationManager on a geofence transition: the name of the
     // zone the car is currently inside, or "none" when outside every zone. Lets an
     // automation trigger on entering/leaving a map-picked location (the same zones

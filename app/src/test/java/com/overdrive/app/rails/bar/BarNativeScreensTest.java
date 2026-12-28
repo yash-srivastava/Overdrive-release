@@ -28,7 +28,10 @@ public class BarNativeScreensTest {
     @Test
     public void theCameraViewIsListedByItsExactPackage() {
         assertTrue(BarNativeScreens.listed(CAMERA));
+        // DiLink 5: its camera view (the Sealion 7's 360 view) and its camera service
+        assertTrue(BarNativeScreens.listed("com.byd.avm"));
         assertTrue(BarNativeScreens.listed("com.ts.avm"));
+        assertFalse(BarNativeScreens.listed("com.byd.avmx"));
         assertFalse(BarNativeScreens.listed(null));
         assertFalse(BarNativeScreens.listed(""));
         assertFalse(BarNativeScreens.listed("com.byd.avcx"));
@@ -541,50 +544,70 @@ public class BarNativeScreensTest {
         assertEquals(92, bandPx(104f, 0.88f, 1f));
         assertEquals(119, bandPx(104f, 1.14f, 1f));
         assertEquals(132, bandPx(116f, 1.14f, 1f));
-        // Our bar is drawn at BYD's bar's height along the band's bottom: where lv2-reversefit cut the band itself to it,
-        // BYD's bar's top showed instead of our ground above it (the owner's photo: 14 px at M, 29 at L in Clear).
-        assertEquals(90, BarNativeScreens.fitPx(shown, 104, 90, true));
-        assertEquals(90, BarNativeScreens.fitPx(shown, 119, 90, true));
-        assertEquals(104 - 90, 104 - BarNativeScreens.fitPx(shown, 104, 90, true));
-        assertEquals(119 - 90, 119 - BarNativeScreens.fitPx(shown, 119, 90, true));
-        for (int band : new int[] {102, 116, 132}) assertEquals(90, BarNativeScreens.fitPx(shown, band, 90, true));
-        // Clear's small size (92) already fits BYD's 90 px bar: our bar fills its band, as lv2-reversefit left it.
-        assertEquals(0, BarNativeScreens.fitPx(shown, 92, 90, true));
+        // lv2-reverseband: the view ends right at our band's top (the Seal's log: BYD's bar starts at y=976, the view
+        // ends at y=976), so the band stays whole and our bar fills it: no strip of our ground above a bar drawn at
+        // BYD's bar's height (lv2-reverseseam's white or black band, 14 px at M and 29 at L in Clear).
+        for (float mock : new float[] {104f, 116f}) {
+            for (float size : SIZES) {
+                int band = bandPx(mock, size, 1f);
+                assertEquals(band, BarNativeScreens.viewBand(band, 1080, 1080 - band, 1080 - band, 90));
+                assertEquals(band, BarNativeScreens.viewBand(band, 1080, -1, -1, 90));
+            }
+        }
+        // Clear's small size (92) fits BYD's 90 px bar: lv2-reversefit left it whole too.
         assertEquals(92, BarNativeScreens.overBand(shown, 92, 92, 92, 90, true));
     }
 
     @Test
-    public void onlyOurBarShownOverBydsScreenIsDrawnAtBydsBarsHeight() {
-        // The cover (the launcher can't draw), away and no hold: the band whole; so for a launcher without the compact
-        // bar, or BYD's bar of no known height, or one as tall as ours.
-        assertEquals(0, BarNativeScreens.fitPx(BarNativeScreens.MODE_COVER, 104, 90, true));
-        assertEquals(0, BarNativeScreens.fitPx(BarNativeScreens.MODE_AWAY, 104, 90, true));
-        assertEquals(0, BarNativeScreens.fitPx(BarNativeScreens.MODE_NONE, 104, 90, true));
-        assertEquals(0, BarNativeScreens.fitPx(BarNativeScreens.MODE_SHOWN, 104, 90, false));
-        assertEquals(0, BarNativeScreens.fitPx(BarNativeScreens.MODE_SHOWN, 104, 0, true));
-        assertEquals(0, BarNativeScreens.fitPx(BarNativeScreens.MODE_SHOWN, 104, 104, true));
-        assertEquals(0, BarNativeScreens.fitPx(BarNativeScreens.MODE_SHOWN, 104, 120, true));
-        // The cover's band is the shown one: shown to cover and back never resizes the window.
-        assertEquals(BarNativeScreens.meetBand(104, 1080, 976, 976, 90),
-                BarNativeScreens.meetBand(BarNativeScreens.shownBand(104, 104, 104), 1080, 976, 976, 90));
+    public void theCoversBandIsTheShownOne() {
+        // Shown to cover and back never resizes the window: both take the band from the same reads.
+        assertEquals(BarNativeScreens.viewBand(104, 1080, 976, 976, 90),
+                BarNativeScreens.viewBand(BarNativeScreens.shownBand(104, 104, 104), 1080, 976, 976, 90));
+        assertEquals(104, BarNativeScreens.viewBand(BarNativeScreens.shownBand(104, 104, 104), 1080, 976, 976, 90));
+    }
+
+    @Test
+    public void aViewReachingIntoOurBand_cutsIt_butNeverShowsBydsBar() {
+        // BYD's bar parked at the panel's bottom edge (990) under our 104 px band, the view ending on it: the band is
+        // cut to the view's bottom and our bar fills the 90 px left, BYD's bar under it whole.
+        assertEquals(90, BarNativeScreens.viewBand(104, 1080, 990, 990, 90));
+        // BYD's bar unread (hidden by our policy, so nothing of it can show): the view's bottom alone.
+        assertEquals(90, BarNativeScreens.viewBand(104, 1080, -1, 990, 90));
+        // BYD's bar starting above the view's bottom: cut only to BYD's bar's top, which shows over the view anyway.
+        assertEquals(100, BarNativeScreens.viewBand(104, 1080, 980, 990, 90));
+        assertEquals("BYD's bar at our top: nothing to cut", 104, BarNativeScreens.viewBand(104, 1080, 976, 990, 90));
+        // Never shorter than BYD's bar nor 60 % of the band: a read that deep is no view's bottom over BYD's bar.
+        assertEquals(90, BarNativeScreens.viewBand(104, 1080, -1, 1070, 90));
+        assertEquals(63, BarNativeScreens.viewBand(104, 1080, -1, 1070, 0));
+        assertEquals("a read at or past the band's bottom is none", 104, BarNativeScreens.viewBand(104, 1080, -1, 1080, 90));
+        // A head unit's own overscan (the band's bottom at 1066): the same, from there.
+        assertEquals(90, BarNativeScreens.viewBand(104, 1066, 976, 976, 90));
+        assertEquals(104, BarNativeScreens.viewBand(104, 1066, 962, 962, 90));
+        assertEquals(0, BarNativeScreens.viewBand(-1, 1080, -1, 1000, 90));
+    }
+
+    @Test
+    public void aGapUnderTheView_isFilledByOurBand() {
+        // The view's visible frame ending above our band's top (a gap): the band reaches up to it, our bar filling it.
+        assertEquals(124, BarNativeScreens.viewBand(104, 1080, -1, 956, 90));
+        assertEquals(114, BarNativeScreens.viewBand(104, 1080, 966, -1, 90));
+        // More than half of BYD's bar above: not taken (no gap is that tall), the band whole.
+        assertEquals(104, BarNativeScreens.viewBand(104, 1080, -1, 976 - 46, 90));
     }
 
     @Test
     public void otherPanelsAndDensitiesMeetTheirViewToo() {
-        int shown = BarNativeScreens.MODE_SHOWN;
         // A 2560x1440 panel (4/3 px per mock px): BYD's bar 120 px; Clear M 139, L 158; Glass L 176.
         int clearM = bandPx(104f, 1f, 4f / 3f);
         assertEquals(139, clearM);
         assertEquals(139, BarNativeScreens.meetBand(clearM, 1440, 1440 - clearM, 1440 - clearM, 120));
-        assertEquals(120, BarNativeScreens.fitPx(shown, clearM, 120, true));
-        assertEquals(120, BarNativeScreens.fitPx(shown, bandPx(116f, 1.14f, 4f / 3f), 120, true));
-        // A 1280x720 panel (2/3): BYD's bar 60 px; Clear M 69 is drawn at 60, Clear S 61 already fits.
+        assertEquals(139, BarNativeScreens.viewBand(clearM, 1440, 1440 - clearM, 1440 - clearM, 120));
+        // A 1280x720 panel (2/3): BYD's bar 60 px; Clear M 69, parked at its top, stays whole.
         assertEquals(69, bandPx(104f, 1f, 2f / 3f));
-        assertEquals(60, BarNativeScreens.fitPx(shown, 69, 60, true));
-        assertEquals(0, BarNativeScreens.fitPx(shown, bandPx(104f, 0.88f, 2f / 3f), 60, true));
-        // The Android 10 emulator (240 dpi): AOSP's 72 px bar under every size, Clear S's 92 too.
-        assertEquals(72, BarNativeScreens.fitPx(shown, 92, 72, true));
+        assertEquals(69, BarNativeScreens.viewBand(69, 720, 651, 651, 60));
+        // The Android 10 emulator (240 dpi): AOSP's 72 px bar under every size.
         assertEquals(132, BarNativeScreens.meetBand(132, 1080, 948, 948, 72));
+        assertEquals(132, BarNativeScreens.viewBand(132, 1080, 948, 948, 72));
     }
 
     @Test
@@ -605,11 +628,16 @@ public class BarNativeScreensTest {
         // Both: the higher wins.
         assertEquals(124, BarNativeScreens.meetBand(104, 1080, 966, 956, 90));
         assertEquals(114, BarNativeScreens.meetBand(104, 1080, 966, 990, 90));
-        // Up to half of BYD's bar above the band is taken; more is not (no frame nor gap is that tall).
-        assertEquals(104 + 45, BarNativeScreens.meetBand(104, 1080, 976 - 45, -1, 90));
-        assertEquals(104, BarNativeScreens.meetBand(104, 1080, 976 - 46, -1, 90));
-        // A BYD bar our policy hides is laid out a whole bar above the band: never taken for one parked in it.
-        assertEquals(104, BarNativeScreens.meetBand(104, 1080, 886, -1, 90));
+        // A gap under the view is taken up to half of BYD's bar above the band; more is not (no gap is that tall).
+        assertEquals(104 + 45, BarNativeScreens.meetBand(104, 1080, -1, 976 - 45, 90));
+        assertEquals(104, BarNativeScreens.meetBand(104, 1080, -1, 976 - 46, 90));
+        // lv2-cambar: BYD's bar's own frame, shown, up to a whole bar above: laid out above our band still in force (our
+        // policy hid it when the view came, BYD shows it over the view anyway: the owner's photo, 2026-12-19), it is
+        // covered whole. One our policy hides is never read (bydBarTop: -1, below); a frame higher still is no bar's.
+        assertEquals(104 + 46, BarNativeScreens.meetBand(104, 1080, 976 - 46, -1, 90));
+        assertEquals(104 + 90, BarNativeScreens.meetBand(104, 1080, 886, -1, 90));
+        assertEquals(104 + 90, BarNativeScreens.meetBand(104, 1080, 886, 886, 90));
+        assertEquals(104, BarNativeScreens.meetBand(104, 1080, 885, -1, 90));
         // Nonsense: never a band taller than BYD's bar whole and the little more a frame can take.
         assertEquals(104, BarNativeScreens.meetBand(104, 1080, 300, 0, 90));
         assertEquals(104, BarNativeScreens.meetBand(104, 1080, 966, -1, 0));
@@ -653,7 +681,153 @@ public class BarNativeScreensTest {
         assertEquals(976, top);
         assertEquals(976, bottom);
         assertEquals(104, BarNativeScreens.meetBand(104, 1080, top, bottom, 72));
-        assertEquals(72, BarNativeScreens.fitPx(BarNativeScreens.MODE_SHOWN, 104, 72, true));
+        assertEquals("our bar fills all of it", 104, BarNativeScreens.viewBand(104, 1080, top, bottom, 72));
+    }
+
+    // ── lv2-cambar: BYD's camera view with our band kept by the overscan, and on a screen that turns ─────────────
+
+    /** BYD's bar hidden by our policy (it sets the hide-navigation flag for every window, the view's included). */
+    private static BarNativeScreens.Cover hiddenByPolicy() {
+        BarNativeScreens.Cover c = new BarNativeScreens.Cover();
+        c.byd(false, T0);
+        c.visibility(BarNativeScreens.Cover.HIDE_NAVIGATION, T0);
+        return c;
+    }
+
+    @Test
+    public void aBandOurOverscanStillKeepsIsNeverLeftEmpty() {
+        // The owner's photos, 2026-12-19: BYD's camera view laid out above an empty band, nothing of ours in it. BYD's
+        // bar was hidden by our policy when the view came up, the band still in force (its writes wait): away left it
+        // empty. Ours stays shown in it now; it lies over nothing of the view, which ends at its top.
+        assertEquals(BarNativeScreens.MODE_SHOWN, BarNativeScreens.mode(true, false, true, true));
+        // Nothing for the launcher to show and nothing of BYD's to cover: away, as before (no plain cover over nothing).
+        assertEquals(BarNativeScreens.MODE_AWAY, BarNativeScreens.mode(true, false, true, false));
+        // Nothing kept at the bottom (auto-hidden, the band 0; or the screen turned): away, the view has the bottom.
+        assertEquals(BarNativeScreens.MODE_AWAY, BarNativeScreens.mode(true, false, false, true));
+        // BYD's bar in our band: shown or the cover, whatever is kept.
+        assertEquals(BarNativeScreens.MODE_SHOWN, BarNativeScreens.mode(true, true, true, true));
+        assertEquals(BarNativeScreens.MODE_COVER, BarNativeScreens.mode(true, true, true, false));
+        assertEquals(BarNativeScreens.MODE_SHOWN, BarNativeScreens.mode(true, true, false, true));
+        // No hold: nothing changes.
+        assertEquals(BarNativeScreens.MODE_NONE, BarNativeScreens.mode(false, false, true, true));
+        assertEquals(BarNativeScreens.MODE_NONE, BarNativeScreens.mode(false, true, true, true));
+        // The three-way form is the same with nothing kept.
+        for (boolean byd : new boolean[] {false, true}) {
+            for (boolean draws : new boolean[] {false, true}) {
+                assertEquals(BarNativeScreens.mode(true, byd, false, draws), BarNativeScreens.mode(true, byd, draws));
+            }
+        }
+    }
+
+    @Test
+    public void onlyABandTheLauncherCanFillCountsAsKept() {
+        // Hidden by our policy, the whole band is kept: Glass M 116 on the emulator, Clear M 104 on the Seal.
+        assertTrue(BarNativeScreens.reserved(116, 116));
+        assertTrue(BarNativeScreens.reserved(104, 104));
+        // A projection app's compact band (BYD's bar's 90 px) under a 104 px bar: still one the launcher fits into.
+        assertTrue(BarNativeScreens.reserved(90, 104));
+        // BYD's bar parked under ours leaves the band less BYD's bar (Seal 14 to 42, emulator 44 to 60): not kept.
+        assertFalse(BarNativeScreens.reserved(14, 104));
+        assertFalse(BarNativeScreens.reserved(42, 132));
+        assertFalse(BarNativeScreens.reserved(44, 116));
+        assertFalse(BarNativeScreens.reserved(60, 132));
+        // The least share the launcher fits its bar into (BarFit.MIN): 63 of 104.
+        assertTrue(BarNativeScreens.reserved(63, 104));
+        assertFalse(BarNativeScreens.reserved(62, 104));
+        assertFalse(BarNativeScreens.reserved(0, 104));
+        assertFalse(BarNativeScreens.reserved(116, 0));
+    }
+
+    @Test
+    public void theBandAtTheBottomIsOurOverscanThereAndBydsBarAboveIt() {
+        // For the screen as it stood when the view came: the band in force, parked (26 + 90), hidden (116 + 0).
+        assertEquals(116, BarNativeScreens.bottomBand(26, true, 90));
+        assertEquals(116, BarNativeScreens.bottomBand(116, false, 90));
+        assertEquals(104, BarNativeScreens.bottomBand(14, true, 90));
+        // Turned since: BYD's bar alone at the bottom, or nothing.
+        assertEquals(90, BarNativeScreens.bottomBand(0, true, 90));
+        assertEquals(0, BarNativeScreens.bottomBand(0, false, 90));
+        assertEquals(0, BarNativeScreens.bottomBand(-5, true, -1));
+        // Not turned: the shown band as before (the window's, never less than the bottom's).
+        assertEquals(BarNativeScreens.shownBand(116, 116, 116), BarNativeScreens.shownBand(116, 116, 116, false));
+        assertEquals(BarNativeScreens.shownBand(90, 90, 116), BarNativeScreens.shownBand(90, 90, 116, false));
+        assertEquals(BarNativeScreens.shownBand(0, 136, 116), BarNativeScreens.shownBand(0, 136, 116, false));
+        // Turned: the bottom's alone, whatever the window had for the other side.
+        assertEquals(72, BarNativeScreens.shownBand(116, 72, 116, true));
+        assertEquals(116, BarNativeScreens.shownBand(72, 116, 116, true));
+        assertEquals(0, BarNativeScreens.shownBand(116, -1, 116, true));
+    }
+
+    @Test
+    public void openedParkedThenTurnedOurBandCoversOnlyBydsBarAtTheBottom() {
+        // The emulator (Glass M, AOSP's 72 px bar parked under a 116 px band: overscan 44 at the natural bottom). The view
+        // opened in landscape: ours over BYD's bar and the overscan, 116 px from y=964, where the view's insets end.
+        int[] none = new int[4];
+        int[] written = BarOverscan.withBand(none, 116 - 72, 0);
+        int land = BarNativeScreens.bottomBand(BarOverscan.bandAtBottom(written, none, 0), true, 72);
+        assertEquals(116, land);
+        assertEquals(116, BarNativeScreens.viewBand(BarNativeScreens.shownBand(116, land, 116, false), 1080, 964, 964,
+                72));
+        // Turned to 270° with the view up (the write waits): the overscan along the left, BYD's bar alone at the bottom.
+        // Before, ours kept 116 px there and covered the view's bottom 44 px above BYD's bar; now BYD's bar's 72.
+        int up = BarNativeScreens.bottomBand(BarOverscan.bandAtBottom(written, none, 3), true, 72);
+        assertEquals(72, up);
+        int shown = BarNativeScreens.shownBand(116, up, 116, true);
+        assertEquals(72, BarNativeScreens.viewBand(shown, 1920, -1, -1, 72));
+        // Read again where they lie now: BYD's bar and the view's insets both from y=1848, ours from there too.
+        assertEquals(72, BarNativeScreens.viewBand(shown, 1920, 1848, 1848, 72));
+        // The old way, for the record: the window's band kept, the view's bottom 44 px under ours.
+        assertEquals(116, BarNativeScreens.viewBand(BarNativeScreens.shownBand(116, 116, 116), 1920, 976, 976, 72));
+        // Turned back: the band as written is at the bottom again.
+        int back = BarNativeScreens.bottomBand(BarOverscan.bandAtBottom(written, none, 0), true, 72);
+        assertEquals(116, BarNativeScreens.viewBand(BarNativeScreens.shownBand(72, back, 116, false), 1080, 964, 964,
+                72));
+        // The Seal (Clear M 104 over BYD's 90 px bar, overscan 14): BYD's bar's 90 at the bottom once turned, at any
+        // size the launcher fits its bar into (S 92, M 104, L 119 Clear; Glass up to 132).
+        for (int band : new int[] {92, 104, 119, 102, 116, 132}) {
+            int[] seal = BarOverscan.withBand(none, band - 90, 0);
+            int turned = BarNativeScreens.bottomBand(BarOverscan.bandAtBottom(seal, none, 3), true, 90);
+            assertEquals("band " + band, 90, BarNativeScreens.viewBand(
+                    BarNativeScreens.shownBand(band, turned, band, true), 1920, 1830, 1830, 90));
+            assertTrue("band " + band, 90 >= band * BarNativeScreens.LEAST_SHARE);
+        }
+    }
+
+    @Test
+    public void openedWithBydsBarHiddenOurBarFillsTheBandTheOverscanKeeps() {
+        // The emulator, reproduced: an app that hides the navigation bar itself has BYD's bar hidden by our policy, the
+        // 116 px band in force (overscan 116 at the natural bottom); the camera view comes up over it.
+        BarNativeScreens.Hold h = new BarNativeScreens.Hold();
+        BarNativeScreens.Cover c = hiddenByPolicy();
+        int[] none = new int[4];
+        int[] written = BarOverscan.withBand(none, 116, 0);
+        h.update(reasons(false, CAMERA, null), T0);
+        boolean kept = BarNativeScreens.reserved(BarOverscan.bandAtBottom(written, none, 0), 116);
+        assertTrue(kept);
+        // Before: away, the view's insets ending at y=964 above an empty band. Now: ours shown in it, 116 px from 964.
+        assertEquals(BarNativeScreens.MODE_AWAY, mode(h, c, true, T0 + OUT));
+        assertEquals(BarNativeScreens.MODE_SHOWN, BarNativeScreens.mode(h.held(), c.bydShows(T0 + OUT), kept, true));
+        int bottom = BarNativeScreens.bottomBand(BarOverscan.bandAtBottom(written, none, 0), c.bydShows(T0 + OUT), 72);
+        assertEquals(116, bottom);
+        assertEquals(116, BarNativeScreens.viewBand(BarNativeScreens.shownBand(116, bottom, 116, false), 1080, -1, 964,
+                72));
+        // No plain cover under ours (BYD's bar isn't in the band); in R, taps held off as ever.
+        assertFalse(c.wanted(true, T0 + OUT));
+        assertTrue(BarNativeScreens.swallows(BarNativeScreens.MODE_SHOWN, true));
+        assertTrue(BarNativeScreens.touchable(BarNativeScreens.MODE_SHOWN, false));
+        // Turned to 270°: the band along the left, nothing kept at the bottom and BYD's bar hidden: away, and the view
+        // reaches the bottom. Turned back: shown in the band again.
+        boolean keptUp = BarNativeScreens.reserved(BarOverscan.bandAtBottom(written, none, 3), 116);
+        assertFalse(keptUp);
+        assertEquals(BarNativeScreens.MODE_AWAY, BarNativeScreens.mode(h.held(), c.bydShows(T0 + 5_000), keptUp, true));
+        assertEquals(BarNativeScreens.MODE_SHOWN, BarNativeScreens.mode(h.held(), c.bydShows(T0 + 9_000), kept, true));
+        // Upright when the band was written (the owner's portrait photo: overscan on the natural right at 270°): kept.
+        int[] upright = BarOverscan.withBand(none, 104, 3);
+        assertTrue(BarNativeScreens.reserved(BarOverscan.bandAtBottom(upright, none, 3), 104));
+        // BYD shows its bar over the view anyway, laid out above our band (the owner's landscape photo): read shown, a
+        // whole bar above ours, it is covered whole, so the view meets one bar of ours, nothing empty under it.
+        assertEquals(104 + 90, BarNativeScreens.viewBand(BarNativeScreens.shownBand(104, 104, 104, false), 1080,
+                1080 - 104 - 90, 1080 - 104 - 90, 90));
     }
 
     @Test

@@ -513,6 +513,8 @@ class RoadSenseController @JvmOverloads constructor(
         if (started) return
         started = true
         store.init()
+        // A replaced store lost its downloaded crowd hazards; empty cursors fetch them again.
+        if (store.takeFileReplaced()) tileCursor.clear()
         store.start()
         // groundTruth is deliberately NOT init()ed here: it opens lazily on the first
         // label write (see GroundTruthStore.record). Labels arrive at most a few times

@@ -108,7 +108,11 @@ public class BarHostBydWritesContractTest {
                 "if (!want && parkKept()) {", "parked = true;", "cancelPark();", "applyByd(why);",
                 "updateCover();", "publishAndSend();");
         assertOrdered(body(src, "private boolean parkKept() {"), "if (byd == null || !byd.parked) return false;",
-                "if (bydDefer.held()) return true;", "byd.bandInForce == marginFor(apps.foreground)", "parkWanted()");
+                "if (bydDefer.held()) return true;", "byd.bandInForce == parkBand(apps.foreground)", "parkWanted()");
+        // (projbands: the park band is the margin for every app but a receiver whose strips are known, whose margin is
+        // nothing until BYD's bar is parked in its strip)
+        assertOrdered(body(src, "private int parkBand(@Nullable String pkg) {"),
+                "if (strip > 0) return ProjectionApps.receiverParkBand(strip, bydNavPx());", "return marginFor(pkg);");
         // While it covers, the band window keeps the band's frame instead of shrinking to the edge strip.
         assertTrue(body(src, "private void layoutBar() {")
                 .contains("boolean edge = autoHidden && !revealed && !coverOn && !nativeHold.held();"));

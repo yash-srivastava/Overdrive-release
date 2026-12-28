@@ -46,9 +46,13 @@ import java.util.concurrent.Executors;
  * read every couple of seconds, off this worker, only while a launcher's Connections dropdown is open
  * ({@link WidgetsContract#INTEREST_CONNECTIONS}, lv2-conn). Car values (contract 8): the readings only core has of
  * the keys the Homes' Car value tiles show ({@link CarValues}), read once each, sent as changes; nothing while none
- * are asked. Car controls run through their automation actions ({@link CarControlRunner}) on the action thread. Widget
+ * are asked. Car controls run through their automation actions ({@link CarControlRunner}) on the action thread. The car's
+ * audio sources (audiosrc) come from core's one audio-source model ({@link AudioSection}), which follows the car only
+ * while a launcher shows a Music card ({@link WidgetsContract#INTEREST_AUDIO}). Widget
  * Builder docs: an index and one doc per call, so no transaction grows large; a change of the store's version or of the
- * app's language is announced.
+ * app's language is announced. updnotice: the newer OverDrive release core offers the home's update notice, with its
+ * install's progress ({@link UpdateControls}), is read again at once when either changes; its install runs on its own
+ * thread ("RailsWidgetsUpdate"), as its start waits for the release check.
  *
  * <p>Attaching also makes sure the launcher's media listener is allowed: core runs {@code cmd notification
  * allow_listener} as the shell once, and journals it under the scratch root.
@@ -67,6 +71,8 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
     private static final long DEPART_MS = 60_000L;
     private static final long BOOKINGS_MS = 15 * 60_000L;
     private static final long RANGE_MS = 60_000L;
+    /** The learned range again while it can't be told yet after a start. */
+    private static final long RANGE_RETRY_MS = 3_000L;
     /** lv2-units: the display units (in RANGE), so a change in OverDrive's settings shows at once. */
     private static final long UNITS_MS = 2_000L;
     private static final long PLACES_MS = 60_000L;
@@ -90,6 +96,7 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
             WidgetsHost h = new WidgetsHost();
             h.begin();
             instance = h;
+            com.overdrive.app.updater.UpdateNotice.setListener(h::updateChanged); // updnotice
             RailsExtensions.register(WidgetsContract.EXTENSION, h);
             logger.info("Widgets extension up");
         } catch (Throwable t) {
@@ -102,6 +109,7 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
         WidgetsHost h = instance;
         instance = null;
         if (h == null) return;
+        com.overdrive.app.updater.UpdateNotice.setListener(null); // updnotice
         try {
             RailsExtensions.unregister(WidgetsContract.EXTENSION, h);
             h.end(why);
@@ -118,6 +126,12 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
         t.setDaemon(true);
         return t;
     });
+    // updnotice: the install's start waits up to ~20 s for the release check, so never on the action thread
+    private final ExecutorService updates = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "RailsWidgetsUpdate");
+        t.setDaemon(true);
+        return t;
+    });
     private final WidgetsSources sources = new WidgetsSources(logger);
     // car values and controls (contract 8): the worker reads the values, the action thread runs the controls
     private final CarValues values = new CarValues(CarValues.DAEMON);
@@ -131,6 +145,8 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
     });
     private final RadioControls.Feed links = new RadioControls.Feed(RadioControls.NETWORK, netReads,
             () -> { if (!ended) worker.post(() -> readAll(false)); });
+    // audiosrc: the car's audio sources, from core's one model; a change is read at once (not at the next tick)
+    private final AudioSection audio = new AudioSection(com.overdrive.app.audio.source.AudioSourceHub.get(), this::audioChanged);
 
     // ── worker thread ────────────────────────────────────────────────────────────────────────────────────────────
     private final ArrayList<Client> clients = new ArrayList<>();
@@ -150,6 +166,7 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
     private int interest;
     private int signalsLogged; // lv2-widgetkeys
     private boolean powerLogged; // lv2-power
+    private boolean airVentsLogged; // climate-vents
 
     private final class Client implements IBinder.DeathRecipient {
         final IWidgetsCallback callback;
@@ -184,11 +201,13 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
         ended = true;
         worker.post(() -> {
             for (Client c : clients.toArray(new Client[0])) drop(c, "stopping");
+            audio.stop(); // audiosrc
             ticking = false;
             worker.removeCallbacksAndMessages(null);
             thread.quitSafely();
         });
         actions.shutdownNow();
+        updates.shutdownNow(); // updnotice
         netReads.shutdownNow();
         logger.info("Widgets extension stopped (" + why + ")");
     }
@@ -305,7 +324,7 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
         if (callback == null || ended) return RailsContract.STATUS_INVALID;
         if (!validAction(action, arg, text)) return RailsContract.STATUS_INVALID;
         try {
-            actions.execute(() -> runAction(callback, requestId, action, arg, text));
+            (UpdateControls.handles(action) ? updates : actions).execute(() -> runAction(callback, requestId, action, arg, text));
         } catch (RuntimeException rejected) {
             return RailsContract.STATUS_UNAVAILABLE;
         }
@@ -390,6 +409,14 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
             logger.info("Widgets: the home shows the car's power: the rails read it live while the car is on");
         }
         com.overdrive.app.rails.host.RailsHost.setPowerShown(power);
+        // climate-vents: a climate panel is open: the rails read the air vents while it is and the car is on
+        boolean vents = (i & WidgetsContract.INTEREST_AIR_VENTS) != 0;
+        if (vents && !airVentsLogged) {
+            airVentsLogged = true;
+            logger.info("Widgets: a climate panel shows the air vents: the rails read them while it is open and the car is on");
+        }
+        com.overdrive.app.rails.host.RailsHost.setAirVentsShown(vents);
+        audio.interest(i); // audiosrc: the hub follows the car while a Music card is in sight
         interest = i;
     }
 
@@ -453,6 +480,8 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
             // lv2-widgetkeys: the scripted car's pedals, terrain and hazards, for the groups asked (fill emptied the rest)
             int signals = interest & WidgetsContract.INTEREST_SIGNALS;
             if (signals != 0) debug.signals(scratch, signals, now);
+            audio.fill(scratch); // audiosrc: the head unit's own audio, not the scripted car's
+            UpdateControls.fill(UpdateControls.DAEMON, scratch); // updnotice: core's own offer, not the scripted car's
         } else {
             boolean charging = (interest & WidgetsContract.INTEREST_CHARGING) != 0;
             if (all || due(now, tripAt, TRIP_MS)) { tripAt = now; sources.trip(scratch); }
@@ -463,7 +492,10 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
                 if (cloud) bookingsAt = now;
                 sources.depart(scratch, cloud, wall);
             }
-            if (all || due(now, rangeAt, RANGE_MS)) { rangeAt = now; unitsAt = now; sources.range(scratch); }
+            if (all || due(now, rangeAt, RANGE_MS)) {
+                unitsAt = now;
+                rangeAt = sources.range(scratch) ? now : now - RANGE_MS + RANGE_RETRY_MS;
+            }
             if (due(now, unitsAt, UNITS_MS)) { unitsAt = now; sources.units(scratch); } // lv2-units
             if (all || due(now, placesAt, PLACES_MS)) { placesAt = now; sources.places(scratch); }
             if (all || due(now, shortcutsAt, SHORTCUTS_MS)) { shortcutsAt = now; sources.shortcuts(scratch); }
@@ -483,6 +515,8 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
             // a widget on screen reads them; once more to empty them when that stops; otherwise nothing at all
             int signals = interest & WidgetsContract.INTEREST_SIGNALS;
             if (signals != 0 || scratch.signalCount != 0) sources.signals(scratch, signals);
+            audio.fill(scratch); // audiosrc: what the hub decided last, while a Music card is in sight
+            UpdateControls.fill(UpdateControls.DAEMON, scratch); // updnotice: a field read while nothing is offered
         }
         // car values go as changes, below, never by comparing whole sections
         int mask = (primed ? scratch.differingSections(sent) : WidgetsState.SECTIONS_ALL) & ~WidgetsState.SECTION_VALUES;
@@ -500,6 +534,17 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
         sent.atMs = wall;
         sent.changed = mask;
         for (Client c : clients.toArray(new Client[0])) send(c, sent);
+    }
+
+    /** audiosrc, the hub's thread: its state changed while a launcher asks for it: the feed reads it now. */
+    private void audioChanged() {
+        if (!ended) worker.post(() -> { if (primed) readAll(false); });
+    }
+
+    /** updnotice, any thread: the update offer or its install's progress changed: the feed reads it now. */
+    private void updateChanged() {
+        Handler w = worker;
+        if (!ended && w != null) w.post(() -> { if (primed) readAll(false); });
     }
 
     private void sendFull(Client c) {
@@ -576,6 +621,10 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
                 return RecordingControls.valid(action, arg, text);
             case WidgetsContract.ACTION_RADIO: // lv2-conn
                 return RadioControls.valid(action, arg, text);
+            case WidgetsContract.ACTION_AUDIO_SOURCE: // audiosrc
+                return AudioSection.valid(action, arg, text);
+            case WidgetsContract.ACTION_UPDATE: // updnotice
+                return UpdateControls.valid(action, arg, text);
             default:
                 return false;
         }
@@ -590,7 +639,13 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
         String why = "";
         try {
             DebugCarHooks debug = DebugCarHooks.get();
-            if (RecordingControls.handles(action)) {
+            if (UpdateControls.handles(action)) {
+                // updnotice: core's own update (the app's Update button's install), for real with the debug car too
+                RecordingControls.Outcome o = UpdateControls.run(UpdateControls.DAEMON, text);
+                phase = o.phase;
+                reason = o.reason;
+                why = o.why;
+            } else if (RecordingControls.handles(action)) {
                 // the floating status pill's own controls: core's settings, not a car action, so for real with the
                 // debug car too
                 RecordingControls.Outcome o = RecordingControls.run(RecordingControls.DAEMON, action, arg, text);
@@ -600,6 +655,12 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
             } else if (RadioControls.handles(action)) {
                 // lv2-conn: the head unit's radios, not the car's: switched for real with the debug car too
                 RecordingControls.Outcome o = RadioControls.run(RadioControls.DAEMON, action, arg, text);
+                phase = o.phase;
+                reason = o.reason;
+                why = o.why;
+            } else if (AudioSection.handles(action)) {
+                // audiosrc: the head unit's audio source, through core's one model: for real with the debug car too
+                RecordingControls.Outcome o = audio.run(text, arg);
                 phase = o.phase;
                 reason = o.reason;
                 why = o.why;

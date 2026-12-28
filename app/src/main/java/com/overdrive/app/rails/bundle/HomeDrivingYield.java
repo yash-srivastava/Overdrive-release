@@ -129,6 +129,14 @@ public final class HomeDrivingYield {
             return yieldedTo != null;
         }
 
+        /**
+         * Service Mode: a hidden visit ended out of P with the launcher made the home again while {@code stockPkg} (the
+         * head unit's home the visit brought forward) is on screen. P then brings the launcher back as after a yield.
+         */
+        void handedBack(@Nullable String stockPkg) {
+            if (stockPkg != null) yieldedTo = stockPkg;
+        }
+
         /** Whether apps are covered now: a head unit with the block screen, out of P ({@code gear} -1: unknown yet). */
         static boolean blocksApps(@Nullable Boolean hasBlockingScreen, int gear, int gearP) {
             return Boolean.TRUE.equals(hasBlockingScreen) && gear != -1 && gear != gearP;
@@ -198,6 +206,24 @@ public final class HomeDrivingYield {
     public static void onGear(int gear) {
         lastGear = gear;
         if (gear == GEAR_P) schedule(HomeDrivingYield::parked, PARKED_SETTLE_MS);
+    }
+
+    /**
+     * Service Mode: a hidden visit ended out of P and the launcher is the home again, with {@code stockHome} ("package/
+     * class", or a package: the head unit's home the visit brought forward) on screen. Home is pressed once P has held,
+     * if that home is still in front ({@link #parked}); out of P nothing is pressed, so the car's block screen never
+     * meets the launcher. Any thread; returns at once.
+     */
+    static void homeAtPark(@Nullable Context core, @Nullable String stockHome) {
+        Context ctx = core != null ? com.overdrive.app.util.ShellUser.context(core) : null;
+        if (ctx != null) context = ctx;
+        String pkg = Rules.packageOf(stockHome);
+        String stock = pkg != null ? pkg : stockHome;
+        schedule(() -> {
+            rules.handedBack(stock);
+            log.info("a Service Mode visit ended out of P; Home is pressed for the launcher once in P if " + stock
+                    + " is still on screen");
+        }, 0L);
     }
 
     /**

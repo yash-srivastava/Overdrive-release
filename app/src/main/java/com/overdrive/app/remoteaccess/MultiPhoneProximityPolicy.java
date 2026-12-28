@@ -199,6 +199,17 @@ public final class MultiPhoneProximityPolicy {
                 fobAway, observations, now, staleMs);
     }
 
+    /**
+     * The key half of {@code consensus(true, ...)}: what it requires besides every phone being away.
+     * A detected key vetoes unless the owner allows locking with the key inside, and a configured
+     * wait for key absence needs that absence confirmed.
+     */
+    public static boolean keysAllowAway(boolean keyDetected, boolean keyInsideConsent, boolean fobConfigured,
+            boolean waitsForKeyAbsence, boolean fobAway) {
+        if (keyDetected && !keyInsideConsent) return false;
+        return !(fobConfigured && !keyInsideConsent && waitsForKeyAbsence) || fobAway;
+    }
+
     /** Phone priority: an enabled phone whose fresh connected reading is a confirmed Near. */
     public static boolean anyConfirmedNear(List<Observation> observations, long now, long staleMs) {
         if (observations == null || now < 0 || staleMs <= 0) return false;

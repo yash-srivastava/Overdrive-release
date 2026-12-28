@@ -1,5 +1,6 @@
 package com.overdrive.app.camera;
 
+import com.overdrive.app.diagnostics.PipelineStats;
 import android.graphics.ImageFormat;
 import android.graphics.SurfaceTexture;
 import android.hardware.HardwareBuffer;
@@ -549,13 +550,20 @@ public class PanoramicCameraGpu {
     private volatile com.overdrive.app.streaming.GpuStreamScaler bsStreamScaler;
     private volatile HardwareEventRecorderGpu bsStreamEncoder;
     private volatile boolean bsLayerVisible = false;
+    // The rear view in reverse (camera.rearview, #2204): its own scaler and layer, drawn only while it shows. The
+    // counters say whether its picture moves; the GL thread alone writes them.
+    private volatile com.overdrive.app.streaming.GpuStreamScaler rearViewScaler;
+    private volatile boolean rearViewVisible = false;
+    private volatile long rearViewFrames = 0L;
+    private volatile long rearViewFrameAt = 0L;   // uptimeMillis
     // BS render diagnostics (throttled): counts PASS-1C drawFrame calls + records why
     // it was skipped, so a "card composites but stays BLACK" report can be triaged from
     // the log (is drawFrame even running? is the texture valid?) instead of guessing.
     private long bsDiagFrames = 0L;
     private long bsDiagLastLogMs = 0L;
-    private long bsDiagSkipScaler = 0L;   // skipped: scaler null
-    private long bsDiagSkipHidden = 0L;   // skipped: bsLayerVisible false
+    private long bsDiagSkipScaler = 0L;   // visible, scaler null
+    private long bsDiagSkipHidden = 0L;   // bsLayerVisible false
+    private long bsDiagSkipUnbound = 0L;  // visible, frame not GPU-bound
     private GpuDownscaler downscaler;
     /** Lazy-allocated full-resolution sampler for the camera-mapping dialog.
      *  Lives on the GL handler; allocates GL resources on first use. */
@@ -1116,6 +1124,9 @@ public class PanoramicCameraGpu {
     public boolean isDiLink5IdleSourceUnavailable() {
         return USE_DILINK5_QCARCAM_PATH && (diLink5IdleSourceReleased || diLink5IdleResumePending);
     }
+
+    /** This instance's DiLink 5 QCarCam path, fixed at construction (its samplers count as idle-source demand). */
+    public boolean isDiLink5QCarCamPath() { return USE_DILINK5_QCARCAM_PATH; }
 
     /**
      * A preview sample reopens an idle-released DI5 source and waits briefly for its first frame.
@@ -6333,6 +6344,7 @@ public class PanoramicCameraGpu {
      */
     private void onHalImageAvailable(ImageReader r) {
         irFireCount++;
+        PipelineStats.count(PipelineStats.CALLBACK);
         synchronized (frameSync) {
             imagePending = true;
             frameSync.notify();
@@ -6427,10 +6439,12 @@ public class PanoramicCameraGpu {
             image = reader.acquireLatestImage();
             if (image == null) {
                 irAcquireNullCount++;
+                PipelineStats.count(PipelineStats.EMPTY);
                 return false;
             }
             irAcquireOkCount++;
             final long pickupNs = System.nanoTime();
+            PipelineStats.count(PipelineStats.ACQUIRED);
             if (cpuFrameReaderActive) cpuReaderFramesSeen = true;
             // SOTA cross-vehicle sanity: log once per session if HAL-emitted
             // dims differ from the configured strip. Mosaic offsets, foveated
@@ -6463,6 +6477,7 @@ public class PanoramicCameraGpu {
             if (captureClockEligible && EVEN_CADENCE && OPT_HAL_TARGET) checkHalRate(frameNs);
             if (EVEN_CADENCE && OPT_HAL_TARGET) maybeReapplyHalFps();
             if (EVEN_CADENCE && captureClockEligible && evenCadenceNow() && !cadenceGate.admit(frameNs, targetFps)) {
+                PipelineStats.count(PipelineStats.SKIPPED);
                 return false;  // not due: straight back to the HAL (closed below)
             }
             if (gpuBindOptional && !gpuSkipBroken && !gpuFrameWanted() && keepFrameUnbound(image)) {
@@ -6476,6 +6491,7 @@ public class PanoramicCameraGpu {
             if (hwBuffer == null) {
                 logger.warn("Image.getHardwareBuffer() returned null — dropping frame");
                 irBindFailCount++;
+                PipelineStats.count(PipelineStats.BIND_FAILED);
                 return false;
             }
             // Crash-fix: hold cameraTextureLock across the rebind + prev-buffer
@@ -6496,6 +6512,7 @@ public class PanoramicCameraGpu {
                 if (!bound) {
                     logger.warn("bindHardwareBufferToTexture failed — dropping frame");
                     irBindFailCount++;
+                    PipelineStats.count(PipelineStats.BIND_FAILED);
                     return false;
                 }
                 cameraTextureDetached = false;
@@ -6507,6 +6524,7 @@ public class PanoramicCameraGpu {
                 currentBoundHwBuffer = hwBuffer;
             }
             final long bindNs = System.nanoTime() - bindStartNs;
+            PipelineStats.timing(PipelineStats.BIND, bindNs);
             if (bindNs > stageWorstBindNs) stageWorstBindNs = bindNs;
             if (gpuBindOptional) {
                 stageWindowGpuBinds++;
@@ -6525,6 +6543,7 @@ public class PanoramicCameraGpu {
         } catch (Throwable t) {
             logger.warn("consumeLatestImageAndBind error: " + t.getMessage());
             irBindFailCount++;
+            PipelineStats.count(PipelineStats.BIND_FAILED);
             return false;
         } finally {
             // Only close locally if we did NOT transfer ownership to the
@@ -7172,6 +7191,7 @@ public class PanoramicCameraGpu {
             ptsDomain = PTS_DOMAIN_NANO;
         }
         long candidate = captureClock.frameTimeNs(raw, pickupNs);
+        if (candidate == pickupNs) PipelineStats.count(PipelineStats.CLOCK_FALLBACK);
         long lagNs = pickupNs - candidate;
         if (lagNs > stageWorstLagNs) stageWorstLagNs = lagNs;
         int state = captureClock.state();
@@ -7207,6 +7227,7 @@ public class PanoramicCameraGpu {
         if (rec != null && !rec.isCpuEngine() && (recorderLaneEnabled || rec.isRecording())) return true;
         if (streamScaler != null && streamEncoder != null && streamClientProbe.getAsBoolean()) return true;
         if (bsStreamScaler != null && bsLayerVisible) return true;
+        if (rearViewScaler != null && rearViewVisible) return true;
         SurveillanceEngineGpu s = sentry;
         if (aiLaneGl != null || (s != null && s.isActive() && !s.isContinuousMode())) return true;
         return android.os.SystemClock.uptimeMillis() < gpuFrameDemandUntilMs;
@@ -8304,7 +8325,8 @@ public class PanoramicCameraGpu {
             // the turn trigger sets bsLayerVisible=true picks up rendering (~66ms
             // worst-case latency, imperceptible).
             com.overdrive.app.streaming.GpuStreamScaler localBsScaler = bsStreamScaler;
-            if (localBsScaler != null && bsLayerVisible && frameGpuBound) {
+            boolean localBsVisible = bsLayerVisible;
+            if (localBsScaler != null && localBsVisible && frameGpuBound) {
                 if (USE_SURFACE_TEXTURE_CONSUMER && localBsScaler == bsStreamScaler) {
                     localBsScaler.setTextureMatrix(currentTexMatrix);
                 }
@@ -8313,10 +8335,24 @@ public class PanoramicCameraGpu {
                 // Native path: drawFrame's swapBuffers presented straight to the
                 // SurfaceControl layer — no encoder to drain. (The old
                 // localBsEncoder.drainEncoder() here was a no-op; removed.)
+            } else if (!localBsVisible) {
+                bsDiagSkipHidden++;
             } else if (localBsScaler == null) {
                 bsDiagSkipScaler++;
             } else {
-                bsDiagSkipHidden++;
+                bsDiagSkipUnbound++;
+            }
+            // PASS 1D: the rear view in reverse. As 1C: samples the same texture, straight to its own SurfaceControl
+            // layer, no encoder, and nothing is drawn while it's hidden. A frame counts when it could be shown.
+            com.overdrive.app.streaming.GpuStreamScaler localRearView = rearViewScaler;
+            boolean localRearVisible = rearViewVisible;
+            if (localRearView != null && (frameGpuBound || !localRearVisible)) {
+                if (localRearVisible) {
+                    if (USE_SURFACE_TEXTURE_CONSUMER) localRearView.setTextureMatrix(currentTexMatrix);
+                    localRearView.drawFrame(cameraTextureId);
+                }
+                rearViewFrames = rearViewFrames + 1L;
+                rearViewFrameAt = android.os.SystemClock.uptimeMillis();
             }
             // Throttled BS render diagnostic (~5s). Logs whether PASS 1C is actually
             // drawing the BS lane and, when not, WHY — so "card shows but black" is
@@ -8327,23 +8363,26 @@ public class PanoramicCameraGpu {
             {
                 long nowDiagMs = android.os.SystemClock.elapsedRealtime();
                 if (nowDiagMs - bsDiagLastLogMs >= 5000L
-                        && (bsDiagFrames > 0 || bsDiagSkipScaler > 0 || bsDiagSkipHidden > 0)) {
+                        && (bsDiagFrames > 0 || bsDiagSkipScaler > 0
+                            || bsDiagSkipHidden > 0 || bsDiagSkipUnbound > 0)) {
                     boolean odReady = false;
                     try { odReady = com.overdrive.app.od.Od.INSTANCE.isReady(); } catch (Throwable ignored) {}
                     String bsDiag = "BS render diag: drawn=" + bsDiagFrames
                             + " skipNoScaler=" + bsDiagSkipScaler
                             + " skipHidden=" + bsDiagSkipHidden
+                            + " skipUnbound=" + bsDiagSkipUnbound
                             + " camTex=" + cameraTextureId
                             + " bsVisible=" + bsLayerVisible
                             + " odReady=" + odReady;
-                    // Healthy windows are DEBUG; any black-card cause above stays INFO.
-                    if (bsDiagSkipScaler == 0 && cameraTextureId != 0 && odReady) {
-                        logger.debug(bsDiag);
-                    } else {
+                    // Idle windows are normal; keep visible-lane faults at INFO.
+                    if (hasVisibleBsRenderFault(bsDiagFrames, bsDiagSkipScaler,
+                            bsDiagSkipUnbound, cameraTextureId, odReady)) {
                         logger.info(bsDiag);
+                    } else {
+                        logger.debug(bsDiag);
                     }
                     bsDiagLastLogMs = nowDiagMs;
-                    bsDiagFrames = 0; bsDiagSkipScaler = 0; bsDiagSkipHidden = 0;
+                    bsDiagFrames = 0; bsDiagSkipScaler = 0; bsDiagSkipHidden = 0; bsDiagSkipUnbound = 0;
                 }
             }
 
@@ -12025,8 +12064,26 @@ public class PanoramicCameraGpu {
         this.bsStreamEncoder = null;
     }
 
+    static boolean hasVisibleBsRenderFault(long drawn, long missingScaler, long unbound,
+                                           int textureId, boolean odReady) {
+        return missingScaler > 0 || unbound > 0
+                || (drawn > 0 && (textureId == 0 || !odReady));
+    }
+
     /** @return the live blind-spot scaler, or null if the BS lane isn't active. */
     public com.overdrive.app.streaming.GpuStreamScaler getBsStreamScaler() { return bsStreamScaler; }
+
+    /** The rear view in reverse: what draws it (initialised on the GL thread already), or null to stop drawing it. */
+    public void setRearViewScaler(com.overdrive.app.streaming.GpuStreamScaler scaler) { this.rearViewScaler = scaler; }
+
+    /** The rear view in reverse is on the screen, so each frame is drawn into it. */
+    public void setRearViewVisible(boolean visible) { this.rearViewVisible = visible; }
+
+    /** Camera frames that could be shown in the rear view since it was set up. */
+    public long getRearViewFrames() { return rearViewFrames; }
+
+    /** When the last of {@link #getRearViewFrames} came (uptime ms). */
+    public long getRearViewFrameAt() { return rearViewFrameAt; }
 
     /** Called by GpuSurveillancePipeline when the blind-spot SurfaceControl layer
      *  transitions between shown (turn active / debug-preview) and hidden. PASS 1C
@@ -12301,7 +12358,9 @@ public class PanoramicCameraGpu {
             // Record exactly what was sent, so the per-frame catch-up compares against the real ask.
             int hal = halFpsFor(fps);
             AvmCameraHelper.setCameraFps(owner.camera, hal);
-            halFpsAsked = hal;
+            synchronized (legacyFpsLock) {
+                if (owner == legacyFpsOwner && owner.camera == cameraObj) halFpsAsked = hal;
+            }
         } catch (Throwable t) {
             if (opening) throw t;
             logger.warn("Live setCameraFps failed: " + t.getMessage());

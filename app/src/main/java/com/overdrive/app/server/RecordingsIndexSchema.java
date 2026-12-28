@@ -57,17 +57,25 @@ final class RecordingsIndexSchema {
             createIndexes(statement);
             // Keep watched state separate from the derived recording rows:
             // MERGE/upsert of a sidecar must not reset the watched flag.
-            statement.execute("CREATE TABLE IF NOT EXISTS recordings_watched ("
-                    + "recording_id VARCHAR(64) PRIMARY KEY, "
-                    + "size_bytes BIGINT NOT NULL, "
-                    + "mp4_mtime BIGINT NOT NULL, "
-                    + "watched_at BIGINT NOT NULL)");
+            ensureWatchedTable(statement);
             statement.execute("UPDATE recordings SET type = 'replay'"
                     + " WHERE type <> 'replay'"
                     + " AND filename LIKE 'replay\\_%' ESCAPE '\\'");
             statement.execute("MERGE INTO recordings_meta KEY(meta_key) VALUES"
                     + "('schema_version', '" + VERSION + "')");
         }
+    }
+
+    static void ensureWatchedTable(Statement statement) throws java.sql.SQLException {
+        statement.execute("CREATE TABLE IF NOT EXISTS recordings_watched ("
+                + "recording_id VARCHAR(64) PRIMARY KEY, "
+                + "size_bytes BIGINT NOT NULL, "
+                + "mp4_mtime BIGINT NOT NULL, "
+                + "watched_at BIGINT NOT NULL)");
+        statement.execute("CREATE INDEX IF NOT EXISTS idx_watched_at"
+                + " ON recordings_watched(watched_at)");
+        statement.execute("CREATE TABLE IF NOT EXISTS recordings_watch_sync ("
+                + "id INT PRIMARY KEY, watched_at BIGINT NOT NULL)");
     }
 
     /**

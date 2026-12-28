@@ -59,6 +59,7 @@ object DaemonHttpClient {
         conn.connectTimeout = connectTimeoutMs
         conn.readTimeout = readTimeoutMs
 
+        com.overdrive.app.diagnostics.DebugTrace.loopback()?.let { conn.setRequestProperty("X-OD-Trace", it) }
         attachAuth(conn)
         return conn
     }
