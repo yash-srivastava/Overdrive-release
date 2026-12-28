@@ -6141,7 +6141,8 @@ public class StorageManager {
             f.retestAtMs = now + delayMs;
         }
         logWarn(card + " still refuses writes (" + f.testDir + writeTestReason(failure[0])
-            + "); next re-test in " + delayMs / 1000 + " s");
+            + "); next re-test in " + delayMs / 1000 + " s"
+            + (ioBefore == null ? "" : readerActivity(ioBefore, sdIoCounters(sdRow[0]))));
         if (conclusive && ioBefore != null && probeSdStuck(f, sdRow[0], ioBefore)) return;  // a remount can't help
         // Alert only once a re-test confirms it, so a one-off glitch stays silent.
         if (alert) notifyWriteFault(type, f);
@@ -6153,6 +6154,11 @@ public class StorageManager {
         if (!isIoClassWriteFailure(f.reason)) return false;
         if (isSdStillStuck(sdIoCounters(volumeId))) {
             reattachReader();
+            return true;
+        }
+        long[] after = sdIoCounters(volumeId);
+        if (refusedWithoutReader(f.reason, before, after)) {
+            markSdStuck(volumeId, after, "a write failed with an I/O error, but the card reader was never asked");
             return true;
         }
         if (checkSdStuck(volumeId, before)) return true;
@@ -6168,13 +6174,16 @@ public class StorageManager {
     private boolean checkSdStuck(String volumeId, long[] before) {
         long[] after = sdIoCounters(volumeId);
         if (!failedBeforeReader(before, after)) return false;
+        markSdStuck(volumeId, after, (after[0] - before[0]) + " I/Os ended without a request to the card reader");
+        return true;
+    }
+
+    private void markSdStuck(String volumeId, long[] after, String why) {
         if (sdStuckAtRequests == -1) sdStuckTold = false;
         sdStuckVolumeId = volumeId;
         sdStuckAtRequests = after[1];
-        logWarn("SD volume " + volumeId + " is stuck: " + (after[0] - before[0])
-            + " I/Os ended without a request to the card reader — not remounting it");
+        logWarn("SD volume " + volumeId + " is stuck: " + why + " — not remounting it");
         reattachReader();
-        return true;
     }
 
     /** Has a stuck card's reader detected again, off-thread. The driver hears of the outage only when that fails. */
@@ -6398,6 +6407,22 @@ public class StorageManager {
     static boolean failedBeforeReader(long[] before, long[] after) {
         return before != null && after != null
                 && after[0] - before[0] >= 2 && after[1] == before[1] && after[2] == before[2];
+    }
+
+    /**
+     * An access ended in {@code error}, an I/O error, while the device neither got nor answered a request. On a stuck card
+     * exFAT refuses everything by itself, so not even an I/O is counted.
+     */
+    static boolean refusedWithoutReader(String error, long[] before, long[] after) {
+        return error != null && error.contains("EIO") && before != null && after != null
+                && after[1] == before[1] && after[2] == before[2];
+    }
+
+    /** For the log: what reached the reader since {@code before}. */
+    private static String readerActivity(long[] before, long[] after) {
+        if (after == null) return "; reader counters gone";
+        return "; card reader: " + (after[1] - before[1]) + " requests, " + (after[2] - before[2]) + " answers, "
+            + (after[0] - before[0]) + " I/Os ended (" + after[1] + " requests in all)";
     }
 
     /** Clears type's latch iff it is still {@code f}; a passed re-test arms flap detection. */

@@ -61,6 +61,23 @@ public class SdStuckCardTest {
         assertFalse(StorageManager.failedBeforeReader(before, new long[]{100, 115, 115}));  // no I/O at all
     }
 
+    /** exFAT on a stuck card: every open fails at once and no I/O is counted at all. */
+    @Test
+    public void anIoErrorTheReaderNeverSawIsStuck() {
+        long[] before = {8729, 7556, 7555};
+        String eio = "open failed: EIO (I/O error)";
+        assertFalse(StorageManager.failedBeforeReader(before, new long[]{8729, 7556, 7555}));
+        assertTrue(StorageManager.refusedWithoutReader(eio, before, new long[]{8729, 7556, 7555}));
+        assertFalse(StorageManager.refusedWithoutReader(eio, before, new long[]{8730, 7557, 7556}));  // the reader failed it
+        assertFalse(StorageManager.refusedWithoutReader(eio, before, new long[]{8729, 7557, 7555}));  // still waiting for it
+        assertFalse(StorageManager.refusedWithoutReader(eio, before, null));
+        assertFalse(StorageManager.refusedWithoutReader(eio, null, before));
+        // Read-only or no answer in time: the card may still be readable, or just slow.
+        assertFalse(StorageManager.refusedWithoutReader("open failed: EROFS (Read-only file system)", before, before));
+        assertFalse(StorageManager.refusedWithoutReader("no answer within 3 s", before, before));
+        assertFalse(StorageManager.refusedWithoutReader(null, before, before));
+    }
+
     @Test
     public void unknownCountersNeverMeanStuck() throws Exception {
         long[] io = {100, 115, 115};
