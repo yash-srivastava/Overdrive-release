@@ -1649,9 +1649,9 @@ BYD.recording = {
     // surveillance flow toggles. Both pages share the advanced custom
     // Nominatim URL field; whichever page writes last wins.
     //
-    // Toggling at any time is safe — the recorder reads the config on
-    // every captureStartLocationSnapshot() call, so a flip mid-recording
-    // takes effect at the next rotation/start.
+    // Toggling at any time is safe — the recorder reads both per-flow
+    // preferences on every captureStartLocationSnapshot() call, so a flip
+    // mid-recording takes effect at the next rotation/start.
 
     async loadGeocoding() {
         if (this._geocodingWritesPending > 0) return false;
@@ -1665,9 +1665,11 @@ BYD.recording = {
             const recCfg = data.recording || {};
             const advCfg = data.advanced || {};
             const swEnabled = document.getElementById('geocodingEnabled');
+            const swEmbedLocation = document.getElementById('geocodingEmbedLocation');
             const swOnline = document.getElementById('geocodingOnline');
             const inputUrl = document.getElementById('geocodingCustomUrl');
             if (swEnabled) swEnabled.checked = !!recCfg.enabled;
+            if (swEmbedLocation) swEmbedLocation.checked = !!recCfg.embedLocation;
             if (swOnline) {
                 swOnline.checked = !!recCfg.allowOnline;
                 swOnline.disabled = !recCfg.enabled;
@@ -1735,6 +1737,26 @@ BYD.recording = {
             sw.disabled = false;
             if (swOnline) swOnline.disabled = !sw.checked;
             if (inputUrl) inputUrl.disabled = !sw.checked;
+        }
+    },
+
+    async toggleGeocodingEmbedLocation() {
+        const sw = document.getElementById('geocodingEmbedLocation');
+        if (!sw || !this._hydrated || sw.disabled) return;
+        const embedLocation = sw.checked;
+        sw.disabled = true;
+        try {
+            const result = await this._postGeocoding({ recording: { embedLocation } });
+            if (result && result.recording) {
+                sw.checked = !!result.recording.embedLocation;
+            } else {
+                sw.checked = !embedLocation;
+                if (BYD.utils && BYD.utils.toast) {
+                    BYD.utils.toast(BYD.i18n.t('recording.geocoding_update_failed'), 'error');
+                }
+            }
+        } finally {
+            sw.disabled = false;
         }
     },
 

@@ -2643,7 +2643,8 @@ public class QualitySettingsApiHandler {
 
     /**
      * GET /api/settings/geocoding — return the full geocoding schema:
-     * {@code { recording:{enabled,allowOnline}, surveillance:{enabled,allowOnline},
+     * {@code { recording:{enabled,allowOnline,embedLocation},
+     * surveillance:{enabled,allowOnline,embedLocation},
      * advanced:{customNominatimBase} } }.
      *
      * <p>The persisted {@code nominatimCooldownUntilMs} is intentionally
@@ -2663,11 +2664,13 @@ public class QualitySettingsApiHandler {
         JSONObject recOut = new JSONObject();
         recOut.put("enabled", rec != null && rec.optBoolean("enabled", false));
         recOut.put("allowOnline", rec != null && rec.optBoolean("allowOnline", false));
+        recOut.put("embedLocation", rec != null && rec.optBoolean("embedLocation", false));
         response.put("recording", recOut);
 
         JSONObject surOut = new JSONObject();
         surOut.put("enabled", sur != null && sur.optBoolean("enabled", false));
         surOut.put("allowOnline", sur != null && sur.optBoolean("allowOnline", false));
+        surOut.put("embedLocation", sur != null && sur.optBoolean("embedLocation", false));
         response.put("surveillance", surOut);
 
         response.put("parking", parkingGeocodingView(geo));
@@ -2709,8 +2712,8 @@ public class QualitySettingsApiHandler {
     /**
      * POST /api/settings/geocoding — accept a partial delta. Body:
      * <pre>{
-     *   recording?: { enabled?: bool, allowOnline?: bool },
-     *   surveillance?: { enabled?: bool, allowOnline?: bool },
+     *   recording?: { enabled?: bool, allowOnline?: bool, embedLocation?: bool },
+     *   surveillance?: { enabled?: bool, allowOnline?: bool, embedLocation?: bool },
      *   advanced?: { customNominatimBase?: string }
      * }</pre>
      *
@@ -2770,6 +2773,10 @@ public class QualitySettingsApiHandler {
                             inRec != null && inRec.has("allowOnline")
                                     ? inRec.optBoolean("allowOnline", false)
                                     : curRec.optBoolean("allowOnline", false));
+                    outRec.put("embedLocation",
+                            inRec != null && inRec.has("embedLocation")
+                                    ? inRec.optBoolean("embedLocation", false)
+                                    : curRec.optBoolean("embedLocation", false));
                     merged.put("recording", outRec);
                 }
 
@@ -2786,6 +2793,10 @@ public class QualitySettingsApiHandler {
                             inSur != null && inSur.has("allowOnline")
                                     ? inSur.optBoolean("allowOnline", false)
                                     : curSur.optBoolean("allowOnline", false));
+                    outSur.put("embedLocation",
+                            inSur != null && inSur.has("embedLocation")
+                                    ? inSur.optBoolean("embedLocation", false)
+                                    : curSur.optBoolean("embedLocation", false));
                     merged.put("surveillance", outSur);
                 }
 
@@ -2844,9 +2855,11 @@ public class QualitySettingsApiHandler {
             JSONObject echoRec = new JSONObject();
             echoRec.put("enabled", readRec != null && readRec.optBoolean("enabled", false));
             echoRec.put("allowOnline", readRec != null && readRec.optBoolean("allowOnline", false));
+            echoRec.put("embedLocation", readRec != null && readRec.optBoolean("embedLocation", false));
             JSONObject echoSur = new JSONObject();
             echoSur.put("enabled", readSur != null && readSur.optBoolean("enabled", false));
             echoSur.put("allowOnline", readSur != null && readSur.optBoolean("allowOnline", false));
+            echoSur.put("embedLocation", readSur != null && readSur.optBoolean("embedLocation", false));
             JSONObject echoAdv = new JSONObject();
             echoAdv.put("customNominatimBase",
                     readAdv != null ? readAdv.optString("customNominatimBase", "") : "");

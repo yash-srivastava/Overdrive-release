@@ -507,7 +507,7 @@
                     </div>
                 </div>
 
-                <!-- Place Tagging (reverse geocoding) — Capture tab.
+                <!-- Place Tagging and clip metadata — Capture tab.
                      Per-flow split: this controls the "recording" flow only
                      (dashcam continuous + drive-mode + proximity guard).
                      Surveillance.html exposes the matching surveillance
@@ -548,13 +548,25 @@
                                 </label>
                             </div>
                         </div>
-                        <div class="setting-row rec-sub-row" style="border-bottom:none;">
+                        <div class="setting-row rec-sub-row">
                             <div class="setting-info" style="flex:1 1 auto;">
                                 <div class="setting-name" data-i18n="recording.geocoding_custom_url_name">Custom Nominatim URL</div>
                                 <div class="setting-desc" data-i18n="recording.geocoding_custom_url_desc">Optional. Point to a self-hosted instance to skip the public OSM endpoint entirely. Shared with Sentry.</div>
                             </div>
                             <div class="setting-control">
                                 <input type="url" id="geocodingCustomUrl" class="text-input" inputmode="url" placeholder="https://nominatim.example.com" disabled onchange="RecSettings.saveGeocodingCustomUrl()" />
+                            </div>
+                        </div>
+                        <div class="setting-row" style="border-bottom:none;">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="recording.geocoding_embed_location_name">Save the GPS position in the video file</div>
+                                <div class="setting-desc" data-i18n="recording.geocoding_embed_location_desc">Writes where each recording starts into the video itself, so photo and map apps can show it. Anyone you send the video to can see it too. Off by default.</div>
+                            </div>
+                            <div class="setting-control">
+                                <label class="toggle-switch">
+                                    <input type="checkbox" id="geocodingEmbedLocation" onchange="RecSettings.toggleGeocodingEmbedLocation()">
+                                    <span class="toggle-slider"></span>
+                                </label>
                             </div>
                         </div>
                     </div>
@@ -1096,7 +1108,7 @@
     <script src="../shared/settings-hydration.js?v=1"></script>
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/oem-dashcam-settings.js?v=3"></script>
-    <script src="../shared/recording.js?v=codecavailability5-cdrstorage2-configread1-oemshared1-dvrfps1-reverse1-fpsnote1-fpsunit1-recsize1-engine1-listadv1-parkhold1-byddash1-carpower1-simple1"></script>
+    <script src="../shared/recording.js?v=codecavailability5-cdrstorage2-configread1-oemshared1-dvrfps1-reverse1-fpsnote1-fpsunit1-recsize1-engine1-listadv1-parkhold1-byddash1-carpower1-simple1-clipmeta1"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');
