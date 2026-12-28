@@ -194,6 +194,41 @@ public class GenAiVoiceWebSocketTest {
                 "geminiSetup(modelThisAttempt,instructions,farField,searchThisAttempt,searchFunctionThisAttempt,config.realtimeVoiceOrDefault())"));
     }
 
+    @Test
+    public void onlyCarCommandsWithIdsRunSeveralInOneTurn() throws Exception {
+        assertFalse("one call keeps its own path", GenAiVoiceWebSocket.severalCommands(calls(1)));
+        assertTrue(GenAiVoiceWebSocket.severalCommands(calls(2)));
+        assertTrue(GenAiVoiceWebSocket.severalCommands(calls(GenAiVoiceWebSocket.MAX_COMMANDS_PER_TURN)));
+        assertFalse(GenAiVoiceWebSocket.severalCommands(calls(GenAiVoiceWebSocket.MAX_COMMANDS_PER_TURN + 1)));
+        assertFalse("another tool among them", GenAiVoiceWebSocket.severalCommands(
+                calls(2).put(new JSONObject().put("name", "search_web").put("id", "s"))));
+        assertFalse("a call without an id cannot be answered", GenAiVoiceWebSocket.severalCommands(
+                calls(1).put(new JSONObject().put("name", "run_overdrive_command"))));
+        assertFalse(GenAiVoiceWebSocket.severalCommands(calls(1).put(JSONObject.NULL)));
+    }
+
+    @Test
+    public void severalCommandsRunOnlyHandsFreeAndNeverInABriefing() throws Exception {
+        String source = readProjectFile(
+                "src/main/java/com/overdrive/app/server/GenAiVoiceWebSocket.java");
+        int handler = source.indexOf("private boolean handleGeminiToolCalls(");
+        int several = source.indexOf(
+                "if (farField && briefing == null && severalCommands(calls))", handler);
+        assertTrue(handler >= 0 && several > handler);
+        assertTrue("ahead of the one-tool-at-a-time answers",
+                several < source.indexOf("Request one tool at a time.", handler));
+        assertTrue("one thread keeps the driver's order", source.contains(
+                "private final ExecutorService commands = Executors.newSingleThreadExecutor("));
+    }
+
+    private static JSONArray calls(int count) throws Exception {
+        JSONArray calls = new JSONArray();
+        for (int i = 0; i < count; i++) {
+            calls.put(new JSONObject().put("name", "run_overdrive_command").put("id", "c" + i));
+        }
+        return calls;
+    }
+
     private static String readProjectFile(String relativePath) throws Exception {
         Path current = Paths.get("").toAbsolutePath();
         Path direct = current.resolve(relativePath);

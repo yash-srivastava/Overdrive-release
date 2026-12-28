@@ -88,6 +88,7 @@ public final class GenAiVoiceWebSocket {
     private static final int MAX_TOOL_OUTPUT_CHARS = 48_000;
     // A typed command that has not answered by then is reported as unknown, never as done.
     private static final long COMMAND_TIMEOUT_MS = 10_000L;
+    static final int MAX_COMMANDS_PER_TURN = 4;
     // The session record keeps this much of what the model said (I15), sanitized like transcripts.
     private static final int REPLY_LOG_CHARS = 80;
     private static final int MAX_REMEMBERED_AUTOMATION_NAMES = 16;
@@ -440,6 +441,17 @@ public final class GenAiVoiceWebSocket {
     /** The UTF-8 size of what a tool result put on the wire. */
     static int utf8Bytes(String text) {
         return text == null ? 0 : text.getBytes(StandardCharsets.UTF_8).length;
+    }
+
+    /** Several car commands asked for at once, each with an id to answer: they may run in order. */
+    static boolean severalCommands(JSONArray calls) {
+        if (calls.length() < 2 || calls.length() > MAX_COMMANDS_PER_TURN) return false;
+        for (int i = 0; i < calls.length(); i++) {
+            JSONObject call = calls.optJSONObject(i);
+            if (call == null || !GenAiVoiceCommand.TOOL_NAME.equals(call.optString("name", ""))
+                    || call.optString("id", "").isEmpty()) return false;
+        }
+        return true;
     }
 
     /** The context mode of a get_overdrive_context call when it is a known one, else null. */
@@ -2502,6 +2514,19 @@ public final class GenAiVoiceWebSocket {
                 long calledAt = System.currentTimeMillis();
                 JSONArray responses = new JSONArray();
                 boolean oneCall = calls.length() == 1;
+                if (farField && briefing == null && severalCommands(calls)) {
+                    // "Both seat heaters on": the command thread runs them in the order given, and
+                    // each call gets its own toolResponse once it has run.
+                    logger.info("Realtime tool calls: " + calls.length() + " commands in one turn");
+                    sendJson(new JSONObject()
+                            .put("type", "state")
+                            .put("state", "thinking"));
+                    for (int i = 0; i < calls.length(); i++) {
+                        JSONObject call = calls.getJSONObject(i);
+                        runVoiceCommand(call.optJSONObject("args"), call.optString("id", ""));
+                    }
+                    return true;
+                }
                 for (int i = 0; i < calls.length(); i++) {
                     JSONObject call = calls.optJSONObject(i);
                     if (call == null) continue;
