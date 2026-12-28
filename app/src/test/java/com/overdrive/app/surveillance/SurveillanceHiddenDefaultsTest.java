@@ -174,6 +174,36 @@ public class SurveillanceHiddenDefaultsTest {
         assertTrue(qsh.contains(".fromJsonArray(arr).toJsonArray()"));
     }
 
+    @Test
+    public void clipLocationMetadataDefaultsOffAndMigratesExistingPlaceTagging() throws Exception {
+        String configSource = readRepositoryFile(UCM);
+        String apiSource = readRepositoryFile(QSH);
+        assertTrue(configSource.contains("!recordingGeo.has(\"embedLocation\")"));
+        assertTrue(configSource.contains("!surveillanceGeo.has(\"embedLocation\")"));
+        assertTrue(apiSource.contains("outRec.put(\"embedLocation\""));
+        assertTrue(apiSource.contains("outSur.put(\"embedLocation\""));
+
+        JSONObject fresh = freshRoot();
+        JSONObject freshGeo = fresh.getJSONObject("geocoding");
+        assertFalse(freshGeo.getJSONObject("recording").getBoolean("embedLocation"));
+        assertFalse(freshGeo.getJSONObject("surveillance").getBoolean("embedLocation"));
+
+        JSONObject existing = new JSONObject().put("geocoding", new JSONObject()
+                .put("recording", new JSONObject().put("enabled", true).put("allowOnline", false))
+                .put("surveillance", new JSONObject().put("enabled", false).put("allowOnline", false)));
+        UnifiedConfigManager.ensureDefaults(existing);
+        JSONObject migratedGeo = existing.getJSONObject("geocoding");
+        assertTrue("preserve the old recording metadata behaviour",
+                migratedGeo.getJSONObject("recording").getBoolean("embedLocation"));
+        assertFalse("keep the disabled surveillance preference off",
+                migratedGeo.getJSONObject("surveillance").getBoolean("embedLocation"));
+
+        migratedGeo.getJSONObject("recording").put("embedLocation", false);
+        UnifiedConfigManager.ensureDefaults(existing);
+        assertFalse("do not overwrite an explicit metadata preference",
+                migratedGeo.getJSONObject("recording").getBoolean("embedLocation"));
+    }
+
     /** What the stores behind HIDDEN_STORE_DEFAULTS return on a fresh install. */
     private static Map<String, Object> freshStoreValues() throws Exception {
         JSONObject root = freshRoot();
@@ -198,6 +228,7 @@ public class SurveillanceHiddenDefaultsTest {
         // GET /api/settings/geocoding echoes the seeded surveillance and advanced sections.
         JSONObject geo = root.getJSONObject("geocoding");
         v.put("survGeocodingEnabled", geo.getJSONObject("surveillance").get("enabled"));
+        v.put("survGeocodingEmbedLocation", geo.getJSONObject("surveillance").get("embedLocation"));
         v.put("survGeocodingOnline", geo.getJSONObject("surveillance").get("allowOnline"));
         v.put("geocodingCustomUrl", geo.getJSONObject("advanced").get("customNominatimBase"));
 
