@@ -1127,6 +1127,24 @@ public class ModelsApiHandler {
         }
     }
 
+    /** Human-readable name of the configured physical vehicle, or null when it is unset. */
+    public static String selectedVehicleModelName() {
+        try {
+            // This accessor excludes the cosmetic renderer default on an unconfigured install.
+            return modelNameForId(readManifest(), UnifiedConfigManager.getSelectedVehicleModelId());
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    static String modelNameForId(JSONObject manifest, String modelId) {
+        if (manifest == null || modelId == null || modelId.trim().isEmpty()) return null;
+        JSONObject model = findModel(manifest, modelId.trim());
+        if (model == null) return null;
+        String name = model.optString("name", "").trim();
+        return name.isEmpty() ? null : name;
+    }
+
     private static JSONObject findModel(JSONObject manifest, String id) {
         JSONArray arr = manifest.optJSONArray("models");
         if (arr == null) return null;
