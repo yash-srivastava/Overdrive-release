@@ -63,12 +63,15 @@ public final class HomeAssistantEvents {
 
     /** Only these fields: the body and data can hold coordinates or sign-in addresses. */
     static String payload(NotificationEvent event) throws JSONException {
-        return new JSONObject()
+        JSONObject payload = new JSONObject()
                 .put("event_type", event.category)
                 .put("severity", event.severity.name().toLowerCase(Locale.ROOT))
                 .put("title", event.title)
-                .put("time", Instant.ofEpochMilli(event.timestamp).toString())
-                .toString();
+                .put("time", Instant.ofEpochMilli(event.timestamp).toString());
+        if ("vehicle.charging.stopped".equals(event.category)) {
+            payload.put("reason", event.data.optString("reason", "unknown"));
+        }
+        return payload.toString();
     }
 
     static void addComponents(JSONObject components, String node, String baseTopic) throws JSONException {
