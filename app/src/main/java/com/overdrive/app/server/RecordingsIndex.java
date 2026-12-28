@@ -193,6 +193,9 @@ public final class RecordingsIndex {
     // queryDates() memo, same exact-invalidation contract as cachedStats.
     private List<DateBucket> cachedDates = null;
 
+    // queryVolumeBytes() memo, same contract.
+    private Map<String, Map<String, Long>> cachedVolumeBytes = null;
+
     // Events-mode queryCount() memo, keyed by SQL text plus args, same contract as cachedStats.
     // WHY: H2 reuses a count only while its statement stays in the session's 8-entry cache, and
     // an Events page plus a playback step overflows it, so H2 recounts (~19 µs per row on the
@@ -213,6 +216,7 @@ public final class RecordingsIndex {
     private void invalidateQueryMemos() {
         cachedStats = null;
         cachedDates = null;
+        cachedVolumeBytes = null;
         cachedEventCounts.clear();
     }
 
@@ -2747,6 +2751,27 @@ public final class RecordingsIndex {
         + "          OR (d.root_rank = r.root_rank AND d.recording_id < r.recording_id))"
         + " )"
         + " GROUP BY type";
+
+    /** What the clips take on each volume: every copy counts, unlike {@link #STATS_SQL}. Rows from before the storage column go by path. */
+    static final String VOLUME_BYTES_SQL =
+        "SELECT COALESCE(storage, CASE WHEN abs_path LIKE '/storage/emulated/%' THEN 'INTERNAL' ELSE 'SD_CARD' END) AS vol,"
+        + " type, SUM(size_bytes) FROM recordings WHERE is_available = TRUE GROUP BY vol, type";
+
+    /** storage (INTERNAL / SD_CARD / USB) → type → bytes; null when the store is down. Read-only for callers. */
+    public synchronized Map<String, Map<String, Long>> queryVolumeBytes() {
+        if (cachedVolumeBytes != null) return cachedVolumeBytes;
+        cachedVolumeBytes = withRetry("queryVolumeBytes", null, () -> {
+            Map<String, Map<String, Long>> volumes = new HashMap<>();
+            try (PreparedStatement ps = connection.prepareStatement(VOLUME_BYTES_SQL);
+                    ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    volumes.computeIfAbsent(rs.getString(1), k -> new HashMap<>()).put(rs.getString(2), rs.getLong(3));
+                }
+            }
+            return volumes;
+        });
+        return cachedVolumeBytes;
+    }
 
     /**
      * Per-type aggregate stats: count, total bytes, count-from-today.

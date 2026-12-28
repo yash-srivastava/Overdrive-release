@@ -239,8 +239,8 @@ public class RecordingsApiHandler {
         }
         
         // Get storage stats
-        if (path.equals("/api/recordings/stats") && method.equals("GET")) {
-            getStorageStats(out);
+        if ((path.equals("/api/recordings/stats") || path.startsWith("/api/recordings/stats?")) && method.equals("GET")) {
+            getStorageStats(out, "1".equals(queryParams(path).get("volumes")));
             return true;
         }
         
@@ -1428,7 +1428,7 @@ public class RecordingsApiHandler {
      * keep working unchanged. The cleanups added are net-new fields
      * (totalBytes alias, structured per-type sub-objects).
      */
-    private static void getStorageStats(OutputStream out) throws Exception {
+    private static void getStorageStats(OutputStream out, boolean volumes) throws Exception {
         // Index down: emitting all-zero counters here would be reported as
         // authoritative ("0 clips, 0 B") by both the web storage card and the
         // native header — and the native client's direct-FS fallback ladder
@@ -1501,6 +1501,8 @@ public class RecordingsApiHandler {
         byType.put("proximity", typeBlock(s.proximityCount, s.proximityBytes, s.proximityToday));
         byType.put("replay", typeBlock(s.replayCount, s.replayBytes, s.replayToday));
         response.put("byType", byType);
+        Map<String, Map<String, Long>> byVolume = volumes ? RecordingsIndex.getInstance().queryVolumeBytes() : null;
+        if (byVolume != null) response.put("byVolume", new JSONObject(byVolume));
 
         // Index health surface — clients can detect a still-warming index.
         RecordingsIndex.WarmupSnapshot snap = RecordingsIndex.getInstance().warmupState();
