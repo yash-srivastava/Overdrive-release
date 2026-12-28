@@ -346,6 +346,38 @@ public class TripApiHandlerTest {
         }
     }
 
+    @Test
+    public void aSecondSaveWaitsForTheFirst() throws Exception {
+        TrackingManager manager = new TrackingManager();
+        Thread second = new Thread(() -> post(new TripApiHandler(manager), "{\"currency\":\"EUR\"}"));
+        boolean[] waited = {false};
+        manager.config.duringSave = () -> {
+            manager.config.duringSave = null;
+            second.start();
+            try {
+                second.join(500);
+            } catch (InterruptedException e) {
+                throw new AssertionError(e);
+            }
+            waited[0] = second.isAlive();
+        };
+
+        assertTrue(post(new TripApiHandler(manager), "{\"distanceUnit\":\"mi\"}").getBoolean("success"));
+        second.join(5000);
+
+        assertTrue(waited[0]);
+        assertEquals("mi", manager.config.stored.getString("distanceUnit"));
+        assertEquals("EUR", manager.config.stored.getString("currency"));
+    }
+
+    @Test
+    public void realReloadReportsAnUnreadableStoreAndKeepsTheValues() {
+        TripConfig config = new TripConfig();
+        // there is no readable store on a plain JVM
+        assertFalse(config.reload());
+        assertTrue(config.isEnabled());
+    }
+
     private static JSONObject post(TripApiHandler handler, String body) {
         return handler.handleRequest("/api/trips/config", "POST", null, body);
     }
@@ -401,6 +433,7 @@ public class TripApiHandlerTest {
         JSONObject stored; // the shared store; null = no section yet
         boolean readFails;
         boolean saveFails;
+        Runnable duringSave;
 
         @Override
         public boolean reload() {
@@ -412,6 +445,7 @@ public class TripApiHandlerTest {
         @Override
         public boolean save() {
             saves++;
+            if (duringSave != null) duringSave.run();
             if (saveFails) return false;
             stored = toJson();
             return true;

@@ -41,6 +41,9 @@ public class TripApiHandler {
 
     private final TripAnalyticsManager manager;
 
+    // A handler is built per request but the TripConfig is shared: no overlapping re-read and save.
+    private static final Object CONFIG_LOCK = new Object();
+
     public TripApiHandler(TripAnalyticsManager manager) {
         this.manager = manager;
     }
@@ -87,7 +90,11 @@ public class TripApiHandler {
                     return errorResponse("Method not allowed", 405);
                 case "/api/trips/config":
                     if ("GET".equals(method)) return handleGetConfig();
-                    if ("POST".equals(method)) return handlePostConfig(body);
+                    if ("POST".equals(method)) {
+                        synchronized (CONFIG_LOCK) {
+                            return handlePostConfig(body);
+                        }
+                    }
                     break;
                 case "/api/trips/storage":
                     if ("GET".equals(method)) return handleGetStorage();
@@ -931,8 +938,10 @@ public class TripApiHandler {
                 // shared tripAnalytics section) is reflected here without a
                 // daemon restart. Without this, the in-memory TripConfig cached
                 // at init serves a stale value and the two pages disagree.
-                config.load();
-                configJson = config.toJson();
+                synchronized (CONFIG_LOCK) {
+                    config.load();
+                    configJson = config.toJson();
+                }
             } else {
                 configJson = new JSONObject();
                 configJson.put("enabled", false);

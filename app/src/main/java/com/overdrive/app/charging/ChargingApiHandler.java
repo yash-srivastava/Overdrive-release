@@ -1101,7 +1101,8 @@ public class ChargingApiHandler {
                             ? tripAnalyticsManagerSupplier.get()
                             : null;
             // Mirror the charging tariff into the trips config so trip costs
-            // use the rate the user just saved.
+            // use the rate the user just saved. In memory only: it is already stored,
+            // and saving the cached section would undo newer changes to it.
             if (tripAnalyticsManager != null) {
                 TripConfig tripConfig =
                         tripAnalyticsManager.getConfig();
@@ -1109,7 +1110,6 @@ public class ChargingApiHandler {
                     tripConfig.setElectricityRate(
                             persisted.getElectricityRate());
                     tripConfig.setCurrency(persisted.getCurrency());
-                    tripConfig.save();
                 }
             }
             // Keep the old charging-manager values until this callback:
