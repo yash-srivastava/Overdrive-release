@@ -21,6 +21,8 @@ import java.util.WeakHashMap
 object MapGlassArt {
     const val PUCK = "od-puck"
     const val PUCK_SHADOW = "od-puck-shadow"
+    /** The puck where the car's place is worked out, not measured (a tunnel). */
+    const val PUCK_FAINT = "od-puck-faint"
     const val HEAD = "od-head"
     const val HEAD_RIM = "od-head-rim"
     const val HEAD_SHADOW = "od-head-shadow"
@@ -50,9 +52,12 @@ object MapGlassArt {
     private val GEM_IDS = Array(4) { kind -> Array(3) { sev -> "$GEM_PREFIX${KIND_NAMES[kind]}-${sev + 1}" } }
     private const val OVERFLOW = "99+"
 
+    /** The puck itself, or the faint one. */
+    fun puckImage(faint: Boolean): PropertyValue<*> = LayoutPropertyValue("bearing-image", if (faint) PUCK_FAINT else PUCK)
+
     /** The recommended LocationIndicatorLayer look: images and the paint values above (location, bearing, accuracy are main's). */
-    fun puckLayerProps(): Array<PropertyValue<*>> = arrayOf(
-        LayoutPropertyValue("bearing-image", PUCK),
+    fun puckLayerProps(faint: Boolean = false): Array<PropertyValue<*>> = arrayOf(
+        puckImage(faint),
         LayoutPropertyValue("shadow-image", PUCK_SHADOW),
         LayoutPropertyValue("top-image", ""),
         PaintPropertyValue("bearing-image-size", MapGlassLayers.byZoom(PUCK_ZOOM)),
@@ -132,6 +137,7 @@ object MapGlassArt {
         val t = p.theme
         val k = s.k
         s.images[PUCK] = PuckArt.puck(t, k, dpi)
+        s.images[PUCK_FAINT] = PuckArt.faint(s.images.getValue(PUCK))
         s.images[PUCK_SHADOW] = PuckArt.shadow(t, k, dpi)
         s.images[HEAD] = PuckArt.head(p, PuckArt.HEAD_BODY, k, dpi)
         s.images[HEAD_RIM] = PuckArt.head(p, PuckArt.HEAD_RIM, k, dpi)
