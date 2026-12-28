@@ -1277,10 +1277,6 @@ public final class ClusterProjectionController {
     private void doCloseSequence(int epoch) {
         try {
             if (!isCurrentCloseEpoch(epoch)) return;
-            final int restoreProfile =
-                    restoreProfileOpcode != 0
-                            ? restoreProfileOpcode
-                            : sizeProfileOpcode;
             logger.info("projection close: " + OP_CLOSE + "→" + OP_REFRESH);
             LegacyCommandResult closeResult =
                     sendInfoResult(OP_CLOSE);
@@ -1306,6 +1302,9 @@ public final class ClusterProjectionController {
                 // Re-assert the car's native size profile before consuming the
                 // durable recovery marker. A crash between refresh and this
                 // persistent profile restore must remain boot-recoverable.
+                // The size saved now, not the one this projection opened with.
+                loadTuning();
+                final int restoreProfile = nativeProfile();
                 if (restoreProfile != 0) {
                     projHandler.postDelayed(() -> {
                         if (!isCurrentCloseEpoch(epoch)) return;
@@ -1333,6 +1332,27 @@ public final class ClusterProjectionController {
             completeCloseSequence(
                     epoch, false, "close exception: " + t.getMessage());
         }
+    }
+
+    /** The size profile BYD's own view goes back to; 0 = leave it. */
+    private int nativeProfile() {
+        return restoreProfileOpcode != 0 ? restoreProfileOpcode : sizeProfileOpcode;
+    }
+
+    /**
+     * A cluster size was saved. With nothing projected, BYD's own view changes to it now: an open only switches the
+     * projection on when the cluster display is already there, so it would come up in the old size. A projection that
+     * stays open keeps its size until it closes.
+     */
+    public static void onSizeSaved() {
+        if (com.overdrive.app.camera.dilink5.ClusterTransport.usesHostedProjectionService()) return;
+        ClusterProjectionController c = getInstance();
+        c.loadTuning();
+        c.projHandler.post(() -> {
+            if (c.shuttingDown || c.projState != ST_CLOSED || isLegacyProjectionAdmissionBlocked()) return;
+            int size = c.nativeProfile();
+            if (size != 0) logger.info("cluster size " + size + " for BYD's own view: " + c.sendInfoResult(size));
+        });
     }
 
     private boolean isCurrentCloseEpoch(int epoch) {
@@ -1848,10 +1868,7 @@ public final class ClusterProjectionController {
         projHandler.post(() -> {
             boolean restored = false;
             try {
-                int restoreProfile =
-                        restoreProfileOpcode != 0
-                                ? restoreProfileOpcode
-                                : sizeProfileOpcode;
+                int restoreProfile = nativeProfile();
                 boolean closeSent =
                         sendInfoResult(OP_CLOSE)
                                 == LegacyCommandResult.ACCEPTED;

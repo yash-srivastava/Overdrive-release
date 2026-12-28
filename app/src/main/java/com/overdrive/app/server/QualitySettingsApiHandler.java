@@ -1006,13 +1006,14 @@ public class QualitySettingsApiHandler {
                 }
             }
             // A cluster-layout (size-profile) change must take effect live: force the
-            // open projection closed so the next turn signal reopens with the new
-            // profile (the daemon re-reads it on open; onClusterProjectionReady then
-            // re-resolves the layerStack + geometry for the new layout).
+            // open projection closed (the close restores BYD's view in the new profile,
+            // onClusterProjectionReady then re-resolves the layerStack + geometry). With
+            // nothing projected, BYD's view changes at once.
             if ("blindspot".equals(section) && data.has("clusterSizeProfile")) {
                 try {
                     com.overdrive.app.surveillance.GpuSurveillancePipeline p = CameraDaemon.getGpuPipeline();
                     if (p != null) p.relayoutCluster();
+                    com.overdrive.app.surveillance.ClusterProjectionController.onSizeSaved();
                 } catch (Exception e) {
                     CameraDaemon.log("blindspot relayout dispatch failed: " + e.getMessage());
                 }
