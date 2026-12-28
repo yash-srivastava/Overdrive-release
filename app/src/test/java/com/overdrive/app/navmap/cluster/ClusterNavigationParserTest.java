@@ -79,6 +79,18 @@ public class ClusterNavigationParserTest {
         assertEquals(350, ClusterNavigationParser.unitDistance("350 ม.", units));
         assertEquals(1200, ClusterNavigationParser.unitDistance("1.2 กม.", units));
         assertEquals(-1, ClusterNavigationParser.unitDistance("มุ่งหน้าทางใต้", units));
+        // A vowel sign isn't a letter, but it does make "ม" part of the next word: a road number is no distance.
+        assertEquals(-1, ClusterNavigationParser.unitDistance("ทางหลวง 35 มุ่งหน้าไป", units));
+    }
+
+    @Test public void aPictureThatContradictsTheTextIsNotShown() {
+        assertEquals(2, ClusterNavigationParser.parse("maps", "300 m", "Turn right onto Left Bank Road", "", "",
+                "maneuver_turn_normal_left", null).canIcon());
+        // A generic "exit" names no side, so the picture decides; so it does for the side of a U-turn.
+        assertEquals(14, ClusterNavigationParser.parse("maps", "300 m", "Take exit 12 toward Airport", "", "",
+                "maneuver_off_ramp_slight_left", null).canIcon());
+        assertEquals(10, ClusterNavigationParser.parse("maps", "300 m", "Make a U-turn at the lights on the left", "", "",
+                "maneuver_u_turn_right", null).canIcon());
     }
 
     @Test public void unitWordStrippingKeepsOnlyTheWord() {

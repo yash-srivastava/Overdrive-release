@@ -24,6 +24,8 @@ public final class ClusterNavigationParser {
             "(?:(\\d+)(?:st|nd|rd|th|er|e|ème)?\\s+(?:exit|sortie|salida|uscita)"
                     + "|(?:exit|sortie|salida|uscita|ausfahrt|выезд|יציאה|مخرج)\\s+(\\d+))",
             Pattern.CASE_INSENSITIVE);
+    private static final String[] RIGHT = {"right", "droite", "derecha", "destra", "rechts", "направо", "ימינה"};
+    private static final String[] LEFT = {"left", "gauche", "izquierda", "sinistra", "links", "налево", "שמאלה"};
     private ClusterNavigationParser() {}
 
     public static ClusterGuidanceFrame parse(String source, String title, String text,
@@ -32,13 +34,15 @@ public final class ClusterNavigationParser {
     }
 
     /**
-     * {@code iconName} is the notification's turn drawable; when it names a direction it wins.
+     * {@code iconName} is the notification's turn drawable; when it names a direction it wins, unless the
+     * text names the other side.
      * {@code units} maps a locale's own distance units to metres, for words no built-in list has.
      */
     public static ClusterGuidanceFrame parse(String source, String title, String text,
             String subText, String resourceName, String iconName, Map<String, Double> units) {
         String instruction = (safe(title) + " " + safe(text)).toLowerCase(Locale.ROOT);
         int icon = ClusterManeuverIcons.canIconFor(safe(iconName));
+        if (icon >= 0 && side(icon) * namedSide(instruction) < 0) icon = -1;
         int canIcon = icon;
         if (canIcon < 0) canIcon = canIconFromResource(safe(resourceName).toLowerCase(Locale.ROOT));
         if (canIcon < 0) canIcon = ClusterNavigationPhrases.canIcon(instruction);
@@ -69,8 +73,8 @@ public final class ClusterNavigationParser {
     }
 
     /**
-     * Metres for "<number><optional spaces><unit>" when the unit is not followed by a letter.
-     * Longest unit first, so "กม." is never read as "ม".
+     * Metres for "<number><optional spaces><unit>" when the unit is a whole word: a vowel sign after it
+     * makes it part of a longer one, as in "35 มุ่ง". Longest unit first, so "กม." is never read as "ม".
      */
     static int unitDistance(String text, Map<String, Double> units) {
         if (units == null || units.isEmpty()) return -1;
@@ -81,7 +85,7 @@ public final class ClusterNavigationParser {
             if (unit.isEmpty()) continue;
             // The number or the unit may carry the locale's trailing dot.
             Matcher match = Pattern.compile("(\\d+(?:[.,]\\d+)?\\.?)[\\s\\p{Z}]*"
-                    + Pattern.quote(unit) + "\\.?(?![\\p{L}\\p{N}])").matcher(normalized);
+                    + Pattern.quote(unit) + "\\.?(?![\\p{L}\\p{M}\\p{N}])").matcher(normalized);
             if (!match.find()) continue;
             try {
                 double value = Double.parseDouble(match.group(1).replaceAll("[,.]$", "").replace(',', '.'));
@@ -183,14 +187,28 @@ public final class ClusterNavigationParser {
         // Specific instructions precede the generic turn/left/right entries.
         if (contains(text, "u-turn", "u turn", "demi-tour", "развернит")) return 13;
         if (contains(text, "roundabout", "rond-point", "rotonda", "кольцев")) return 26;
-        boolean right = words(text, "right", "droite", "derecha", "destra", "rechts", "направо", "ימינה");
-        boolean left = words(text, "left", "gauche", "izquierda", "sinistra", "links", "налево", "שמאלה");
+        boolean right = words(text, RIGHT), left = words(text, LEFT);
         if (right == left) return contains(text, "continue", "straight", "tout droit", "прямо") ? 8 : -1;
         if (contains(text, "sharp", "hard", "круто")) return right ? 11 : 14;
         if (contains(text, "slight", "keep", "bear", "держитесь")) return right ? 9 : 16;
         return words(text, "turn", "tournez", "gira", "gire", "dobla", "svolta",
                 "abbiegen", "biegen", "поверните", "פנה", "פנו") ? right ? 10 : 15
                 : contains(text, "continue", "straight", "tout droit", "прямо") ? 8 : -1;
+    }
+
+    /** 1 when the instruction names only the right side, -1 only the left, 0 neither or both. */
+    private static int namedSide(String instruction) {
+        String text = ClusterNavigationPhrases.instructionText(instruction);
+        return (words(text, RIGHT) ? 1 : 0) - (words(text, LEFT) ? 1 : 0);
+    }
+
+    /** The side a CAN icon points to, as {@link #namedSide}; a U-turn counts as none, texts rarely say which. */
+    private static int side(int icon) {
+        switch (icon) {
+            case 2: case 5: case 6: case 8: case 13: return 1;
+            case 1: case 3: case 4: case 7: case 14: return -1;
+            default: return 0;
+        }
     }
 
     private static boolean words(String text, String... words) {

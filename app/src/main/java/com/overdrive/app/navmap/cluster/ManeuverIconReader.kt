@@ -15,18 +15,19 @@ import java.util.concurrent.ConcurrentHashMap
 class ManeuverIconReader(private val context: Context) {
     private val templates = ConcurrentHashMap<String, Map<String, IntArray>>()
     private val templatesFor = ConcurrentHashMap<String, String>()
+    private val loading: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private var lastSignature: IntArray? = null
     private var lastName: String? = null
     private var lastMatched: Boolean = false
 
-    /** The drawable name matching [large], or null when nothing is close enough. */
+    /** The drawable name matching [large], or null when nothing is close enough or the drawables aren't read yet. */
     fun match(pkg: String, large: Icon?): String? {
         if (large == null) return null
         return try {
             val icon = signature(large) ?: return null
             val previous = lastSignature
             if (lastMatched && previous != null && previous.contentEquals(icon)) return lastName
-            val name = ClusterManeuverIcons.best(icon, templates(pkg))
+            val name = ClusterManeuverIcons.best(icon, templates(pkg) ?: return null)
             lastSignature = icon
             lastName = name
             lastMatched = true
@@ -50,14 +51,19 @@ class ManeuverIconReader(private val context: Context) {
         return ClusterManeuverIcons.signature(pixels, size, size)
     }
 
-    private fun templates(pkg: String): Map<String, IntArray> {
-        val version = versionCode(pkg)
-        val key = "$pkg/$version"
-        if (templatesFor[pkg] != key) {
-            templates[pkg] = loadTemplates(pkg)
-            templatesFor[pkg] = key
-        }
-        return templates[pkg] ?: emptyMap()
+    /** Null while they are read the first time, in the background: finding and drawing them all is too slow for here. */
+    private fun templates(pkg: String): Map<String, IntArray>? {
+        val key = "$pkg/${versionCode(pkg)}"
+        if (templatesFor[pkg] == key) return templates[pkg]
+        if (loading.add(key)) Thread({
+            try {
+                templates[pkg] = loadTemplates(pkg)
+                templatesFor[pkg] = key
+            } finally {
+                loading.remove(key)
+            }
+        }, "MapsTurnPictures").start()
+        return null
     }
 
     private fun versionCode(pkg: String): String = try {
