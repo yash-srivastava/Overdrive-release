@@ -221,7 +221,7 @@ public final class GenAiVoiceCommand {
             {"intent", "The cabin command to run."},
             {"on", "On or off for power-style commands; for mirrors.fold on folds and off unfolds, always set it; none when unused."},
             {"open", "Open or close for the sunshade; none when unused."},
-            {"seat", "Seat for seat.heat and seat.vent; none means the driver."},
+            {"seat", "Seat for seat.heat and seat.vent; none means the driver. For both front seats call it twice, once per seat."},
             {"level", "Seat level 0 (off), 1 (low) or 2 (high), fan speed 1 to 7, volume.set level 0 to 40, or charging.current amps 6, 8, 10 or 16; -1 when unused."},
             {"celsius", "Target temperature in Celsius for climate.set_temp; -1 when unused."},
             {"delta", "Steps for climate.step_temp, climate.fan or volume.step, negative for cooler, slower or quieter; 0 when unused."},
