@@ -1893,9 +1893,32 @@ public class AccSentryDaemon {
      * firmware, and a wrong one can take the app off the list instead.
      */
     private static boolean whitelistAppPackageOld() {
-        boolean appWhitelisted = whitelistAccPackage(APP_PACKAGE_NAME());
+        String appPackage = APP_PACKAGE_NAME();
+        boolean appWhitelisted = whitelistAccPackage(appPackage);
+        // The framework binder requires DEVICE_ACC on some legacy head units. The same
+        // shell property used by the launcher is the safe fallback; never guess a binder
+        // transaction number because a wrong code can remove the package from the list.
+        if (!appWhitelisted && !isDilink5CameraMode()) {
+            appWhitelisted = whitelistAppPackageViaProperty(appPackage);
+        }
         whitelistAccPackage("com.byd.warning");
+        if (!appWhitelisted) {
+            log("WARNING: not whitelisted - app may be killed during ACC OFF");
+        }
         return appWhitelisted;
+    }
+
+    private static boolean whitelistAppPackageViaProperty(String pkg) {
+        String command = "setprop persist.sys.acc.whitelist '" + pkg + "'"
+                + " && [ \"$(getprop persist.sys.acc.whitelist)\" = '" + pkg + "' ]";
+        ShellResult result = execShellResult(
+                command, DEFAULT_SHELL_TIMEOUT_MS, null);
+        if (result.success) {
+            log("Whitelisted package " + pkg + " via persist.sys.acc.whitelist");
+            return true;
+        }
+        log("ACC whitelist property fallback failed: " + result.describeFailure());
+        return false;
     }
 
     private static boolean whitelistAccPackage(String pkg) {
@@ -1942,9 +1965,6 @@ public class AccSentryDaemon {
             e.printStackTrace();
         }
 
-        if (!success) {
-            log("WARNING: not whitelisted - app may be killed during ACC OFF");
-        }
         return success;
     }
 

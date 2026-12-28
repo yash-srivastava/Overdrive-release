@@ -24,6 +24,22 @@ public class AccSentryWhitelistStubContractTest {
         assertFalse(method.contains("Class.forName(\"android.os.IAccModeManager$Stub\")"));
         // A call number taken from another firmware can remove the app from the list.
         assertFalse(method.contains(".transact("));
+        int appWhitelistStart = source.indexOf(
+                "private static boolean whitelistAppPackageOld()");
+        int appWhitelistEnd = source.indexOf(
+                "private static boolean whitelistAppPackageViaProperty", appWhitelistStart);
+        assertTrue(appWhitelistStart >= 0 && appWhitelistEnd > appWhitelistStart);
+        String appWhitelist = source.substring(appWhitelistStart, appWhitelistEnd);
+        assertTrue(appWhitelist.contains("!isDilink5CameraMode()"));
+        assertTrue(appWhitelist.contains("whitelistAppPackageViaProperty(appPackage)"));
+        int propertyStart = appWhitelistEnd;
+        int propertyEnd = source.indexOf(
+                "private static boolean whitelistAccPackage(String pkg)", propertyStart);
+        assertTrue(propertyEnd > propertyStart);
+        String propertyFallback = source.substring(propertyStart, propertyEnd);
+        assertTrue(propertyFallback.contains("setprop persist.sys.acc.whitelist"));
+        assertTrue(propertyFallback.contains("getprop persist.sys.acc.whitelist"));
+        assertTrue(propertyFallback.contains("if (result.success)"));
         String launcherRel = "app/src/main/java/com/overdrive/app/launcher/ServiceLauncher.kt";
         File launcher = new File(launcherRel).exists() ? new File(launcherRel) : new File("..", launcherRel);
         assertFalse(new String(Files.readAllBytes(launcher.toPath()), StandardCharsets.UTF_8)
