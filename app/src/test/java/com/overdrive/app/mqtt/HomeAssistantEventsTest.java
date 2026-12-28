@@ -80,7 +80,7 @@ public class HomeAssistantEventsTest {
         JSONObject charging = components(true).getJSONObject("event_charging");
         assertEquals("event", charging.getString("p"));
         assertEquals("base/event/charging", charging.getString("state_topic"));
-        assertEquals(4, charging.getJSONArray("event_types").length());
+        assertEquals(5, charging.getJSONArray("event_types").length());
     }
 
     private static JSONObject components(boolean events) throws Exception {

@@ -3372,6 +3372,7 @@ public class BydDataCollector {
             com.overdrive.app.notifications.DoorEventNotifier.start();
             com.overdrive.app.notifications.ChargingEventNotifier.start();
             com.overdrive.app.maintenance.MaintenanceReminders.startIfConfigured();
+            CampMode.start(this);
             reconcilePersistedDaemonEnergyState();
             // The saved Trips unit applies from start here too, not only after it is chosen again.
             loadSavedDistanceUnit();
@@ -3450,6 +3451,7 @@ public class BydDataCollector {
             com.overdrive.app.notifications.DoorEventNotifier.start();
             com.overdrive.app.notifications.ChargingEventNotifier.start();
             com.overdrive.app.maintenance.MaintenanceReminders.startIfConfigured();
+            CampMode.start(this);
         }
 
         // Callbacks are active before the final charging read. A FINISHED edge delivered while

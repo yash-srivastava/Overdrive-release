@@ -92,6 +92,9 @@ public final class VehicleActuatorBridge {
     public static final String DILINK5_AC_CHARGE_LIMIT_CONFIG = "ac_charge_limit_config";
     public static final String DILINK5_CALIBRATION_READ = "calibration_read";
     public static final String DILINK5_V2L_READ = "v2l_read";
+    /** Camp mode: V2L status, battery and (when asked) the lights, read in the app process. */
+    public static final String DILINK5_CAMP_READ = "camp_read";
+    public static final String DILINK5_CAMP_WITH_LIGHTS = "camp_with_lights";
     // The shell-identity start is this daemon's normal path; log it once, and again after a failure.
     private static volatile boolean diLink5ShellStartLogged;
     public static final String DILINK5_RESULT_SETPOINT = "result_setpoint";
@@ -731,6 +734,18 @@ public final class VehicleActuatorBridge {
         // A status read uses no ACC, so a lease about to expire must not reject it.
         return dispatchDiLink5Json(
                 context, newDiLink5BridgeIntent(DILINK5_V2L_READ), false, false);
+    }
+
+    /**
+     * Camp mode read, run in the app process where the charging, light and setting devices
+     * answer: {@link V2lControl#status}, the battery and, when asked, the lights. Reads only, so
+     * no ACC lease.
+     */
+    public static org.json.JSONObject readDiLink5Camp(
+            android.content.Context context, boolean withLights) {
+        android.content.Intent intent = newDiLink5BridgeIntent(DILINK5_CAMP_READ);
+        intent.putExtra(DILINK5_CAMP_WITH_LIGHTS, withLights);
+        return dispatchDiLink5Json(context, intent, false, false);
     }
 
     public static final class DiLink5AcChargeLimitSample {
