@@ -1635,7 +1635,7 @@
                     </div>
                 </div>
 
-                <!-- Place Tagging (reverse geocoding) — General tab.
+                <!-- Place Tagging and clip metadata — General tab.
                      This card controls the "surveillance" flow only — sentry
                      and proximity-while-parked event clips. Dashcam tagging
                      lives on recording.html. The custom Nominatim URL is
@@ -1656,11 +1656,23 @@
                         <div class="setting-row">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.geocoding_enabled_name">Tag Sentry events with place names</div>
-                                <div class="setting-desc" data-i18n="surveillance.geocoding_enabled_desc">Look up the district or city where each event starts and save it with the clip. Off by default to keep parked-at-home addresses out of shared notifications.</div>
+                                <div class="setting-desc" data-i18n="surveillance.geocoding_enabled_desc">Look up the district or city where each event starts and add the place name to its sidecar. Off by default to keep parked-at-home addresses out of shared notifications.</div>
                             </div>
                             <div class="setting-control">
                                 <label class="toggle-switch">
                                     <input type="checkbox" id="survGeocodingEnabled" onchange="SurvSettings.toggleGeocodingEnabled()">
+                                    <span class="toggle-slider"></span>
+                                </label>
+                            </div>
+                        </div>
+                        <div class="setting-row">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="surveillance.geocoding_embed_location_name">Embed GPS in video metadata</div>
+                                <div class="setting-desc" data-i18n="surveillance.geocoding_embed_location_desc">Store the event's starting GPS coordinates inside the MP4 file itself. Apps that support MP4 location metadata can read it; check Google Photos with a sample clip. This setting is independent of place-name tagging.</div>
+                            </div>
+                            <div class="setting-control">
+                                <label class="toggle-switch">
+                                    <input type="checkbox" id="survGeocodingEmbedLocation" onchange="SurvSettings.toggleGeocodingEmbedLocation()">
                                     <span class="toggle-slider"></span>
                                 </label>
                             </div>
@@ -2152,7 +2164,7 @@
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/settings-hydration.js?v=1"></script>
     <script src="../shared/oem-dashcam-settings.js?v=3"></script>
-    <script src="../shared/surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1-assistdrive1-byd100fsentry1-custom3-flat1-recapply1-sentryname1-sentrycap1-criticaldwell1-carpower1-sentryacc1-screenfilter2-parkedslw2-parkedassist2-plainassist1-simplepage1-di5assist2"></script>
+    <script src="../shared/surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1-assistdrive1-byd100fsentry1-custom3-flat1-recapply1-sentryname1-sentrycap1-criticaldwell1-carpower1-sentryacc1-screenfilter2-parkedslw2-parkedassist2-plainassist1-simplepage1-di5assist2-clipmeta1"></script>
     <script src="../shared/safe-locations.js?v=10"></script>
     <script src="../shared/roi-schedule.js?v=7"></script>
     <script src="../shared/parking-settings.js?v=8"></script>

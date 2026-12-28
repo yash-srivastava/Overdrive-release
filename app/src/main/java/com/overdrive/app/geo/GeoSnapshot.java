@@ -4,7 +4,8 @@ import org.json.JSONObject;
 
 /**
  * Immutable point-in-time GPS snapshot, threaded through the recording
- * lifecycle into the v3 sidecar's {@code geo.start} / {@code geo.peak} /
+ * lifecycle into MP4 location metadata and, when place-name tagging is
+ * enabled, the v3 sidecar's {@code geo.start} / {@code geo.peak} /
  * {@code geo.end} blocks.
  *
  * <p>Fields are passed-through values from {@link com.overdrive.app.monitor.GpsMonitor}

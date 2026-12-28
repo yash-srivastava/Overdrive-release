@@ -16,16 +16,16 @@ public class WebSettingsToggleReliabilityContractTest {
 
     @Test
     public void immediateSavePagesLockUntilHydratedAndSerializeWrites() throws IOException {
-        assertPageLock("recording.html", "recording.js?v=codecavailability5-cdrstorage2-configread1-oemshared1-dvrfps1-reverse1");
+        assertPageLock("recording.html", "recording.js?v=codecavailability5-cdrstorage2-configread1-oemshared1-dvrfps1-reverse1-fpsnote1-fpsunit1-recsize1-engine1-listadv1-parkhold1-byddash1-carpower1-simple1-clipmeta1");
         assertPageLock("road-sense.html", "road-sense.js?v=bsux3");
         assertPageLock("trips.html", "trips.js?v=routebatch1-calendar1-ratesave2-metrics1-cdrstorage1-i18nlabels1-rangei18n1-signagei18n1-numfmt1");
         assertPageLock("abrp.html", "abrp.js?v=toggle3");
-        assertPageLock("surveillance.html", "surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1");
-        assertPageLock("byd-cloud.html", "surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1");
+        assertPageLock("surveillance.html", "surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1-assistdrive1-byd100fsentry1-custom3-flat1-recapply1-sentryname1-sentrycap1-criticaldwell1-carpower1-sentryacc1-screenfilter2-parkedslw2-parkedassist2-plainassist1-simplepage1-di5assist2-clipmeta1");
+        assertPageLock("byd-cloud.html", "surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1-assistdrive1-byd100fsentry1-custom3-flat1-recapply1-sentryname1-sentrycap1-criticaldwell1-carpower1-sentryacc1-screenfilter2-parkedslw2-parkedassist2-plainassist1-simplepage1-di5assist2-clipmeta1");
         assertTrue(read("app/src/main/assets/web/local/live-view.html").contains(
-                "surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1"));
+                "surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1-assistdrive1-byd100fsentry1-custom3-flat1-recapply1-sentryname1-sentrycap1-criticaldwell1-carpower1-sentryacc1-screenfilter2-parkedslw2-parkedassist2-plainassist1-simplepage1-di5assist2-clipmeta1"));
         assertTrue(read("app/src/main/assets/web/local/notifications.html").contains(
-                "surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1"));
+                "surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1-assistdrive1-byd100fsentry1-custom3-flat1-recapply1-sentryname1-sentrycap1-criticaldwell1-carpower1-sentryacc1-screenfilter2-parkedslw2-parkedassist2-plainassist1-simplepage1-di5assist2-clipmeta1"));
 
         for (String page : new String[]{"recording.html", "surveillance.html", "byd-cloud.html",
                 "live-view.html", "notifications.html"}) {
@@ -47,6 +47,9 @@ public class WebSettingsToggleReliabilityContractTest {
         assertTrue(recording.contains("_layoutWriteVersion"));
         assertTrue(recording.contains("_audioWriteVersion"));
         assertTrue(recording.contains("_geocodingWriteVersion"));
+        assertTrue(recording.contains("toggleGeocodingEmbedLocation()"));
+        assertTrue(read("app/src/main/assets/web/local/recording.html").contains(
+                "id=\"geocodingEmbedLocation\" onchange=\"RecSettings.toggleGeocodingEmbedLocation()\""));
         assertTrue(recording.contains("data.success !== true"));
 
         String roadSense = read("app/src/main/assets/web/shared/road-sense.js");
@@ -68,6 +71,7 @@ public class WebSettingsToggleReliabilityContractTest {
         assertTrue(trips.contains("data.success !== true"));
 
         String surveillance = read("app/src/main/assets/web/shared/surveillance.js");
+        String surveillanceHtml = read("app/src/main/assets/web/local/surveillance.html");
         assertOrdered(surveillance);
         assertTrue(surveillance.contains("_writeJson(url, body)"));
         assertTrue(surveillance.contains("_enqueueWrite(() => this._applySettingsNow())"));
@@ -86,6 +90,9 @@ public class WebSettingsToggleReliabilityContractTest {
         assertTrue(notifications.contains(
                 "id=\"v2TelegramNotices\" disabled onchange=\"SurvSettings.updateTelegramTiers()\""));
         assertTrue(surveillance.contains("_geocodingWriteVersion"));
+        assertTrue(surveillance.contains("toggleGeocodingEmbedLocation()"));
+        assertTrue(surveillanceHtml.contains(
+                "id=\"survGeocodingEmbedLocation\" onchange=\"SurvSettings.toggleGeocodingEmbedLocation()\""));
         assertTrue(surveillance.contains("_layoutWriteVersion"));
         assertTrue(surveillance.contains("_telemetryWriteVersion"));
     }

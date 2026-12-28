@@ -1340,13 +1340,15 @@ public class EventTimelineCollector {
             }
 
             // ---- Geo block (v3 addition) ----
-            // start / peak / end are independent: a clip with a fix at start
-            // but no fix at finalize emits only `start`. The block itself is
-            // omitted entirely when no fix at any moment; readers see the
-            // sidecar in pre-geo shape and behave as before.
-            if ((startGeo != null && startGeo.hasFix())
-                    || (peakGeo != null && peakGeo.hasFix())
-                    || (endGeo != null && endGeo.hasFix())) {
+            // Coordinates belong in the JSON sidecar only when place-name
+            // tagging is enabled. Embedded MP4 location metadata is a
+            // separate preference and must not silently create a geo block.
+            String geoFlow = inferFlow(mp4File != null ? mp4File.getName() : null);
+            if (com.overdrive.app.config.UnifiedConfigManager
+                    .isGeocodingEnabledForFlow(geoFlow)
+                    && ((startGeo != null && startGeo.hasFix())
+                        || (peakGeo != null && peakGeo.hasFix())
+                        || (endGeo != null && endGeo.hasFix()))) {
                 JSONObject geo = new JSONObject();
                 if (startGeo != null && startGeo.hasFix()) geo.put("start", startGeo.toJson());
                 if (peakGeo  != null && peakGeo.hasFix())  geo.put("peak",  peakGeo.toJson());
