@@ -39,6 +39,9 @@ import java.util.Calendar;
  * the climate page's vent_mode and vent_direction within core's reach for its drive side; {@code noairvents} is a car
  * without them. rear-ac: {@code rearac} is a car with a rear A/C (the M6: four fan levels, {@code rearac7} seven), which
  * takes about five seconds to carry a command out; {@code rearstuck}: it takes them and nothing changes.
+ * lights: the head unit's light switches (Auto at first); the rear fog lamp goes on only with the dipped beam lit, as on
+ * most cars. {@code lightring} is a car whose lights a ring on the stalk switches, {@code lightsmute} one that says
+ * nothing of them.
  * It feeds the snapshot the mocks' values, moves while driving,
  * and carries out commands against its own state after a car-like delay, so read-back confirms them; while driving
  * it refuses what the real driving gates refuse. Delete the file to give the real collector back.
@@ -92,6 +95,9 @@ public final class DebugCar implements DebugCarHooks {
     private volatile Boolean mirrors; // null: as the scene has them (folded while parked)
     private volatile boolean hazard;
     private volatile boolean drl = true;
+    // lights: the headlight switch and the rear fog lamp's
+    private volatile int headlights = VehicleSnapshot.HEADLIGHTS_AUTO;
+    private volatile boolean rearFog;
     private volatile boolean ambientOn = true;
     private volatile boolean sunroofOpen;
     private volatile boolean sunshadeOpen;
@@ -147,6 +153,29 @@ public final class DebugCar implements DebugCarHooks {
 
     private boolean driving() {
         return is("drive");
+    }
+
+    /** lights: the dipped beam is lit: switched on, or by Auto, which finds it dark while driving. */
+    private boolean dipped() {
+        return headlights == VehicleSnapshot.HEADLIGHTS_DIPPED
+                || (headlights == VehicleSnapshot.HEADLIGHTS_AUTO && driving());
+    }
+
+    /** lights: a switch of the Lights panel ("lights:<name>", its value the body). */
+    private JSONObject lights(String name, String value) {
+        android.util.Log.i("DebugCar", "light " + name + " " + value);
+        boolean on = "1".equals(value);
+        switch (name) {
+            case "headlights": {
+                int position = Integer.parseInt(value);
+                if (position == VehicleSnapshot.HEADLIGHTS_OFF && driving()) return reply(false, "blocked_driving", "Not while driving");
+                later(() -> { headlights = position; if (!dipped()) rearFog = false; });
+                return reply(true, "success", "Headlights");
+            }
+            case "rear_fog": later(() -> rearFog = on && dipped()); return reply(true, "success", "Rear fog lamp");
+            case "daytime": later(() -> drl = on); return reply(true, "success", "Daytime lights");
+            default: return reply(false, "not_supported", "Not on the debug car");
+        }
     }
 
     /** lv2-units: the scene's car shows temperatures in Fahrenheit ("park fahrenheit"). */
@@ -266,8 +295,13 @@ public final class DebugCar implements DebugCarHooks {
         o.bsdLeft = drive && ((int) (t / 6)) % 3 == 0 ? 1 : 0;
         o.bsdRight = 0;
         o.lampsKnown = 0xFF;
-        o.lamps = (drive ? VehicleSnapshot.LAMP_LOW_BEAM : 0) | (hazard ? VehicleSnapshot.LAMP_HAZARD : 0)
-                | (drl ? VehicleSnapshot.LAMP_DRL : 0);
+        o.lamps = (dipped() ? VehicleSnapshot.LAMP_LOW_BEAM : 0) | (hazard ? VehicleSnapshot.LAMP_HAZARD : 0)
+                | (drl ? VehicleSnapshot.LAMP_DRL : 0) | (rearFog ? VehicleSnapshot.LAMP_REAR_FOG : 0);
+        boolean mute = has("lightsmute"); // lights
+        o.headlights = mute ? VehicleSnapshot.UNKNOWN : headlights;
+        o.rearFog = mute ? VehicleSnapshot.UNKNOWN : yes(rearFog);
+        o.daytimeLights = mute ? VehicleSnapshot.UNKNOWN : yes(drl);
+        o.lightsOnScreen = mute ? VehicleSnapshot.UNKNOWN : yes(!has("lightring"));
         o.sunroofPct = sunroofOpen ? 100 : 0;
         // lv2-drive2: the brakes while the speed falls
         o.brake = drive ? (Math.cos(t / 3.0) < -0.4 ? VehicleSnapshot.YES : VehicleSnapshot.NO) : VehicleSnapshot.NO;
@@ -405,6 +439,7 @@ public final class DebugCar implements DebugCarHooks {
             return reply(true, "success", "Windows");
         }
         // car controls: the catalog's entities, as the Home's control tiles run them ("catalog:<entity>")
+        if (path.startsWith("lights:")) return lights(path.substring("lights:".length()), body); // lights
         if (path.startsWith("catalog:") && !path.equals("catalog:infotainment_rotation")) {
             return catalog(path.substring("catalog:".length()), req.optString("payload", ""), drive);
         }
@@ -796,6 +831,10 @@ public final class DebugCar implements DebugCarHooks {
             case VehicleCommand.CLIMATE_SET_REAR: return yes(rearOn == (c.intArg == 1));
             case VehicleCommand.CLIMATE_SET_REAR_FAN: return yes(rearOn && rearFan == c.intArg);
             case VehicleCommand.CLIMATE_SET_REAR_LOCK: return yes(rearLock == (c.intArg == 1));
+            // lights
+            case VehicleCommand.HEADLIGHTS: return has("lightsmute") ? VehicleSnapshot.UNKNOWN : yes(headlights == c.intArg);
+            case VehicleCommand.REAR_FOG_LAMP: return has("lightsmute") ? VehicleSnapshot.UNKNOWN : yes(rearFog == (c.intArg == 1));
+            case VehicleCommand.DAYTIME_LIGHTS: return has("lightsmute") ? VehicleSnapshot.UNKNOWN : yes(drl == (c.intArg == 1));
             default: return VehicleSnapshot.UNKNOWN;
         }
     }

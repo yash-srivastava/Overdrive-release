@@ -23,9 +23,11 @@ public final class BarContract {
      * bar drawn at BYD's own bar's height at the bottom of a band that reaches up to BYD's camera view. 10:
      * {@link IRailsBar#setLayer}, a surface's layer made opaque while every pixel the launcher draws into it is. 11:
      * the band may reach over the home's window ({@link #VERSION_SLIM_BAND}), so core keeps nothing from apps beyond
-     * BYD's own bar and our bar over them is that bar's height.
+     * BYD's own bar and our bar over them is that bar's height. 12: core switches the lights
+     * ({@link com.overdrive.rails.VehicleCommand#HEADLIGHTS}, {@code REAR_FOG_LAMP} and {@code DAYTIME_LIGHTS}: the bar's
+     * Lights key) and says in the vehicle snapshot where their switches stand.
      */
-    public static final int VERSION = 11;
+    public static final int VERSION = 12;
 
     /** The first {@link #VERSION} whose core runs {@link com.overdrive.rails.VehicleCommand#ROTATE_SCREEN}. */
     public static final int VERSION_ROTATE_SCREEN = 5;
@@ -63,6 +65,9 @@ public final class BarContract {
      * that tall; an older launcher's home would end up under the bar, so it keeps the whole band below its window.
      */
     public static final int VERSION_SLIM_BAND = 11;
+
+    /** The first {@link #VERSION} whose core runs the light commands and fills the snapshot's light switches. */
+    public static final int VERSION_LIGHTS = 12;
 
     // ── Our bar over BYD's own screens (BarState.nativeMode, from VERSION_HELD_TAPS) ──────────────────────────────
     /** No BYD screen holds the bar (or an older core): our bar as ever. */

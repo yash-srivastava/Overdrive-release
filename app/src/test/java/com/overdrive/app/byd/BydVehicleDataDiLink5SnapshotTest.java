@@ -60,6 +60,8 @@ public class BydVehicleDataDiLink5SnapshotTest {
                 .lowBeam(true)
                 .dayTimeLight(true)
                 .lightAutoStatus(1)
+                .headlightSwitch(2)
+                .rearFogSwitch(0)
                 .seatbeltStatus(new int[]{1, 0})
                 .seatHeat(new int[]{2, 0})
                 .seatCool(new int[]{0, 1})
@@ -127,6 +129,8 @@ public class BydVehicleDataDiLink5SnapshotTest {
         assertTrue(parsed.dayTimeLight);
         assertTrue(parsed.isLightKnown(BydVehicleData.LIGHT_KNOWN_ALL));
         assertEquals(1, parsed.lightAutoStatus);
+        assertEquals(2, parsed.headlightSwitch);
+        assertEquals(0, parsed.rearFogSwitch);
         assertArrayEquals(new int[]{1, 0}, parsed.seatbeltStatus);
         assertArrayEquals(new int[]{2, 0}, parsed.seatHeat);
         assertArrayEquals(new int[]{0, 1}, parsed.seatCool);

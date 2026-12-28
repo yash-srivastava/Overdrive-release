@@ -53,6 +53,8 @@ import static com.overdrive.rails.VehicleSnapshot.YES;
  * (recall and save, VehicleCommand 13 and 14) goes to the Vehicle screen's own seat path with nothing to read back
  * (the car reports no memory position): the path's acceptance is the answer, and a request it held back on purpose
  * ({@code "reason"}: the seat moving, a recall just sent, the car off) says why ({@link #holdReason}).
+ * The light switches (VehicleCommand 15..17, the bar's Lights panel) run the router's own light commands in this process
+ * ({@link #LIGHTS}), so switching them off keeps its driving gate; the switch itself reads back.
  */
 final class RailsCommandRunner {
     private static final long POLL_MS = 300L;
@@ -624,6 +626,18 @@ final class RailsCommandRunner {
                 return new Route("/api/vehicle/seat", String.format(Locale.ROOT, "{\"action\":\"%s\",\"position\":%d}",
                         c.type == VehicleCommand.SEAT_MEMORY_SAVE ? "save" : "position", c.intArg), null, 0L, false);
             }
+            // lights: the head unit's own light switches, each read back from the switch
+            case VehicleCommand.HEADLIGHTS:
+                if (c.intArg < com.overdrive.rails.VehicleSnapshot.HEADLIGHTS_OFF
+                        || c.intArg > com.overdrive.rails.VehicleSnapshot.HEADLIGHTS_DIPPED || c.intArg2 != 0) {
+                    throw new IllegalArgumentException("headlights");
+                }
+                return new Route(LIGHTS + "headlights", String.valueOf(c.intArg), null, LIGHTS_READBACK_MS, false);
+            case VehicleCommand.REAR_FOG_LAMP:
+            case VehicleCommand.DAYTIME_LIGHTS:
+                if (c.intArg != 0 && c.intArg != 1) throw new IllegalArgumentException("lamp");
+                return new Route(LIGHTS + (c.type == VehicleCommand.REAR_FOG_LAMP ? "rear_fog" : "daytime"),
+                        String.valueOf(c.intArg), null, LIGHTS_READBACK_MS, false);
             // ── The full climate controls (100..118): the climate, seat and vent actions the app's own vehicle controls
             // send, so VehicleCommandRouter keeps its driving gates, wake rules and the car's confirmations. ──
             case VehicleCommand.CLIMATE_SET_FAN: {
@@ -729,6 +743,36 @@ final class RailsCommandRunner {
      */
     static final long ROTATE_READBACK_MS = 10_000L;
 
+    /** lights: a route's path prefix for a light switch run in this process (its name follows, the value is the body). */
+    static final String LIGHTS = "lights:";
+    /** lights: how long a switch may take to read back; BYD's own panel looks two seconds after a tap. */
+    private static final long LIGHTS_READBACK_MS = 3_000L;
+
+    /** lights: the router's command for a {@link #LIGHTS} route, or null for one that names no light. */
+    @androidx.annotation.Nullable
+    static com.overdrive.app.byd.routing.VehicleCommandRouter.VehicleCommand lightsCommand(String path, String value) {
+        switch (path) {
+            // the snapshot numbers the switch's positions as the car and the collector do
+            case LIGHTS + "headlights":
+                return new com.overdrive.app.byd.routing.VehicleCommandRouter.HeadlightModeCommand(Integer.parseInt(value));
+            case LIGHTS + "rear_fog":
+                return new com.overdrive.app.byd.routing.VehicleCommandRouter.RearFogLampCommand("1".equals(value));
+            case LIGHTS + "daytime":
+                return new com.overdrive.app.byd.routing.VehicleCommandRouter.LightsCommand("1".equals(value));
+            default:
+                return null;
+        }
+    }
+
+    /**
+     * lights: whether the car's switches read as {@code c} asked: the headlight switch (1..4), the rear fog lamp's and
+     * the daytime lights' (1 on, 0 off), each UNAVAILABLE when it gave no answer.
+     */
+    static int lightsReadback(VehicleCommand c, int headlights, int rearFog, int daytime) {
+        int now = c.type == VehicleCommand.HEADLIGHTS ? headlights : c.type == VehicleCommand.REAR_FOG_LAMP ? rearFog : daytime;
+        return now == BydVehicleData.UNAVAILABLE ? UNKNOWN : now == c.intArg ? YES : NO;
+    }
+
     /**
      * The launcher's reason for a seat-memory request the car's path held back on purpose: the seat route's
      * {@code "reason"} (BydDataCollector's hold codes), or -1 for any other reply. Nothing was sent then.
@@ -797,6 +841,7 @@ final class RailsCommandRunner {
             com.overdrive.app.rails.widgets.DebugCarHooks debug = com.overdrive.app.rails.widgets.DebugCarHooks.get();
             if (ROTATION_ROUTE.equals(route.path)) return rotate(route.body, debug != null && debug.active() ? debug : null);
             if (debug != null && debug.active()) return debug.execute(route.path, route.body);
+            if (route.path.startsWith(LIGHTS)) return lights(route);
             ByteArrayOutputStream buf = new ByteArrayOutputStream(512);
             com.overdrive.app.server.VehicleControlApiHandler.handle("POST", route.path, route.body, buf);
             JSONObject body = jsonBody(buf.toByteArray());
@@ -859,6 +904,16 @@ final class RailsCommandRunner {
             return reply;
         }
 
+        /** lights: a light switch through the router's local path, with its driving gate; replied as the API paths do. */
+        private static JSONObject lights(Route route) {
+            com.overdrive.app.byd.routing.VehicleCommandRouter.VehicleCommand cmd = lightsCommand(route.path, route.body);
+            if (cmd == null) return catalogReply(false, "not_supported", "no light " + route.path);
+            com.overdrive.app.byd.routing.VehicleCommandRouter.CommandResult r =
+                    com.overdrive.app.byd.routing.VehicleCommandRouter.getInstance().executeSdkOnly(cmd);
+            return catalogReply(r.outcome == com.overdrive.app.byd.routing.VehicleCommandRouter.Outcome.SUCCESS,
+                    r.outcome.name().toLowerCase(Locale.ROOT), r.displayMessage);
+        }
+
         private static final DaemonLogger LOG = DaemonLogger.getInstance("LauncherRails");
 
         private static String orientationName(int o) {
@@ -908,8 +963,8 @@ final class RailsCommandRunner {
 
         /**
          * DiLink 5 reads none of recirculation, defrost, Auto, Sync or purification back (the AC device's getters
-         * answer only on DiLink 3/4, and the snapshot leaves them unknown there): the car's acceptance confirms them at
-         * once.
+         * answer only on DiLink 3/4, and the snapshot leaves them unknown there), and its light switches only with the app
+         * process's next readings, seconds later: the car's acceptance confirms them at once.
          */
         @Override
         public boolean unreadable(VehicleCommand c) {
@@ -927,6 +982,9 @@ final class RailsCommandRunner {
                 case VehicleCommand.CLIMATE_SET_AUTO:
                 case VehicleCommand.CLIMATE_SET_SYNC:
                 case VehicleCommand.CLIMATE_SET_PURIFY:
+                case VehicleCommand.HEADLIGHTS:
+                case VehicleCommand.REAR_FOG_LAMP:
+                case VehicleCommand.DAYTIME_LIGHTS:
                     return true;
                 default:
                     return false;
@@ -1124,6 +1182,12 @@ final class RailsCommandRunner {
                         if (a == UNKNOWN || b == UNKNOWN) return a == UNKNOWN ? b : a;
                         return a == YES && b == YES ? YES : NO;
                     }
+                    case VehicleCommand.HEADLIGHTS: // lights
+                        return lightsReadback(c, col.readHeadlightModeNow(), UNKNOWN, UNKNOWN);
+                    case VehicleCommand.REAR_FOG_LAMP:
+                        return lightsReadback(c, UNKNOWN, col.readRearFogSwitchNow(), UNKNOWN);
+                    case VehicleCommand.DAYTIME_LIGHTS:
+                        return lightsReadback(c, UNKNOWN, UNKNOWN, col.readDrlNow());
                     default:
                         return UNKNOWN;
                 }

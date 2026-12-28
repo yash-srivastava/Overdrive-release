@@ -111,6 +111,9 @@ final class DaemonVehicleSource implements RailsHost.Source {
      * yet ([SeatFitment]); once each has answered, none is read again.
      */
     static final long SEAT_FIT_MS = 15_000L;
+    /** lights: the light switches while a panel shows them, and how often a car is asked whether its screen has any. */
+    static final long LIGHTS_MS = 1_000L;
+    static final long LIGHTS_ASK_MS = 15_000L;
 
     private final DaemonLogger log;
     private final RailsTrafficSource traffic = new RailsTrafficSource();
@@ -138,6 +141,9 @@ final class DaemonVehicleSource implements RailsHost.Source {
     private final com.overdrive.app.byd.AcVentControl.Reading airVentReading = new com.overdrive.app.byd.AcVentControl.Reading();
     private int airVentsLogged = UNKNOWN;
     private long airVentsNoSince; // when the car began answering NO (uptime), 0 while it doesn't
+    private long lightsAt; // lights: the switches' last read (uptime), and whether a panel showed them at the last pass
+    private boolean lightsWereShown;
+    private String lightsLogged = "";
     private final int[] seatFitLogged = {UNKNOWN, UNKNOWN, UNKNOWN, UNKNOWN};
     private final boolean[] seatFitRawLogged = new boolean[4];
     /** What the last "car day/night" line said: the light level's band, BYD's display day/night, the GPS sunset. */
@@ -268,6 +274,11 @@ final class DaemonVehicleSource implements RailsHost.Source {
         int rearFanLevel = UNKNOWN;
         int rearFanTop = UNKNOWN;
         int rearAcLocked = UNKNOWN;
+        // lights: the head unit's light switches, read only while a Lights panel shows them
+        int headlights = UNKNOWN;
+        int rearFog = UNKNOWN;
+        int daytimeLights = UNKNOWN;
+        int lightsOnScreen = UNKNOWN;
 
         void copyFrom(Slow o) {
             speedKmh = o.speedKmh; speedAtMs = o.speedAtMs; turnMask = o.turnMask; turnKnown = o.turnKnown;
@@ -298,6 +309,8 @@ final class DaemonVehicleSource implements RailsHost.Source {
             System.arraycopy(o.airVentRange, 0, airVentRange, 0, 16);
             rearAc = o.rearAc; rearAcOn = o.rearAcOn; rearFanLevel = o.rearFanLevel; // rear-ac
             rearFanTop = o.rearFanTop; rearAcLocked = o.rearAcLocked;
+            headlights = o.headlights; rearFog = o.rearFog; daytimeLights = o.daytimeLights; // lights
+            lightsOnScreen = o.lightsOnScreen;
         }
     }
 
@@ -386,6 +399,8 @@ final class DaemonVehicleSource implements RailsHost.Source {
         System.arraycopy(s.airVentRange, 0, out.airVentRange, 0, 16);
         out.rearAc = s.rearAc; out.rearAcOn = s.rearAcOn; out.rearFanLevel = s.rearFanLevel; // rear-ac
         out.rearFanTop = s.rearFanTop; out.rearAcLocked = s.rearAcLocked;
+        out.headlights = s.headlights; out.rearFog = s.rearFog; out.daytimeLights = s.daytimeLights; // lights
+        out.lightsOnScreen = s.lightsOnScreen;
         int lamps = out.lamps & ~(VehicleSnapshot.LAMP_TURN_LEFT | VehicleSnapshot.LAMP_TURN_RIGHT);
         int known = out.lampsKnown & ~(VehicleSnapshot.LAMP_TURN_LEFT | VehicleSnapshot.LAMP_TURN_RIGHT);
         if (s.turnKnown) {
@@ -918,6 +933,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
             changed = true;
         }
         if (readAirVentsIfDue(collector, vd, di5, refresh, now)) changed = true; // climate-vents
+        if (readLightsIfDue(collector, acc, refresh, now)) changed = true; // lights
         if (due(now, envAt, ENV_MS)) {
             envAt = now;
             readEnv();
@@ -958,6 +974,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
         powerAt = 0L; // lv2-power
         seatFitAt = 0L; // seatcaps
         airVentsAt = 0L; // climate-vents
+        lightsAt = 0L; // lights
         lightAt = displayDayNightAt = 0L;
         if (next.ambientPalette == null) ambientAt = 0L; // lv2-ambientaccent: a known palette is the trim's, kept
         eventsTotal = -1L;
@@ -1309,6 +1326,45 @@ final class DaemonVehicleSource implements RailsHost.Source {
                     : next.airVents == NO ? "the car says it has no electric front vents" : "the car doesn't say"));
         }
         return true;
+    }
+
+    /**
+     * lights: whether the reader asks the car about its light switches now: while a panel shows them ({@code shown}), at
+     * once on {@code refresh} (a command ended, the panel just opened) and every second; otherwise only with the car on
+     * and until it said that its screen has them ({@code onScreen} YES).
+     */
+    static boolean lightsDue(boolean shown, boolean refresh, boolean acc, int onScreen, long now, long at) {
+        if (shown) return refresh || due(now, at, LIGHTS_MS);
+        return acc && onScreen != YES && due(now, at, LIGHTS_ASK_MS);
+    }
+
+    private boolean readLightsIfDue(BydDataCollector collector, boolean acc, boolean refresh, long now) {
+        boolean shown = RailsHost.lightsShown();
+        boolean opened = shown && !lightsWereShown;
+        lightsWereShown = shown;
+        if (collector == null || !lightsDue(shown, refresh || opened, acc, next.lightsOnScreen, now, lightsAt)) return false;
+        lightsAt = now;
+        int screen = bit(readInt(collector::readLightsOnScreenNow));
+        if (screen != UNKNOWN) next.lightsOnScreen = screen; // no answer keeps the last one
+        if (shown) {
+            int mode = readInt(collector::readHeadlightModeNow);
+            next.headlights = mode >= VehicleSnapshot.HEADLIGHTS_OFF && mode <= VehicleSnapshot.HEADLIGHTS_DIPPED
+                    ? mode : UNKNOWN;
+            next.rearFog = bit(readInt(collector::readRearFogSwitchNow));
+            next.daytimeLights = bit(readInt(collector::readDrlNow));
+        }
+        String line = (next.lightsOnScreen == YES ? "the screen has them" : next.lightsOnScreen == NO
+                ? "a ring on the stalk has them" : "the car doesn't say where they are") + (shown ? "; headlight switch "
+                + said(next.headlights) + ", rear fog " + said(next.rearFog) + ", daytime " + said(next.daytimeLights) : "");
+        if (!line.equals(lightsLogged) && (shown || next.lightsOnScreen != UNKNOWN)) {
+            lightsLogged = line;
+            log.info("Light switches: " + line);
+        }
+        return true;
+    }
+
+    private static String said(int v) {
+        return v == UNKNOWN ? "unknown" : String.valueOf(v);
     }
 
     private void readClimateLive(BydDataCollector collector, BydVehicleData vd, boolean di5) {

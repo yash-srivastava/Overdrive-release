@@ -134,6 +134,22 @@ public final class RailsHost extends RailsServer {
         return airVentsShown;
     }
 
+    // lights: an attached launcher's Lights panel is open now, as the widgets extension last heard
+    private static volatile boolean lightsShown;
+
+    /**
+     * The widgets extension, any thread: whether a Lights panel is open now
+     * ({@link com.overdrive.rails.widgets.WidgetsContract#INTEREST_LIGHTS}). Only then does the reader read the head
+     * unit's light switches.
+     */
+    public static void setLightsShown(boolean shown) {
+        lightsShown = shown;
+    }
+
+    static boolean lightsShown() {
+        return lightsShown;
+    }
+
     // ACC known off and the panel reads off; written by the reader, read anywhere
     private static volatile boolean dark;
 
