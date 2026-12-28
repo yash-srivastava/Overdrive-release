@@ -68,7 +68,7 @@ public class VehicleCommandRouterCloudOnlyEntrypointTest {
         String source = readRouterSource();
         // Cloud legs: LOCKDOOR / OPENDOOR (the brief's "UNLOCKDOOR" does not exist); SDK legs as before.
         assertEquals(1, count(source, "return remoteCommand(client, vin, \"LOCKDOOR\", null);"));
-        assertEquals(1, count(source, "return remoteCommand(client, vin, \"OPENDOOR\", null);"));
+        assertEquals(1, count(source, "CloudOutcome outcome = remoteCommand(client, vin, \"OPENDOOR\", null);"));
         assertTrue(source.contains("return com.overdrive.app.byd.RemoteKeyControl.lock(c.getRuntimeContext());"));
         assertTrue(source.contains("return com.overdrive.app.byd.RemoteKeyControl.unlockConfirmed(\n"
                 + "                    c.getRuntimeContext(), confirmLanded ? c : null);"));
