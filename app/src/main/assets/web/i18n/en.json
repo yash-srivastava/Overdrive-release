@@ -6529,6 +6529,10 @@
     "pack_deleted": "Evidence pack deleted"
   },
   "storage": {
+    "sd_restart_title": "Stuck SD Card",
+    "sd_restart_name": "Restart the head unit automatically",
+    "sd_restart_desc": "If the SD card stops responding, only a restart brings it back. OverDrive does that once the car has been off for ten minutes, at most once a day. Sentry and remote access are gone for about two minutes.",
+    "sd_restart_failed": "The setting could not be saved.",
     "sd_format_button": "Format SD card",
     "sd_format_capacity": "capacity",
     "sd_format_check_again": "Check again",

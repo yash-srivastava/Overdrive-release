@@ -528,6 +528,9 @@ public class StorageManager {
     private volatile String writeFaultRemountClass = null;
     // Reader request count when the SD card was found stuck; -1 = not stuck. It stays frozen until a re-enumeration.
     private volatile long sdStuckAtRequests = -1;
+    private volatile String sdStuckVolumeId;
+    private final StuckCardRestart stuckCardRestart = new StuckCardRestart();   // the cleanup tick's
+    private final AtomicBoolean stuckCardJobRunning = new AtomicBoolean(false);
     private final java.util.concurrent.atomic.AtomicReferenceArray<WriteTest> writeTests =
             new java.util.concurrent.atomic.AtomicReferenceArray<>(2);
 
@@ -6156,12 +6159,96 @@ public class StorageManager {
         long[] after = sdIoCounters(volumeId);
         if (!failedBeforeReader(before, after)) return false;
         boolean first = sdStuckAtRequests == -1;
+        sdStuckVolumeId = volumeId;
         sdStuckAtRequests = after[1];
         logWarn("SD volume " + volumeId + " is stuck: " + (after[0] - before[0])
             + " I/Os ended without a request to the card reader — not remounting it; only a head unit"
             + " restart brings it back");
-        if (first) notifySdStuck();
+        if (first) notifySdStuck(isStuckCardRestartOn() ? "notifications.storage_stuck_title_sd_auto"
+                        : "notifications.storage_stuck_title_sd",
+                isStuckCardRestartOn() ? "notifications.storage_stuck_body_sd_auto"
+                        : "notifications.storage_stuck_body_sd");
         return true;
+    }
+
+    public static boolean isStuckCardRestartSupported() {
+        return StuckCardRestart.supported(Build.PRODUCT, Build.DEVICE, Build.VERSION.SDK_INT);
+    }
+
+    /** The driver's choice; see {@link StuckCardRestart}. */
+    public static boolean isStuckCardRestartOn() {
+        return isStuckCardRestartSupported() && storageSettings().optBoolean("sdStuckRestart", false);
+    }
+
+    public static boolean setStuckCardRestart(boolean on) {
+        return saveStorageSetting("sdStuckRestart", on);
+    }
+
+    private static JSONObject storageSettings() {
+        JSONObject storage = com.overdrive.app.config.UnifiedConfigManager.loadConfig().optJSONObject("storage");
+        return storage != null ? storage : new JSONObject();
+    }
+
+    private static boolean isCarOff() {
+        return com.overdrive.app.monitor.AccMonitor.isAccStateAuthoritative()
+                && !com.overdrive.app.monitor.AccMonitor.isAccOn();
+    }
+
+    /** Every 30 s: finds a stuck card while the car is parked, and restarts the head unit if the driver chose that. */
+    private void checkStuckCardRestart() {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (!stuckCardRestart.offLongEnough(isCarOff(), now) || !isStuckCardRestartOn()) return;
+        File dir = sdCardRecordingsDir;
+        boolean stuck = sdStuckAtRequests >= 0;
+        if (stuck ? !StuckCardRestart.dayPassed(lastStuckCardRestart(), System.currentTimeMillis())
+                        || !mayRestartForStuckCard()
+                : dir == null || sdWriteFault != null || !stuckCardRestart.testDue(now)) return;
+        if (!stuckCardJobRunning.compareAndSet(false, true)) return;
+        Thread job = new Thread(() -> {
+            try {
+                if (!stuck) {
+                    reportWriteFault(dir, false);  // a refused write is tried again, and that shows whether it is stuck
+                } else if (!StuckCardRestart.run(this::mayRestartForStuckCard, lastStuckCardRestart(),
+                        System.currentTimeMillis(), StorageManager::noteStuckCardRestart, () -> {
+                            logWarn("SD card is stuck and the car is parked: restarting the head unit in 20 s");
+                            notifySdStuck("notifications.storage_restart_title_sd", "notifications.storage_restart_body_sd");
+                        }, 20_000L, com.overdrive.app.server.VehicleControlApiHandler::restartHeadUnit)) {
+                    logInfo("Head unit restart for the SD card called off");
+                }
+            } catch (Throwable e) {
+                logWarn("Stuck SD card check failed: " + e.getMessage());
+            } finally {
+                stuckCardJobRunning.set(false);
+            }
+        }, "StuckCardRestart");
+        job.setDaemon(true);
+        job.start();
+    }
+
+    /** What has to hold at the moment of the restart. What can't be read counts against it. */
+    private boolean mayRestartForStuckCard() {
+        return isStuckCardRestartOn() && isCarOff() && isSdStillStuck(sdIoCounters(sdStuckVolumeId))
+                && !isAnyClipEncoderWriting() && !sdCardFormatActive
+                && !com.overdrive.app.config.ServiceVisit.isHidden()
+                && com.overdrive.app.byd.routing.DrivingSafetyGuard.getIviRebootBlockReason() == null
+                && !com.overdrive.app.byd.BydDataCollector.getInstance().isUpdateInstalling();
+    }
+
+    private static long lastStuckCardRestart() {
+        return storageSettings().optLong("sdStuckRestartAtMs", 0L);
+    }
+
+    private static boolean noteStuckCardRestart(long atMs) {
+        return saveStorageSetting("sdStuckRestartAtMs", atMs);
+    }
+
+    private static boolean saveStorageSetting(String key, Object value) {
+        try {
+            return com.overdrive.app.config.UnifiedConfigManager.updateSection("storage",
+                    new JSONObject().put(key, value));
+        } catch (org.json.JSONException e) {
+            return false;
+        }
     }
 
     /** I/O counters of the disk behind an SD volume id, or null (see {@link #scsiIoCounters}). */
@@ -6868,14 +6955,14 @@ public class StorageManager {
     }
 
     /** Same type and tag as the write-fault alert, which it replaces. */
-    private void notifySdStuck() {
+    private void notifySdStuck(String title, String body) {
         try {
             com.overdrive.app.notifications.NotificationBus.get().publish(
                 new com.overdrive.app.notifications.NotificationEvent(
                     "storage.write.error",
                     com.overdrive.app.notifications.NotificationEvent.Severity.WARN,
-                    com.overdrive.app.server.Messages.get("notifications.storage_stuck_title_sd"),
-                    com.overdrive.app.server.Messages.get("notifications.storage_stuck_body_sd"),
+                    com.overdrive.app.server.Messages.get(title),
+                    com.overdrive.app.server.Messages.get(body),
                     "storage-write-fault-sd",
                     "/storage.html",
                     new JSONObject().put("volume", StorageType.SD_CARD.name())));
@@ -12774,6 +12861,7 @@ public class StorageManager {
         cleanupScheduler.scheduleAtFixedRate(() -> {
             try {
                 maybeRetestWriteFaults();  // two volatile reads unless a card is latched
+                checkStuckCardRestart();
                 // Don't run un-gated cleanup before the encoder probe is wired.
                 // Daemon-init ordering: startPeriodicCleanup() fires early
                 // (before pipeline.init), so the first scheduled tick at

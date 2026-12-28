@@ -5319,6 +5319,16 @@ public class BydDataCollector {
         return info;
     }
 
+    /** BYD is installing an update, or keeps the car from switching on because of one. True when that can't be read. */
+    public boolean isUpdateInstalling() {
+        Object state = BydDeviceHelper.callGetter(otaDevice, "getOTAState");
+        Object forbidden = BydDeviceHelper.callGetter(otaDevice, "getPowerOnForbidState");
+        logger.info("BYD update state " + state + ", switching on forbidden " + forbidden);
+        if (!(state instanceof Number) && !(forbidden instanceof Number)) return true;
+        return state instanceof Number && ((Number) state).intValue() == 1
+                || forbidden instanceof Number && ((Number) forbidden).intValue() == 1;
+    }
+
     /** Live AC power state: 0=off, 1=on, or UNAVAILABLE for every other SDK value. */
     public int readAcPowerNow() {
         if (isDiLink5BridgeConsumer()) {
