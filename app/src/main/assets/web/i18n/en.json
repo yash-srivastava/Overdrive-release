@@ -8120,6 +8120,7 @@
     "simple_lock_desc": "Also locks if your phone dies or its Bluetooth is off.",
     "simple_lock_key_inside": "Even with your key inside.",
     "simple_not_saved": "Could not save. Try again.",
+    "simple_changed": "The settings changed meanwhile, so nothing was sent. Please try again.",
     "simple_warn_lock": "Your car can lock with people or pets inside.",
     "simple_warn_near": "If you are near, your car may unlock now.",
     "simple_ask_on": "Turn on automatic unlock and lock?",

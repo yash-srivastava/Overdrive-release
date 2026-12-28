@@ -194,6 +194,8 @@ async function keepAwake() {
 
     f.answer = true;
     await f.press('raSimpleFixBtn', status({}, off));
+    assert.strictEqual(f.posts().length, 0, 'read again after the answer');
+    await f.respond('status', status({}, off));
     same(f.posts(), [{ di5ParkedKeepAlive: true, applyCurrentAccState: true }]);
     await f.respond(sentry, { success: true });
     await f.respond('status', status());
@@ -210,10 +212,27 @@ async function keepAwake() {
     await f.press('raSimpleFixBtn', status());
     assert.strictEqual(f.asked.length + f.posts().length, 0);
 
+    // Changed while the question stood: the answer no longer counts. Lock turned on elsewhere, then keep-alive itself.
+    for (const [now, words] of [[status({}, off), 'The settings changed meanwhile, so nothing was sent. Please try again.'], [status({ lockEnabled: false }), '']]) {
+        f = await loaded({ lockEnabled: false }, off);
+        await f.press('raSimpleFixBtn', status({ lockEnabled: false }, off));
+        await f.respond('status', now);
+        assert.strictEqual(f.asked.length, 1);
+        assert.strictEqual(f.posts().length, 0);
+        assert.strictEqual(f.get('raError').textContent, words);
+    }
+
+    // No answer to that second read: nothing is sent.
+    f = await loaded({}, off);
+    await f.press('raSimpleFixBtn', status({}, off));
+    await f.respond('status', { success: false, error: 'link lost' });
+    assert.strictEqual(f.posts().length, 0);
+
     // Refused, or accepted without effect: say so and keep the button.
     for (const [reply, words] of [[{ success: false, error: 'No room' }, 'No room'], [{ success: true }, 'Could not save. Try again.']]) {
         f = await loaded({}, off);
         await f.press('raSimpleFixBtn', status({}, off));
+        await f.respond('status', status({}, off));
         await f.respond(sentry, reply);
         await f.respond('status', status({}, off));
         assert.strictEqual(f.get('raError').textContent, words);
@@ -223,6 +242,7 @@ async function keepAwake() {
     // Saved, but the car no longer answers: claim nothing.
     f = await loaded({}, off);
     await f.press('raSimpleFixBtn', status({}, off));
+    await f.respond('status', status({}, off));
     await f.respond(sentry, { success: true });
     await f.respond('status', { success: false, error: 'link lost' });
     assert.strictEqual(f.state(), "Can't reach the car.");

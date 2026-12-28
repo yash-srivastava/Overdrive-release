@@ -2549,23 +2549,36 @@ var RemoteAccess = (function () {
     }
     /** Sentry's own setting. OverDrive then stays up while parked, so it arms the car like the other buttons. */
     function simpleKeepAwake() {
-        return simpleFresh(function () {
-            if (state.status.blockedBy !== 'di5_keep_alive_off') return null;
+        // What the driver is asked, empty once it is on.
+        function question() {
+            if (state.status.blockedBy !== 'di5_keep_alive_off') return '';
             var f = simpleFacts(), words = [tr('simple_di5_battery', 'This uses more 12V battery while parked and stops if it runs low. If Sentry is on, it records too. Check that it works on your car.')];
             // Refused once the car is off, so nothing can unlock right now.
-            if (f.live) words = warnings(f.lock, false, f.phone).concat(words);
-            return simpleAsk(tr('simple_ask_di5', 'Turn on DiLink 5 parked keep-alive?'), words.join(' '), tr('simple_turn_on', 'Turn on')).then(function (yes) {
-                if (!yes) return null;
-                var failure = null;
-                error(''); state.mutation++; setBusy(true);
-                // The flag makes the car refuse once it is off: this park's holds are already decided.
-                return requestJson('/api/surveillance/config', { di5ParkedKeepAlive: true, applyCurrentAccState: true }).catch(function (err) { failure = err; })
-                    .then(refresh).then(function () {
-                        setBusy(false);
-                        if (!failure && !simple.offline && state.status.blockedBy === 'di5_keep_alive_off')
-                            failure = new Error(tr('simple_not_saved', 'Could not save. Try again.'));
-                        if (failure) error(failure.message);
-                    });
+            return (f.live ? warnings(f.lock, false, f.phone).concat(words) : words).join(' ');
+        }
+        function save() {
+            var failure = null;
+            error(''); state.mutation++; setBusy(true);
+            // The flag makes the car refuse once it is off: this park's holds are already decided.
+            return requestJson('/api/surveillance/config', { di5ParkedKeepAlive: true, applyCurrentAccState: true }).catch(function (err) { failure = err; })
+                .then(refresh).then(function () {
+                    setBusy(false);
+                    if (!failure && !simple.offline && state.status.blockedBy === 'di5_keep_alive_off')
+                        failure = new Error(tr('simple_not_saved', 'Could not save. Try again.'));
+                    if (failure) error(failure.message);
+                });
+        }
+        return simpleFresh(function () {
+            var asked = question();
+            if (!asked) return null;
+            return simpleAsk(tr('simple_ask_di5', 'Turn on DiLink 5 parked keep-alive?'), asked, tr('simple_turn_on', 'Turn on')).then(function (yes) {
+                // The question may have stood for a while: the answer counts only for what it said.
+                return yes ? simpleFresh(function () {
+                    var now = question();
+                    if (now === asked) return save();
+                    if (now) error(tr('simple_changed', 'The settings changed meanwhile, so nothing was sent. Please try again.'));
+                    return null;
+                }) : null;
             });
         });
     }
