@@ -321,6 +321,25 @@
                     </div>
                 </div>
 
+                <!-- Head unit restart for a card reader that hangs: DiLink 3 only, off by default. -->
+                <div class="card" id="sdRestartCard" style="display:none;">
+                    <div class="card-header"><div class="card-title"><span data-i18n="storage.sd_restart_title">Stuck SD Card</span></div></div>
+                    <div class="card-body">
+                        <div class="setting-row" style="border-bottom:none;">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="storage.sd_restart_name">Restart the head unit automatically</div>
+                                <div class="setting-desc" data-i18n="storage.sd_restart_desc">If the SD card stops responding, only a restart brings it back. OverDrive does that once the car has been off for ten minutes, at most once a day. Sentry and remote access are gone for about two minutes.</div>
+                            </div>
+                            <div class="setting-control">
+                                <label class="toggle-switch">
+                                    <input type="checkbox" id="sdRestartEnabled" onchange="StoragePage.toggleSdRestart()">
+                                    <span class="toggle-slider"></span>
+                                </label>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
                 <!-- SD-card formatting is intentionally separate from cleanup: it erases the entire card. -->
                 <div class="card" id="sdFormatCard" style="display:none;">
                     <div class="card-header"><div class="card-title"><span data-i18n="storage.sd_format_title">SD Card Format</span></div></div>
@@ -476,7 +495,7 @@
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/storage-budget.js?v=9"></script>
     <script src="../shared/settings-hydration.js?v=1"></script>
-    <script src="../shared/storage.js?v=13"></script>
+    <script src="../shared/storage.js?v=14"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');

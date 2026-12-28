@@ -4078,11 +4078,7 @@ public class VehicleControlApiHandler {
                             response.put("success", false);
                             response.put("error", Messages.get("vehicle_control.blocked_driving"));
                         } else {
-                            new ProcessBuilder(
-                                    "sh", "-c",
-                                    com.overdrive.app.util.ScratchRoot.remap("sleep 1; svc power reboot >/dev/null 2>&1 & "
-                                            + "sleep 2; reboot >/dev/null 2>&1"))
-                                    .start();
+                            restartHeadUnit();
                             response.put("success", true);
                             response.put("message", Messages.get("vehicle_control.ivi_reboot_requested"));
                             logger.info("IVI reboot requested from "
@@ -4098,6 +4094,16 @@ public class VehicleControlApiHandler {
             response.put("error", e.getMessage());
         }
         HttpResponse.sendJson(out, response.toString());
+    }
+
+    /** Restarts Android in a second. The caller has checked that the car is parked. */
+    public static void restartHeadUnit() {
+        try {
+            new ProcessBuilder("sh", "-c", com.overdrive.app.util.ScratchRoot.remap(
+                    "sleep 1; svc power reboot >/dev/null 2>&1 & sleep 2; reboot >/dev/null 2>&1")).start();
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
     }
 
     /**

@@ -373,6 +373,9 @@ public class QualitySettingsApiHandler {
             response.put("sdCardTotalFormatted", StorageManager.formatSize(sdTotal));
         }
 
+        response.put("sdStuckRestartSupported", StorageManager.isStuckCardRestartSupported());
+        response.put("sdStuckRestart", StorageManager.isStuckCardRestartOn());
+
         // USB info
         response.put("usbAvailable", storage.isUsbAvailable());
         response.put("usbPath", storage.getUsbPath());
@@ -435,6 +438,19 @@ public class QualitySettingsApiHandler {
             if ((lowersLimit(settings, "recordingsLimitMb", storage.getRecordingsLimitMb())
                     || lowersLimit(settings, "surveillanceLimitMb", storage.getSurveillanceLimitMb()))
                     && !StepUpGate.requireBundle("storage", Messages.get("stepup.delete_recordings"), out)) return;
+
+            // Its switch saves on its own, without the clean-up a new limit needs.
+            if (settings.has("sdStuckRestart")) {
+                boolean on = settings.getBoolean("sdStuckRestart");
+                if (!StorageManager.isStuckCardRestartSupported() || !StorageManager.setStuckCardRestart(on)) {
+                    HttpResponse.sendJsonError(out, Messages.get("errors.quality_config_section_save_failed"));
+                    return;
+                }
+                CameraDaemon.log("Head unit restart for a stuck SD card: " + (on ? "on" : "off"));
+                HttpResponse.sendJson(out, new JSONObject().put("success", true)
+                        .put("sdStuckRestart", StorageManager.isStuckCardRestartOn()).toString());
+                return;
+            }
 
             // Handle storage type changes first (before limit changes)
             boolean storageTypeChanged = false;
