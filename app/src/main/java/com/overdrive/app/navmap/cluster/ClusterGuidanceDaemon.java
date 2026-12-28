@@ -102,9 +102,18 @@ public final class ClusterGuidanceDaemon {
                 : di3() && settings.optBoolean("clusterGuidanceEnabled", false);
     }
 
+    /**
+     * The windshield HUD does not depend on the cluster transport family. The Sealion 7
+     * (DX_BYD_AUTO) on Android 11 to 13 uses the AAOS_HDMI transport and still has the HUD.
+     */
+    static boolean hudSupported(String transport) {
+        return ClusterTransport.DILINK5.equals(transport)
+                || ClusterTransport.AAOS_HDMI.equals(transport);
+    }
+
     static boolean hudEnabledForPlatform() {
         JSONObject settings = settings();
-        return settings != null && ClusterTransport.isDiLink5()
+        return settings != null && hudSupported(ClusterTransport.currentTransport())
                 && settings.optBoolean("clusterGuidanceDi5HudEnabled", false);
     }
 
@@ -261,14 +270,15 @@ public final class ClusterGuidanceDaemon {
     public static JSONObject status() throws Exception {
         JSONObject settings = settings();
         boolean di5 = ClusterTransport.isDiLink5(), di3 = di3();
+        boolean hud = hudSupported(ClusterTransport.currentTransport());
         synchronized (LOCK) {
             return new JSONObject()
                     .put("success", true)
                     .put("enabled", settings != null && settings.optBoolean("clusterGuidanceEnabled", false))
                     .put("di5StripEnabled", settings != null && settings.optBoolean("clusterGuidanceDi5StripEnabled", false))
                     .put("di5HudEnabled", settings != null && settings.optBoolean("clusterGuidanceDi5HudEnabled", false))
-                    .put("di5HudSupported", di5)
-                    .put("platformSupported", di3 || di5)
+                    .put("di5HudSupported", hud)
+                    .put("platformSupported", di3 || di5 || hud)
                     .put("windshieldHudSupported", di3)
                     .put("di5StripExperimental", di5)
                     .put("capability", di5 ? "experimental_cluster_service"
