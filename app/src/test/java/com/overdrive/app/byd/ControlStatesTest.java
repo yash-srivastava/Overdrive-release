@@ -80,4 +80,37 @@ public class ControlStatesTest {
         assertEquals("high", ControlStates.option(2, "standard", "high"));
         assertNull(ControlStates.option(-1, "standard", "high"));
     }
+
+    /** Answers the readings in turn, then keeps repeating the last one. */
+    private static java.util.function.IntSupplier car(int... readings) {
+        int[] next = {0};
+        return () -> readings[Math.min(next[0]++, readings.length - 1)];
+    }
+
+    private static boolean took(int wanted, java.util.function.IntSupplier car) {
+        return ControlStates.took(wanted, ControlStates.settle(wanted, car, () -> true));
+    }
+
+    @Test
+    public void aWriteTheCarIgnoredIsReportedAsNotDone() {
+        assertFalse(took(1, car(0)));
+        assertFalse(took(0, car(1)));
+    }
+
+    @Test
+    public void aCarThatNeedsAMomentStillCountsAsDone() {
+        assertEquals(true, took(1, car(1)));
+        assertEquals(true, took(1, car(0, 0, 0, 1)));
+    }
+
+    @Test
+    public void withoutAReadbackAWriteCountsAsDone() {
+        assertEquals(true, took(1, car(ControlStates.UNKNOWN)));
+        int[] reads = {0};
+        ControlStates.settle(1, () -> { reads[0]++; return ControlStates.UNKNOWN; }, () -> true);
+        assertEquals("doesn't keep waiting for a car that can't say", 1, reads[0]);
+        int[] pauses = {0};
+        assertEquals("cut short after an old reading", ControlStates.UNKNOWN,
+                ControlStates.settle(1, car(0), () -> pauses[0]++ == 0));
+    }
 }
