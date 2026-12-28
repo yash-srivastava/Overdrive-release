@@ -19,14 +19,17 @@ object AboutApiHandler {
         }
 
         // Do not ask the daemon/bodywork collector for a VIN here. Unlike native About, this
-        // response can travel over a LAN or tunnel and therefore exposes version metadata only.
+        // response can travel over a LAN or tunnel, so it exposes no vehicle identifier.
         val info = VehicleVersionInfoProvider.read(vin = null)
-        HttpResponse.sendJson(out, responseFor(info).toString())
+        val vehicleModel = ModelsApiHandler.selectedVehicleModelName()
+        HttpResponse.sendJson(out, responseFor(info, vehicleModel).toString())
         return true
     }
 
-    internal fun responseFor(info: VehicleVersionInfo): JSONObject {
-        val response = JSONObject().put("success", true)
+    internal fun responseFor(info: VehicleVersionInfo, vehicleModel: String? = null): JSONObject {
+        val response = JSONObject()
+            .put("success", true)
+            .put("vehicleModel", vehicleModel ?: JSONObject.NULL)
         for ((key, value) in VehicleVersionInfoProvider.webValues(info)) {
             response.put(key, value ?: JSONObject.NULL)
         }

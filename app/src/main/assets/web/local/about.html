@@ -414,6 +414,10 @@
                         <p class="about-section-sub" data-i18n="about.vehicle_sub">Version information reported by this car.</p>
                         <div class="vehicle-info-card" aria-live="polite">
                             <div class="vehicle-info-row">
+                                <span class="vehicle-info-label" data-i18n="about.vehicle_model">Vehicle model</span>
+                                <span class="vehicle-info-value" data-vehicle-info="vehicleModel">—</span>
+                            </div>
+                            <div class="vehicle-info-row">
                                 <span class="vehicle-info-label" data-i18n="about.vehicle_firmware">Firmware</span>
                                 <span class="vehicle-info-value" data-vehicle-info="firmware">—</span>
                             </div>
@@ -590,7 +594,7 @@
         }
 
         const VEHICLE_INFO_KEYS = [
-            'firmware', 'dsp', 'mcu', 'android', 'securityPatch', 'headUnit'
+            'vehicleModel', 'firmware', 'dsp', 'mcu', 'android', 'securityPatch', 'headUnit'
         ];
         let vehicleInfoData = null;
         let vehicleInfoFailed = false;

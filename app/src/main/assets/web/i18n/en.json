@@ -5107,6 +5107,7 @@
     "contributors_sub": "People who've shipped code to OverDrive.",
     "vehicle_title": "Vehicle & head unit",
     "vehicle_sub": "Version information reported by this car.",
+    "vehicle_model": "Vehicle model",
     "vehicle_firmware": "Firmware",
     "vehicle_dsp": "DSP",
     "vehicle_mcu": "MCU",
