@@ -14,6 +14,13 @@
     <string name="projection_guidance_di3">DiLink 3 cluster strip and windshield guidance (needs an in-car check)</string>
     <string name="projection_guidance_di5">Experimental DiLink 5 cluster strip</string>
     <string name="projection_guidance_notifications">Map notification access</string>
+    <string name="projection_notification_access_off">This car has no Android screen for notification access, so OverDrive can turn it on itself.\n\nAndroid then shows OverDrive the notifications of all apps. OverDrive only uses the ones from Google Maps and Waze, for your turns and for automations that check whether you are navigating.\n\nYou can turn it off again with this button.</string>
+    <string name="projection_notification_access_on">OverDrive has notification access. Android shows it the notifications of all apps, and OverDrive only uses the ones from Google Maps and Waze, for your turns and for automations that check whether you are navigating.\n\nWithout it, OverDrive does not see routes in Google Maps and Waze. Navigation in OverDrive keeps working.</string>
+    <string name="projection_notification_access_allow">Allow</string>
+    <string name="projection_notification_access_turn_off">Turn off</string>
+    <string name="projection_notification_access_allowed">Notification access is on.</string>
+    <string name="projection_notification_access_stopped">Notification access is off.</string>
+    <string name="projection_notification_access_failed">Could not change notification access. Try again when the camera service is connected.</string>
     <string name="projection_guidance_setup">Save, then start navigation in RoadSense. Google Maps or Waze also need Map notification access.\n\nKeep the DiLink 3 HUD on and stop any built-in navigation. If your car offers a HUD setting for navigation content, enable it; not every model has one. This toggle does not power the HUD, and arrow rendering still needs an in-car check.</string>
     <string name="projection_guidance_setup_di5">Save, then start navigation in RoadSense. Google Maps or Waze also need Map notification access.\n\nThe DiLink 5 cluster strip is experimental. Stop any full-screen cluster cast or map before testing it.</string>
     <string name="projection_keyboard_auto">Automatically open the DiLink 5 keyboard on cluster text fields</string>
