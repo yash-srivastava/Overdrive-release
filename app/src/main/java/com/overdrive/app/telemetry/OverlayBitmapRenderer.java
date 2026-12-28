@@ -22,6 +22,8 @@ import java.util.Date;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
 
 /**
  * Telemetry overlay renderer with solid PNG icons tinted via alpha extraction
@@ -105,7 +107,7 @@ public class OverlayBitmapRenderer {
     };
 
     private final DaemonLogger logger;
-    private final OverlayDoubleBuffer doubleBuffer;
+    private final OverlayDoubleBuffer<Bitmap> doubleBuffer;
     private final Paint bgPaint, speedPaint, unitPaint, gearPaint;
     private final Paint iconPaint, labelPaint, timePaint;
     private final Paint valuePaint, glyphStroke, glyphFill;
@@ -158,8 +160,7 @@ public class OverlayBitmapRenderer {
     // because setOverlayEnabled is called from IPC/API/daemon threads that can
     // race the recorder's release().
     private static final long WORKER_PERIOD_MS = 500L;  // 2 Hz, matches the old stride cadence
-    private Thread workerThread;
-    private volatile boolean workerRunning = false;
+    private volatile Thread workerThread;
     private volatile TelemetryDataCollector workerCollector;
     // Monotonic tick owned by the worker, driving the turn-signal/seatbelt blink
     // (blink = (tick/3)%2). Must NOT reuse the GL frame counter — the worker is
@@ -173,7 +174,9 @@ public class OverlayBitmapRenderer {
 
     public OverlayBitmapRenderer() {
         logger = DaemonLogger.getInstance("OverlayRenderer");
-        doubleBuffer = new OverlayDoubleBuffer(WIDTH, HEIGHT);
+        doubleBuffer = new OverlayDoubleBuffer<>(
+                Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888),
+                Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888), Bitmap::recycle);
         dateFmt = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
         timeFmt = new SimpleDateFormat("HH:mm:ss", Locale.US);
 
@@ -275,28 +278,32 @@ public class OverlayBitmapRenderer {
      */
     public synchronized void startWorker(TelemetryDataCollector collector) {
         this.workerCollector = collector;
-        if (workerRunning) return;
-        workerRunning = true;
+        if (workerThread != null) return;
         Thread t = new Thread(() -> {
             // Background: the overlay is cosmetic burn-in; never let it
             // contend with the realtime encoder/GL threads on the shared SoC.
             com.overdrive.app.daemon.DaemonThreads.apply(com.overdrive.app.daemon.DaemonThreads.Work.HOUSEKEEPING);
-            while (workerRunning) {
+            Thread self = Thread.currentThread();
+            while (workerThread == self && !self.isInterrupted()) {
+                long generation = doubleBuffer.generation();
                 try {
+                    if (workerThread != self) break;
                     TelemetryDataCollector c = workerCollector;
                     if (c != null) {
                         // getLatestSnapshot is a lock-free volatile read of an
                         // immutable snapshot — zero contention with the poller.
                         TelemetrySnapshot snap = c.getLatestSnapshot();
-                        renderFrame(snap, workerTick++);
+                        renderFrame(snap, generation);
                     }
                 } catch (Throwable t2) {
                     // Never let a raster error kill the worker loop.
                 }
-                try {
-                    Thread.sleep(WORKER_PERIOD_MS);
-                } catch (InterruptedException ie) {
-                    break;  // stopWorker interrupted us — exit promptly
+                // A new generation can wake the worker before its normal next tick.
+                long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(WORKER_PERIOD_MS);
+                while (workerThread == self && !self.isInterrupted() && generation == doubleBuffer.generation()) {
+                    long waitNs = deadline - System.nanoTime();
+                    if (waitNs <= 0) break;
+                    LockSupport.parkNanos(waitNs);
                 }
             }
         }, "OverlayRaster");
@@ -311,10 +318,10 @@ public class OverlayBitmapRenderer {
      * Idempotent and safe to call twice / after release.
      */
     public synchronized void stopWorker() {
-        workerRunning = false;
         Thread t = workerThread;
         workerThread = null;
         if (t != null) {
+            invalidateRaster();
             t.interrupt();
             try {
                 t.join(1000);
@@ -325,10 +332,23 @@ public class OverlayBitmapRenderer {
         workerCollector = null;
     }
 
-    private void renderFrame(TelemetrySnapshot snap, int fc) {
+    /** Discards pending pixels and prevents a draw already in progress from publishing. */
+    public void invalidateRaster() {
+        doubleBuffer.invalidate();
+    }
+
+    /** Wakes an already-running worker after a recording boundary. */
+    public void wakeRaster() {
+        LockSupport.unpark(workerThread);
+    }
+
+    private void renderFrame(TelemetrySnapshot snap, long generation) {
+        Bitmap bmp = doubleBuffer.getBackForWriting(generation);
+        if (bmp == null) return;
+        boolean complete = false;
         try {
+            final int fc = workerTick++;
             final TelemetryFields fields = activeFields;
-            Bitmap bmp = doubleBuffer.getBackForWriting();
             Canvas c = new Canvas(bmp);
             c.drawColor(Color.TRANSPARENT, android.graphics.PorterDuff.Mode.CLEAR);
             contentScaled = false;
@@ -511,9 +531,11 @@ public class OverlayBitmapRenderer {
             if (saveCount >= 0) c.restoreToCount(saveCount);
             contentScaled = false;
 
-            doubleBuffer.markBackReady();
+            complete = true;
         } catch (Exception e) {
             logger.error("Overlay render error", e);
+        } finally {
+            doubleBuffer.finishWriting(generation, complete);
         }
     }
 

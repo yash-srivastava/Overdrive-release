@@ -56,7 +56,7 @@ public final class DaemonBootstrap {
             // PermissionBypassContext fakes PERMISSION_GRANTED locally, but pm grant
             // ensures the OS-level permission state is correct for cases where the
             // BYD HAL native layer checks permissions outside our context wrapper.
-            PermissionGranter.grantAllPermissions(BOOTSTRAP_PACKAGE);
+            PermissionGranter.grantAllPermissions(BOOTSTRAP_PACKAGE, appContext.getPackageManager());
             
             // Step 3: Verify Safe.s() decryption works (pure Java, no native libs needed)
             if (verifySafeWorking()) {

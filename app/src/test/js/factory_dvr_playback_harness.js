@@ -47,7 +47,7 @@ async function setup() {
     await flush();
     const click = index => ids.factoryList.children[index].children[2].children[0].click();
     const status = () => ids.factoryStatus.textContent;
-    assert.strictEqual(status(), '2 factory videos');
+    assert.strictEqual(status(), '2 BYD dashcam videos');
     return { ids, player, pending, click, status };
 }
 
@@ -57,7 +57,7 @@ async function main() {
     h.click(0); h.click(1);
     h.pending[1].resolve(); h.pending[0].reject(new Error('interrupted'));
     await flush();
-    assert.strictEqual(h.status(), '2 factory videos', 'obsolete playback rejection');
+    assert.strictEqual(h.status(), '2 BYD dashcam videos', 'obsolete playback rejection');
     assert.strictEqual(h.ids.factoryPlaying.textContent, 'b.mp4');
     assert.strictEqual(h.player.src, '/api/factory-dvr/file?id=b');
 
@@ -66,7 +66,7 @@ async function main() {
     h.click(0); h.click(0);
     h.pending[0].reject(new Error('interrupted'));
     await flush();
-    assert.strictEqual(h.status(), '2 factory videos', 'same-clip obsolete rejection');
+    assert.strictEqual(h.status(), '2 BYD dashcam videos', 'same-clip obsolete rejection');
     h.pending[1].resolve();
 
     // Refresh stops playback; its list status must not be overwritten.
@@ -75,7 +75,7 @@ async function main() {
     await flush();
     h.pending[0].reject(new Error('interrupted'));
     await flush();
-    assert.strictEqual(h.status(), '2 factory videos', 'rejection after refresh');
+    assert.strictEqual(h.status(), '2 BYD dashcam videos', 'rejection after refresh');
     assert.strictEqual(h.ids.factoryPlayerPanel.style.display, 'none');
 
     // Genuine failure of the current play attempt remains visible.
@@ -90,7 +90,7 @@ async function main() {
     h = await setup();
     h.player.play = () => undefined;
     h.click(0);
-    assert.strictEqual(h.status(), '2 factory videos');
+    assert.strictEqual(h.status(), '2 BYD dashcam videos');
     h.player.listeners.error();
     assert.strictEqual(h.status(), failure, 'native media error');
     console.log('factory_dvr_playback_harness: 5 scenarios passed');

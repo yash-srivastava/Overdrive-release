@@ -1,5 +1,6 @@
 package com.overdrive.app.surveillance;
 
+import com.overdrive.app.diagnostics.PipelineStats;
 import com.overdrive.app.storage.removable.RemovableStorageFs;
 
 import android.graphics.ImageFormat;
@@ -266,6 +267,9 @@ public class HardwareEventRecorderGpu {
     private volatile long preRecordFencePtsUs = Long.MIN_VALUE;
     private volatile long preRecordFenceSetAtElapsedMs = 0L;
     private static final long PRE_RECORD_FENCE_TTL_MS = 120_000L;
+    // Only the panoramic recorder supplies a capture-time floor across a lane gap.
+    private volatile java.util.function.LongSupplier recorderLaneHistoryFloor;
+    private volatile long initialLiveLaneFloorPtsUs = Long.MIN_VALUE;
     // Audio PTS rebasing. Audio packets share the muxer's monotonic timeline
     // with video — both are rebased against the SAME ptsOriginUs so A/V
     // remain time-aligned in the output mp4. Audio packets that arrive
@@ -851,14 +855,22 @@ public class HardwareEventRecorderGpu {
         // for stats/PTS-tracking sees the original encoder timestamp.
         long absolutePts = info.presentationTimeUs;
         info.presentationTimeUs = rebasedPts;
+        long writeStart = PipelineStats.startWrite();
         try {
             mux.writeSampleData(trackIdx, data, info);
         } catch (Exception e) {
+            PipelineStats.count(PipelineStats.WRITE_FAILED);
             info.presentationTimeUs = absolutePts;
             throw e instanceof RuntimeException
                 ? (RuntimeException) e : new RuntimeException(e);
         }
         info.presentationTimeUs = absolutePts;
+        PipelineStats.count(PipelineStats.WRITE);
+        if (firstFramePtsUs < 0) PipelineStats.count(PipelineStats.FIRST_WRITE);
+        if (writeStart != 0L) {
+            PipelineStats.timing(PipelineStats.WRITE_TIME, System.nanoTime() - writeStart);
+            if (drainUs > 0) PipelineStats.timing(PipelineStats.PACKET_AGE, writeStart - drainUs * 1000L);
+        }
         // Track REBASED PTS for duration computation. The close path uses
         // (lastFramePtsUs - firstFramePtsUs) which on a rebased timeline
         // is just lastFramePtsUs (since firstFramePtsUs == 0).
@@ -1472,7 +1484,6 @@ public class HardwareEventRecorderGpu {
     // SOTA: Background drainer thread (moves SD card I/O off GL thread)
     private volatile boolean drainerRunning = false;
     private Thread drainerThread;
-    private static final int DRAIN_INTERVAL_MS = 16;  // ~60Hz cadence, matches frame arrival rate
     // Drainer thread: block in the codec for up to 50 ms (under one frame at 15 fps),
     // so an idle wait is one codec round trip instead of 10 ms polls plus sleeps.
     // It also bounds how long a stop waits for an idle drainer: the native dequeue
@@ -1599,7 +1610,7 @@ public class HardwareEventRecorderGpu {
     // volatile, weak-memory-model devices may publish stale values to
     // these readers across thread boundaries.
     private volatile boolean recording = false;
-    private String outputPath;
+    private volatile String outputPath;
     private File tempFile;
     /** Controls who may initiate Telegram upload when this clip finalizes. */
     public enum VideoUploadPolicy {
@@ -1848,7 +1859,7 @@ public class HardwareEventRecorderGpu {
         }
     }
 
-    // ---- Geo-tagging snapshot (for v3 sidecar geo block) -----------------
+    // ---- GPS snapshot (for MP4 metadata and optional v3 sidecar geo) ------
     // Captured at triggerEventRecording start, before MediaMuxer.start().
     // Re-read on every rotation so each segment carries its own startLocation
     // matching the time it actually began. Sentinel values (Double.NaN) mean
@@ -3425,6 +3436,11 @@ public class HardwareEventRecorderGpu {
         return age >= 0 && age <= PRE_RECORD_FENCE_TTL_MS ? fence : Long.MIN_VALUE;
     }
 
+    /** Binds the panoramic lane's capture-time floor for subsequent recording starts. */
+    public void setRecorderLaneHistoryFloor(java.util.function.LongSupplier floor) {
+        recorderLaneHistoryFloor = floor;
+    }
+
     // forceSegmentRotation takes startStopLock, which a stop or trigger can hold; never block the ingest thread on it.
     private void requestAudioUpgradeRotation(long generation) {
         Thread rotate = new Thread(() -> {
@@ -4370,12 +4386,15 @@ public class HardwareEventRecorderGpu {
                 try {
                     muxer = RemovableStorageFs.newMuxer(new java.io.File(tempFile.getAbsolutePath()), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
 
-                    // ISO 6709 location box in the moov atom. Apple Photos,
-                    // GoPro Quik, VLC and most map-aware libraries surface
-                    // it as the recording's geotag. Wrapped: a malformed
-                    // (NaN/0) coordinate must not break the recording.
+                    // ISO 6709 location box in the moov atom. This is
+                    // independent of the JSON place-name sidecar setting.
+                    // Wrapped: a malformed (NaN/0) coordinate must not
+                    // break the recording.
                     try {
-                        if (!Double.isNaN(startGeoLat) && !Double.isNaN(startGeoLng)) {
+                        String geoFlow = inferGeocodingFlow(outputPath);
+                        if (com.overdrive.app.config.UnifiedConfigManager
+                                    .isClipLocationMetadataEnabledForFlow(geoFlow)
+                                && !Double.isNaN(startGeoLat) && !Double.isNaN(startGeoLng)) {
                             // MediaMuxer requires |lat| <= 90 and |lng| <= 180.
                             float lat = (float) Math.max(-90.0, Math.min(90.0, startGeoLat));
                             float lng = (float) Math.max(-180.0, Math.min(180.0, startGeoLng));
@@ -4420,6 +4439,8 @@ public class HardwareEventRecorderGpu {
                 return false;
             }
 
+            java.util.function.LongSupplier laneFloor = recorderLaneHistoryFloor;
+            long laneFloorPtsUs = laneFloor == null ? Long.MIN_VALUE : laneFloor.getAsLong();
             boolean videoPreRecordCursorAcquired = false;
             if (!manualClipExportInProgress
                     && savedFormat != null && preRecordBuffer != null) {
@@ -4437,14 +4458,12 @@ public class HardwareEventRecorderGpu {
                 long requestedStartPtsUs = latestPtsUs == Long.MIN_VALUE
                         ? Long.MIN_VALUE
                         : latestPtsUs - Math.max(1, preRecordDurationSeconds) * 1_000_000L;
-                long fencePtsUs = takePreRecordFence();
+                long accFloorPtsUs = takePreRecordFence();
+                long fencePtsUs = Math.max(accFloorPtsUs, laneFloorPtsUs);
                 boolean fenced = fencePtsUs != Long.MIN_VALUE;
-                H264ByteRingBuffer.Cursor cursor = latestPtsUs == Long.MIN_VALUE
-                        || (fenced && latestPtsUs <= fencePtsUs)
-                        ? null
-                        : fenced
-                        ? preRecordBuffer.beginFlushRangeAfter(fencePtsUs, requestedStartPtsUs, latestPtsUs)
-                        : preRecordBuffer.beginFlushRange(requestedStartPtsUs, latestPtsUs);
+                boolean laneFence = fenced && fencePtsUs == laneFloorPtsUs;
+                H264ByteRingBuffer.Cursor cursor = RecordingStartHistory.open(
+                        preRecordBuffer, requestedStartPtsUs, latestPtsUs, fencePtsUs);
                 if (cursor != null) {
                     videoPreRecordCursorAcquired = true;
                     double preRecordDuration = Math.max(0L,
@@ -4459,14 +4478,18 @@ public class HardwareEventRecorderGpu {
                         long oldestPtsUs = preRecordBuffer.getOldestPtsUs();
                         double heldSec = oldestPtsUs == Long.MIN_VALUE ? 0.0
                                 : Math.max(0L, latestPtsUs - oldestPtsUs) / 1_000_000.0;
+                        String trimNote = laneFence && oldestPtsUs <= fencePtsUs
+                                ? ", trimmed at recorder lane resume"
+                                : fenced && !laneFence ? ", trimmed at ACC on" : "";
                         logger.warn(String.format(
                             "Pre-record shortfall: %.1f s of %d s requested — history held %.1f s "
                                 + "(%d MB arena, encoding at %.1f Mbps%s)",
                             preRecordDuration, Math.max(1, preRecordDurationSeconds), heldSec,
                             preRecordBuffer.getBudgetBytes() / 1024 / 1024,
-                            bitrate / 1_000_000.0,
-                            fenced ? ", trimmed at ACC on" : ""));
+                            bitrate / 1_000_000.0, trimNote));
                     }
+                } else if (laneFence) {
+                    logger.info("Pre-record flush skipped — no keyframe after recorder lane suspension");
                 } else if (fenced) {
                     logger.info("Pre-record flush skipped — no keyframe since ACC ON");
                 } else {
@@ -4589,6 +4612,7 @@ public class HardwareEventRecorderGpu {
             synchronized (listenerEpochLock) {
                 listenerGeneration++;
             }
+            initialLiveLaneFloorPtsUs = laneFloorPtsUs;
             awaitLiveMuxerKeyframe = true;
             videoResyncPending = false;
             isWritingToFile = true;
@@ -4669,8 +4693,9 @@ public class HardwareEventRecorderGpu {
      * once per recording (and once per rotated segment via the rotation
      * path). Wrapped in a wide catch — GPS lookup must never break recording.
      *
-     * <p>Skipped entirely when geocoding is disabled for the relevant flow
-     * (recording vs surveillance — derived from the output filename prefix).
+     * <p>Skipped entirely when both place-name tagging and embedded clip
+     * location metadata are disabled for the relevant flow (recording vs
+     * surveillance — derived from the output filename prefix).
      * The unified config check is cheap (cached map lookup) so we read it
      * on every start, which means a mid-recording toggle takes effect at
      * the next rotation boundary without any explicit invalidation.
@@ -4684,7 +4709,9 @@ public class HardwareEventRecorderGpu {
         try {
             String flow = inferGeocodingFlow(outputPath);
             if (!com.overdrive.app.config.UnifiedConfigManager
-                    .isGeocodingEnabledForFlow(flow)) {
+                        .isGeocodingEnabledForFlow(flow)
+                    && !com.overdrive.app.config.UnifiedConfigManager
+                        .isClipLocationMetadataEnabledForFlow(flow)) {
                 return;
             }
             com.overdrive.app.monitor.GpsMonitor gps =
@@ -5786,6 +5813,17 @@ public class HardwareEventRecorderGpu {
         return muxerDropCount.get();
     }
 
+    /** Pre-roll flush, close or detached finalization must not compete with upload reads. */
+    public boolean isUploadSensitiveTransition() {
+        return flushInProgress || closeInProgress || (isWritingToFile && !recording)
+                || inFlightFinalizers.get() > 0;
+    }
+
+    /** Cumulative queue drops and heap-guard refusals for SafeKeep backpressure. */
+    public long getUploadBackpressureDropCount() {
+        return muxerDropCount.get() + audioDropCount.get() + heapGuardDropCount.get();
+    }
+
     /**
      * @return true if the pre-record byte ring is allocated and active for
      *         this encoder. False if the encoder is stream-only or if the
@@ -6406,7 +6444,7 @@ public class HardwareEventRecorderGpu {
             logger.info("Encoder drainer thread started");
             // SOTA Tier-A: replace poll+sleep with the encoder's native
             // blocking dequeue. Previously we did dequeueOutputBuffer(timeout=0)
-            // + Thread.sleep(DRAIN_INTERVAL_MS=16) which added up to 16 ms of
+            // + Thread.sleep(16) which added up to 16 ms of
             // post-encode latency between every drain tick. At 15 fps the
             // per-frame budget is 66 ms, so 16 ms idle was ~24% of budget; on
             // bursty pre-record flushes the encoder's output queue saturated
@@ -6935,12 +6973,15 @@ public class HardwareEventRecorderGpu {
         java.util.List<AacCircularBuffer.Packet> stagedAudio = job.historyAudio;
         job.historyCursor = null;
         job.historyAudio = null;
+        int selectedCount = cursor != null ? cursor.remaining() : 0;
         int flushedCount = 0;
+        long flushedSpanUs = 0L;
+        String videoStopReason = null;
         boolean videoFlushComplete = false;
         try {
             if (cursor != null) {
                 try {
-                    while (true) {
+                    while (flushedCount < selectedCount) {
                         // Writer shutdown check: stopDiskWriterThread flips
                         // diskWriterRunning and interrupts this thread, then
                         // joins for only 2s — under slow SD this loop could
@@ -6949,8 +6990,7 @@ public class HardwareEventRecorderGpu {
                         // closes the cursor and clears flushInProgress.
                         if (!diskWriterRunning
                                 || Thread.currentThread().isInterrupted()) {
-                            logger.warn("History write interrupted by writer "
-                                + "shutdown after " + flushedCount + " packets");
+                            videoStopReason = "writer shutdown";
                             break;
                         }
                         int sz = cursor.peekSize();
@@ -6970,8 +7010,7 @@ public class HardwareEventRecorderGpu {
                         }
                         synchronized (muxerLock) {
                             if (!muxerStarted || muxer == null) {
-                                // Muxer already closed (instant stop / trigger
-                                // rollback) — the rest of the history is moot.
+                                videoStopReason = "muxer closed";
                                 break;
                             }
                             historyReadBuffer.position(0);
@@ -6979,16 +7018,16 @@ public class HardwareEventRecorderGpu {
                             writeRebased(muxer, trackIndex,
                                     historyReadBuffer, historyReadInfo);
                             recordedFrames++;
+                            flushedSpanUs = writtenVideoSpanUs;
                             lastDiskWrittenMs = System.currentTimeMillis();
                         }
                         flushedCount++;
                     }
-                    if (cursor.aborted()) {
-                        logger.warn("Pre-record history write aborted by concurrent keyframe (pin broken) — partial write of "
-                            + flushedCount + " packets");
+                    videoFlushComplete = selectedCount > 0 && flushedCount == selectedCount;
+                    if (!videoFlushComplete && videoStopReason == null) {
+                        // Both an incoming keyframe and a ring reset can invalidate a pin.
+                        videoStopReason = cursor.aborted() ? "cursor invalidated" : "cursor ended";
                     }
-                    videoFlushComplete = !cursor.aborted()
-                            && cursor.remaining() == 0 && flushedCount > 0;
                 } catch (Throwable t) {
                     // Catch Throwable, not Exception: an OOMError inside
                     // cursor.next()/put() must not leave the pin stuck on an
@@ -6998,6 +7037,7 @@ public class HardwareEventRecorderGpu {
                     // The cursor is closed in the finally below; recording
                     // continues with a truncated pre-record window — exactly
                     // the right degraded behaviour.
+                    videoStopReason = "write failure";
                     logger.error("Pre-record history write failed at packet "
                         + flushedCount + " — partial history, continuing recording: "
                         + t.getMessage());
@@ -7008,14 +7048,13 @@ public class HardwareEventRecorderGpu {
             if (stagedAudio != null && !stagedAudio.isEmpty()) {
                 if (videoFlushComplete) {
                     int audioCount = 0;
+                    String audioStopReason = "packets rejected";
                     try {
                         for (AacCircularBuffer.Packet ap : stagedAudio) {
                             // Same writer-shutdown bail-out as the video loop.
                             if (!diskWriterRunning
                                     || Thread.currentThread().isInterrupted()) {
-                                logger.warn("History audio write interrupted by "
-                                    + "writer shutdown after " + audioCount
-                                    + " packets");
+                                audioStopReason = "writer shutdown";
                                 break;
                             }
                             int len = ap.data.length;
@@ -7031,26 +7070,41 @@ public class HardwareEventRecorderGpu {
                             synchronized (muxerLock) {
                                 if (!muxerStarted || muxer == null
                                         || audioTrackIndex < 0 || audioConfig == null) {
+                                    audioStopReason = "audio track unavailable";
                                     break;
                                 }
-                                writeRebasedAudio(muxer, audioTrackIndex,
-                                        historyReadBuffer, historyReadInfo);
-                                audioCount++;
+                                if (writeRebasedAudio(muxer, audioTrackIndex,
+                                        historyReadBuffer, historyReadInfo)) {
+                                    audioCount++;
+                                }
                             }
                         }
                     } catch (Throwable t) {
+                        audioStopReason = "write failure";
                         logger.warn("History audio write failed after "
                             + audioCount + " packets: " + t.getMessage());
                     }
-                    logger.info("History audio write complete: "
-                            + audioCount + " packets queued after video");
+                    String audioResult = audioCount + "/" + stagedAudio.size()
+                        + " audio packets written";
+                    if (audioCount == stagedAudio.size()) {
+                        logger.info("Pre-record audio complete: " + audioResult);
+                    } else {
+                        logger.warn("Pre-record audio incomplete: " + audioResult
+                            + "; " + audioStopReason);
+                    }
                 } else {
                     logger.warn("Audio pre-record discarded: matching video history incomplete");
                 }
             }
-            if (flushedCount > 0) {
-                logger.info("History write complete: " + flushedCount
-                    + " pre-record frames written to disk");
+            if (cursor != null) {
+                String historyResult = flushedCount + "/" + selectedCount
+                    + " video packets written, span=" + flushedSpanUs / 1000L + "ms";
+                if (videoFlushComplete) {
+                    logger.info("Pre-record history complete: " + historyResult);
+                } else {
+                    logger.warn("Pre-record history incomplete: " + historyResult
+                        + "; " + videoStopReason);
+                }
             }
         } finally {
             flushInProgress = false;
@@ -7387,6 +7441,7 @@ public class HardwareEventRecorderGpu {
                     // already filtered above).
                     lastEncodedFrameMs = System.currentTimeMillis();
                     lastEncodedFrameElapsedMs = android.os.SystemClock.elapsedRealtime();
+                    PipelineStats.count(PipelineStats.CODEC_OUTPUT);
                     codedFrameCount++;
                     logEncodedFps(lastEncodedFrameElapsedMs);
                     dispatchFreshFrameListener();
@@ -7423,9 +7478,14 @@ public class HardwareEventRecorderGpu {
                     // PTS is monotonic across the boundary (encoder's clock
                     // is the source for pre-record stored PTSs AND live PTSs).
                     // The muxer sees one continuous, ordered stream.
-                    if (isWritingToFile && muxerStarted) {
-                        boolean isKeyFrame = (bufferInfo.flags
-                                & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0;
+                    boolean writingLive = isWritingToFile && muxerStarted;
+                    boolean isKeyFrame = (bufferInfo.flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0;
+                    boolean oldLaneInput = writingLive && RecordingStartHistory.rejectsInitialVideo(
+                            awaitLiveMuxerKeyframe, initialLiveLaneFloorPtsUs, bufferInfo.presentationTimeUs);
+                    // A queued keyframe from the retired lane may use the start sync request.
+                    // Let the existing paced resync request obtain a fresh keyframe instead.
+                    if (oldLaneInput && isKeyFrame) videoResyncPending = true;
+                    if (writingLive && !oldLaneInput) {
                         // WRITER-OWNED ROTATION splice capture: an armed
                         // rotation consumes the next KEYFRAME as the ROTATE
                         // ticket's payload (swap command + the new segment's
@@ -7483,7 +7543,8 @@ public class HardwareEventRecorderGpu {
                                 // skip video until a keyframe is admitted.
                                 videoResyncPending = true;
                             }
-                        } else if (!spliceCaptured && videoResyncPending) {
+                        } else if (RecordingStartHistory.countsRecoveryDrop(
+                                spliceCaptured, awaitLiveMuxerKeyframe, videoResyncPending)) {
                             noteQueueDrop(TRACK_KIND_VIDEO);
                         }
                     }
@@ -7877,10 +7938,13 @@ public class HardwareEventRecorderGpu {
                 : null;
 
             // ISO 6709 geotag for the new segment (must precede start()).
-            // Same coordinate-clamping discipline as the trigger path —
-            // never let a malformed coord break rotation.
+            // The explicit per-flow preference controls MP4 metadata;
+            // JSON place tagging may be enabled independently.
             try {
-                if (!Double.isNaN(startGeoLat) && !Double.isNaN(startGeoLng)) {
+                String geoFlow = inferGeocodingFlow(outputPath);
+                if (com.overdrive.app.config.UnifiedConfigManager
+                            .isClipLocationMetadataEnabledForFlow(geoFlow)
+                        && !Double.isNaN(startGeoLat) && !Double.isNaN(startGeoLng)) {
                     float lat = (float) Math.max(-90.0, Math.min(90.0, startGeoLat));
                     float lng = (float) Math.max(-180.0, Math.min(180.0, startGeoLng));
                     newMuxer.setLocation(lat, lng);

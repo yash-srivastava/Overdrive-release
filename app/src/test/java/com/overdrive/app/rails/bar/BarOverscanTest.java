@@ -71,6 +71,32 @@ public class BarOverscanTest {
     }
 
     @Test
+    public void theBandAtTheBottomIsTheOneWrittenForTheScreenAsItStands() {
+        // lv2-cambar: the emulator (overscan [0,0][0,44] for a band parked in landscape, [0,0][0,116] hidden) and the
+        // Seal's logs (overscan [0,0][14,0] for the band parked at 270°). Turned with BYD's camera view up, the write
+        // waits: the band lies along a side, none of it at the bottom.
+        int[] none = new int[4];
+        int[] parkedLandscape = {0, 0, 0, 44};
+        assertEquals(44, BarOverscan.bandAtBottom(parkedLandscape, none, 0));
+        assertEquals(0, BarOverscan.bandAtBottom(parkedLandscape, none, 3));
+        assertEquals(0, BarOverscan.bandAtBottom(parkedLandscape, none, 1));
+        assertEquals(116, BarOverscan.bandAtBottom(new int[] {0, 0, 0, 116}, none, 0));
+        assertEquals(0, BarOverscan.bandAtBottom(new int[] {0, 0, 0, 116}, none, 3));
+        int[] parkedUpright = {0, 0, 14, 0};
+        assertEquals(14, BarOverscan.bandAtBottom(parkedUpright, none, 3));
+        assertEquals(0, BarOverscan.bandAtBottom(parkedUpright, none, 0));
+        // Whatever was written, at the rotation it was written for: the band itself.
+        for (int rotation = 0; rotation < 4; rotation++) {
+            assertEquals(116, BarOverscan.bandAtBottom(BarOverscan.withBand(none, 116, rotation), none, rotation));
+        }
+        // A head unit's own overscan is not the band's: only what the band added counts.
+        int[] own = {0, 0, 0, 14};
+        assertEquals(26, BarOverscan.bandAtBottom(BarOverscan.withBand(own, 26, 0), own, 0));
+        assertEquals(0, BarOverscan.bandAtBottom(own, own, 0));
+        assertEquals(0, BarOverscan.bandAtBottom(none, own, 0));
+    }
+
+    @Test
     public void noBandAddsNothingAndTheOriginalIsLeftAlone() {
         int[] original = {5, 6, 7, 8};
         assertArrayEquals(original, BarOverscan.withBand(original, 0, 3));

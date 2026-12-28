@@ -67,6 +67,9 @@ public class MqttConnectionConfig {
     // entities are discovered and inbound command topics (<base>/<key>/set) are honored.
     public boolean allowControl;           // Master safety toggle (default off)
 
+    /** Sends OverDrive's alerts to Home Assistant as events (default off). */
+    public boolean homeAssistantEvents;
+
     // Defaults
     private static final int DEFAULT_PORT = 1883;
     private static final int DEFAULT_QOS = 0;
@@ -136,6 +139,10 @@ public class MqttConnectionConfig {
         return allowControl && homeAssistantDiscovery;
     }
 
+    public boolean isEventsEnabled() {
+        return homeAssistantEvents && homeAssistantDiscovery;
+    }
+
     /** True when this connection should publish HA discovery + per-field retained topics. */
     public boolean isHomeAssistant() {
         return homeAssistantDiscovery;
@@ -171,6 +178,9 @@ public class MqttConnectionConfig {
         if (url.matches("^(tcp|ssl|ws|wss)://.*")) {
             return url + ":" + port;
         }
+
+        // A host with its port ("192.168.1.10:1883", "[::1]:1883"): a second port would leave an address nobody can read.
+        if (url.matches("^([^:/]+|\\[[^\\]]+\\]):\\d+(/.*)?$")) return "tcp://" + url;
 
         // Bare hostname — prepend tcp:// and append port
         return "tcp://" + url + ":" + port;
@@ -248,6 +258,7 @@ public class MqttConnectionConfig {
             json.put("homeAssistantDiscovery", homeAssistantDiscovery);
             json.put("discoveryPrefix", discoveryPrefix);
             json.put("allowControl", allowControl);
+            json.put("homeAssistantEvents", homeAssistantEvents);
             json.put("heartbeatSendAll", heartbeatSendAll);
             json.put("flushOnStateChange", flushOnStateChange);
             json.put("parkedIntervalSeconds", parkedIntervalSeconds);
@@ -304,6 +315,7 @@ public class MqttConnectionConfig {
         config.homeAssistantDiscovery = json.optBoolean("homeAssistantDiscovery", DEFAULT_HA_DISCOVERY);
         config.discoveryPrefix = json.optString("discoveryPrefix", DEFAULT_DISCOVERY_PREFIX);
         config.allowControl = json.optBoolean("allowControl", DEFAULT_ALLOW_CONTROL);
+        config.homeAssistantEvents = json.optBoolean("homeAssistantEvents", false);
         config.heartbeatSendAll = json.optBoolean("heartbeatSendAll", DEFAULT_HEARTBEAT_SEND_ALL);
         config.flushOnStateChange = json.optBoolean("flushOnStateChange", DEFAULT_FLUSH_ON_STATE_CHANGE);
         config.parkedIntervalSeconds = json.optInt("parkedIntervalSeconds", DEFAULT_PARKED_INTERVAL);

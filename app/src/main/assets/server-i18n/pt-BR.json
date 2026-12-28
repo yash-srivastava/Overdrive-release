@@ -327,7 +327,7 @@
       "animal": "animal",
       "motion": "movimento"
     },
-    "proximity_alert": "Tempo de alerta de proximidade: {0} Trigger: {1} ({2}) A gravação começou...",
+    "proximity_alert": "🚨 *Alerta de proximidade*\nHorário: {0}\nGatilho: {1} ({2})\nGravação iniciada…",
     "proximity": {
       "distance_red": "0-0,5m",
       "distance_yellow": "0-0,8m",
@@ -402,13 +402,13 @@
       "none_running": "⚠️ Nenhum túnel executando\n\nComece um com:\n`/daemon cloudflared start`\n`/daemon zrok start`\n`/daemon tailscale start`",
       "title": "🌐 *URLs do túnel*\n\n",
       "resolved_line": "• *{0}:* {1}\n",
-      "pending_line": "•{0}:* _iniciando, URL ainda não está disponível_\n",
+      "pending_line": "• *{0}:* _iniciando, URL ainda não disponível_\n",
       "last_known": "\n_Último conhecido:_ {0}\n",
       "retry_pending": "\n_Tente novamente em alguns segundos para URLs pendentes._",
       "error": "⚠️ Erro: {0}"
     },
     "help": {
-      "text": "📖 *Comandos*\n*OverDrive {0}*\n\n*Vigilância*\n`/start` - Iniciar vigilância\n`/stop` - Parar vigilância\n`/status` - Status do sistema\n\n*Eventos*\n`/events [horas] [página]` - Listar gravações\n`/download <file>` - Baixar vídeo\n\n*Daemons*\n`/daemons` - Listar todos os daemons\n`/daemon <name>  start|stop` - Iniciar/Parar daemon\n\n*Sistema*\n`/url` - URL do túnel\n`/update` - Verificar atualizações do app\n`/backup` - Exportar backup das configurações\n`/backup trips` - Backup incluindo histórico de viagens\n`/where` - Onde estacionei?\n`/help` - Esta mensagem"
+      "text": "📖 *Comandos*\n*OverDrive {0}*\n\n*Vigilância*\n`/start` - Iniciar vigilância\n`/stop` - Parar vigilância\n`/status` - Status do sistema\n\n*Eventos*\n`/events [horas] [página]` - Listar gravações\n`/download <file>` - Baixar vídeo\n\n*Daemons*\n`/daemons` - Listar todos os daemons\n`/daemon <name>  start|stop` - Iniciar/Parar daemon\n\n*Modo de Serviço*\n`/service status|on [dias]|off` - Visita à concessionária\n\n*Sistema*\n`/url` - URL do túnel\n`/update` - Verificar atualizações do app\n`/backup` - Exportar backup das configurações\n`/backup trips` - Backup incluindo histórico de viagens\n`/where` - Onde estacionei?\n`/help` - Esta mensagem"
     },
     "parking": {
       "where": {
@@ -445,11 +445,11 @@
       "usage": "Uso: /daemon <name> start|stop|status\n\nDisponível: {0}",
       "unknown": "❌ Daemon desconhecido: {0}\n\nDisponível: {1}",
       "cannot_control_telegram": "⚠️ O daemon do Telegram não pode ser controlado pelo Telegram.",
-      "already_running": "i {0} já está em execução.",
+      "already_running": "ℹ️ {0} já está em execução.",
       "must_start_from_app": "⚠️ {0} deve ser iniciado a partir da interface do aplicativo.",
       "started": "✅ {0} iniciado.",
       "start_failed": "⚠️ Falha ao iniciar {0}.",
-      "not_running": "i {0} não está em execução.",
+      "not_running": "ℹ️ {0} não está em execução.",
       "stopped": "⛔ {0} parou.",
       "stop_failed": "⚠️ Falha ao parar {0}.",
       "status_running": "{0}: ✅ Executando",
@@ -483,7 +483,7 @@
     },
     "update": {
       "checking": "🔍 Verificando atualizações…",
-      "service_unreachable": "O daemon da câmera pode não estar em execução. Tente '/daemon camera start'",
+      "service_unreachable": "⚠️ Não foi possível conectar ao serviço de atualização.\n\nO serviço da câmera pode não estar em execução. Tente `/daemon camera start`.",
       "check_failed": "⚠️ A verificação da atualização falhou: {0}",
       "switch_alpha_all_button": "📚 Mudar para Alfa (todas as versões)",
       "up_to_date": "✅ *Atualizado*\n_OverDrive {0} · Braveheart_",
@@ -515,10 +515,10 @@
       "installed_tunnel_online": "🔄 *Overdriveatualizada paro {0}*\nTúnel está online novamente:\n{1}"
     },
     "backup": {
-      "restore_unavailable": "i *A restauração não está disponível pelo Telegram.*\n\nAbra o Overdrive na central multimídia ou no aplicativo, vá em *Configurações → Backup e Restauração* e selecione o arquivo de backup. Os backups só podem ser restaurados no mesmo dispositivo e exigem confirmação nele.",
+      "restore_unavailable": "ℹ️ *A restauração não está disponível pelo Telegram.*\n\nAbra o Overdrive na central multimídia ou no aplicativo, vá em *Configurações → Backup e Restauração* e selecione o arquivo de backup. Os backups só podem ser restaurados no mesmo dispositivo e exigem confirmação nele.",
       "building_with_trips": "💾 Fazendo backup com configurações e histórico de viagem…",
       "building_settings": "💾 Fazendo backup das configurações…",
-      "service_unreachable": "⚠️ Não foi possível conectar ao serviço de backup.\n\nO daemon da câmera pode não estar em execução. Tente '/daemon camera start'.",
+      "service_unreachable": "⚠️ Não foi possível conectar ao serviço de backup.\n\nO serviço da câmera pode não estar em execução. Tente `/daemon camera start`.",
       "failed": "⚠️ Backup falhou: {0}",
       "no_data": "⚠️ O backup não retornou dados.",
       "write_failed": "⚠️ Não foi possível escrever o arquivo de backup: {0}",
@@ -535,7 +535,7 @@
       "uploading": "⏳ Enviando o log *{0}*…",
       "service_unreachable": "⚠️ Não foi possível acessar o serviço de log. O daemon da câmera pode não estar rodando. Tente `/daemon camera start`.",
       "upload_failed": "⚠️ Falha ao enviar o log: {0}",
-      "upload_success": "✅ *{0}* log enviado.\n\nCompartilhe este código conosco e inclua uma nota descrevendo o que deu errado:\n`{1}`\n\nRelate em:\n• Discord: {2}\n• GitHub: {3}\n• WhatsApp: {4}\n\n_Segredos foram removidos antes do upload. O registro expira automaticamente."
+      "upload_success": "✅ *{0}* log enviado.\n\nCompartilhe este código conosco e inclua uma nota descrevendo o que deu errado:\n`{1}`\n\nRelate em:\n• Discord: {2}\n• GitHub: {3}\n• WhatsApp: {4}\n\n_Segredos foram removidos antes do upload. O registro expira automaticamente._"
     },
     "greeting": {
       "online": "🤖 *Bot de Vigilância Online*\n\nDaemon do bot iniciado e pronto.\nUse /help para ver os comandos disponíveis."
@@ -601,7 +601,8 @@
         "actor_camera": "{0} *{1} em {2}*",
         "actor": "{0} *{1}*",
         "camera": "{0} *Movimento em {1}*",
-        "detected": "{0} *Movimento detectado*"
+        "detected": "{0} *Movimento detectado*",
+        "impact": "{0} *Impact while parked*"
       },
       "proximity": {
         "very_close": "Muito perto",
@@ -621,7 +622,10 @@
       },
       "recording_in_progress": "_Gravação em andamento_",
       "detected_at": "🕒 _Detectado {0}_",
-      "cleared_no_event": "✅ Movimento liberado — nenhum evento gravado (filtrado como alarme falso sem agente)."
+      "cleared_no_event": "✅ Movimento liberado — nenhum evento gravado (filtrado como alarme falso sem agente).",
+      "body": {
+        "impact": "Knock or bump recorded — tap to review"
+      }
     },
     "media": {
       "video_too_large": "📹 *Vídeo muito grande para enviar*\n`{0}` ({1} MB)\nVisualize no dispositivo — ele excede o limite de 50 MB do Telegram.",
@@ -645,7 +649,39 @@
         "saved_with_detection": "🎬 Gravação salva ({0} detectada) - {1}s",
         "saved": "🎬 Gravação salva - {0}s"
       }
-    }
+    },
+    "service_help": "🔧 *Modo de Serviço*\n`/service status` - O que o Modo de Serviço está fazendo\n`/service on [dias]` - Inicia uma visita com as escolhas salvas na página Modo de Serviço, por 1 a 30 dias (7 se omitido)\n`/service off` - Encerra a visita e restaura tudo",
+    "service_usage": "Envie `/service on [dias]` para iniciar uma visita ou `/service off` para encerrá-la.",
+    "service_state_off": "🔧 *O Modo de Serviço está desligado.*",
+    "service_state_on": "🔧 *O Modo de Serviço está ativo* até {0}.",
+    "service_state_on_hidden": "🔧 *O Modo de Serviço está ativo* até {0}. O OverDrive está oculto no carro.",
+    "service_state_restoring": "🔧 *O Modo de Serviço está terminando.* Restaurando tudo…",
+    "service_icon_hidden": "Ícone do OverDrive: oculto (verificado).",
+    "service_icon_pending": "Ícone do OverDrive: ainda não oculto, tentando de novo.",
+    "service_apps": "Apps ocultos: {0}",
+    "service_features": "Recursos pausados: {0}",
+    "service_error": "Último problema: {0}",
+    "service_already_off": "O Modo de Serviço já está desligado.",
+    "service_ending": "⏳ Encerrando o Modo de Serviço… Envie `/service status` para ver quando tudo estiver de volta.",
+    "service_days_invalid": "Os dias devem ser um número inteiro de {0} a {1}.",
+    "service_already_on": "O Modo de Serviço já está ativo. Envie `/service off` para encerrá-lo.",
+    "service_still_restoring": "A última visita ainda está restaurando tudo. Tente de novo em um minuto.",
+    "service_nothing_set": "Nada foi configurado para uma visita ainda. Ative Ocultar OverDrive ou escolha apps na página Modo de Serviço primeiro.",
+    "service_started": "✅ *O Modo de Serviço está ativo* até {0}.",
+    "service_started_hidden": "✅ *O Modo de Serviço está ativo* até {0}. O OverDrive está oculto no carro.",
+    "service_starting": "⏳ Iniciando o Modo de Serviço… Envie `/service status` daqui a um minuto para conferir.",
+    "service_start_failed": "❌ O Modo de Serviço não iniciou: {0}",
+    "service_failed": "❌ Não funcionou: {0}",
+    "service_icon_back": "Ícone do OverDrive: de volta.",
+    "service_icon_not_back": "Ícone do OverDrive: ainda não voltou, tentando de novo.",
+    "service_home_byd": "Tela inicial: a tela inicial da BYD.",
+    "service_home_handing": "Tela inicial: OverDrive Launcher, ainda não entregue, tentando de novo.",
+    "service_home_kept": "Tela inicial: OverDrive Launcher. Este carro não tem outra tela inicial, então ele continua durante a visita.",
+    "service_home_restoring": "Tela inicial: o OverDrive Launcher está voltando, tentando de novo.",
+    "service_cluster_stock": "Painel de instrumentos: o da BYD.",
+    "service_cluster_overdrive": "Painel de instrumentos: o do OverDrive, ainda fechando.",
+    "service_home_deferred": "Tela inicial: o OverDrive Launcher está desligado. Ele volta quando for ligado de novo.",
+    "service_home_launcher": "Tela inicial: OverDrive Launcher."
   },
   "vehicle_control": {
     "blocked_driving": "Esta ação não está disponível enquanto o veículo está em movimento",

@@ -205,7 +205,13 @@ public class GenAiAutomationTest {
             JSONArray options = section.optJSONArray("options");
             if (options == null) continue;
             if ("conditions".equals(section.optString("id"))) {
-                expectedEvents = options.length();
+                for (int j = 0; j < options.length(); j++) {
+                    JSONObject option = options.optJSONObject(j);
+                    // Only there to be passed to an app by Send command to app.
+                    if (option != null && !"seatPositionGoogleAccount".equals(option.optString("id"))) {
+                        expectedEvents++;
+                    }
+                }
             } else if ("actions".equals(section.optString("id"))) {
                 for (int j = 0; j < options.length(); j++) {
                     JSONObject option = options.optJSONObject(j);
@@ -213,7 +219,11 @@ public class GenAiAutomationTest {
                             ? "" : option.optString("id", "")
                                     .toLowerCase();
                     if (!id.contains("shell")
-                            && !"actiongroup".equals(id)) {
+                            && !"actiongroup".equals(id)
+                            && !"appcommand".equals(id)
+                            && !"openappwindow".equals(id)
+                            && !"mediakeytoapp".equals(id)
+                            && !"carkey".equals(id)) {
                         expectedActions++;
                     }
                 }

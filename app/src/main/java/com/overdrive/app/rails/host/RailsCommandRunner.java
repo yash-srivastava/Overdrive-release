@@ -41,9 +41,10 @@ import static com.overdrive.rails.VehicleSnapshot.YES;
  * together on the same thread, so a seat command never waits behind another control's six-second read-back.
  *
  * <p>Extension point: {@link #route} maps a command type to its request and read-back. The full climate controls
- * (VehicleCommand 100..113) go to the same climate and seat actions as the app's vehicle controls, and read back
+ * (VehicleCommand 100..118) go to the same climate, seat and vent actions as the app's vehicle controls, and read back
  * through the live HAL reads vehicle control uses ({@link DaemonVehicle#readback(VehicleCommand, JSONObject)}).
- * Fan-only, max cooling and purify have no verified read-back on these cars: the path's acceptance confirms them.
+ * Fan-only and max cooling have no verified read-back on these cars, nor DiLink 5's recirculation, defrost, Auto, Sync
+ * and purification ({@link Vehicle#unreadable}): the path's acceptance confirms them.
  * The screen's rotation runs the vehicle-control catalog's {@code infotainment_rotation} in this process with a
  * "toggle" ({@link #CATALOG}), as key mapping and automations do: the toggle turns from where the screen stands
  * ({@code ScreenOrientation}), else from the catalog's command cache, and the turn is confirmed when the screen reads
@@ -74,6 +75,14 @@ final class RailsCommandRunner {
 
         /** True while {@code gate} (a StepUpGate action) would need a Face ID or fingerprint confirmation. */
         boolean stepUpBlocks(String gate);
+
+        /**
+         * True when this car never reads {@code command}'s state back: its acceptance is the answer at once, rather than
+         * after a read-back window that can only run out.
+         */
+        default boolean unreadable(VehicleCommand command) {
+            return false;
+        }
     }
 
     /** Where a command goes and how it is confirmed. */
@@ -330,7 +339,7 @@ final class RailsCommandRunner {
                         CommandResult.EVIDENCE_CAR, job.started);
                 return;
             }
-            if (route.readbackMs <= 0) {
+            if (route.readbackMs <= 0 || vehicle.unreadable(job.command)) {
                 end(job, CommandResult.PHASE_CONFIRMED, CommandResult.REASON_OK, "accepted by the car",
                         CommandResult.EVIDENCE_ACCEPTED, job.started);
                 return;
@@ -488,8 +497,14 @@ final class RailsCommandRunner {
             case VehicleCommand.SEAT_MEMORY_SAVE:
                 // One seat memory: a recall and a save of either position are one request at a time.
                 return 70;
+            // climate-vents: each side's vent mode, and each vent's direction
+            case VehicleCommand.CLIMATE_SET_AIR_VENT_MODE:
+                return 80 + (c.intArg == 1 ? 1 : 0);
+            case VehicleCommand.CLIMATE_SET_AIR_VENT_DIRECTION:
+                return 90 + Math.max(0, Math.min(3, c.intArg));
             default:
-                // AUTO, SYNC, fan-only (A/C), max cooling, purify, recirculation, airflow, steering heat: one each.
+                // AUTO, SYNC, fan-only (A/C), max cooling, purify, recirculation, airflow, steering heat, the rear A/C's
+                // power, fan and lock: one each.
                 return 1000 + c.type;
         }
     }
@@ -498,12 +513,14 @@ final class RailsCommandRunner {
      * {@code newer} folded into {@code older} for the same control: relative steps add up (a step after a set moves
      * the set's target), anything else is simply the newer request. Null when the steps cancel out.
      */
-    private static VehicleCommand merge(VehicleCommand older, VehicleCommand newer) {
+    static VehicleCommand merge(VehicleCommand older, VehicleCommand newer) {
         if (newer.type == VehicleCommand.CLIMATE_STEP_TEMP) {
             if (older.type == VehicleCommand.CLIMATE_STEP_TEMP && !Float.isNaN(older.floatArg)
                     && !Float.isNaN(newer.floatArg)) {
-                float sum = older.floatArg + newer.floatArg;
-                if (Math.abs(sum) < 0.01f) return null;
+                // climate-parity: steps add up in the car's own notches ([tempNotches]): a Fahrenheit car's notch is
+                // 5/9 °C, and two of them added in °C (1.11) went to the car as one notch, so held or quick taps were lost
+                int sum = notchesOf(older.floatArg) + notchesOf(newer.floatArg);
+                if (sum == 0) return null;
                 VehicleCommand m = copy(newer);
                 m.floatArg = sum;
                 return m;
@@ -541,6 +558,7 @@ final class RailsCommandRunner {
         m.intArg = c.intArg;
         m.intArg2 = c.intArg2;
         m.floatArg = c.floatArg;
+        m.intArg3 = c.intArg3; // climate-vents
         return m;
     }
 
@@ -575,7 +593,9 @@ final class RailsCommandRunner {
             case VehicleCommand.CLIMATE_ON: {
                 float t = c.floatArg;
                 if (!Float.isNaN(t) && (t < 15f || t > 33f)) throw new IllegalArgumentException("temp");
-                String body = Float.isNaN(t) ? "{\"action\":\"power_on\"}"
+                // climate-parity: no temperature is the car's last settings, as BYD's own power key: "resume" switches
+                // the climate on without writing a setpoint (power_on writes 22 °C first, so LO, HI or 26 came back 22)
+                String body = Float.isNaN(t) ? "{\"action\":\"resume\"}"
                         : String.format(Locale.ROOT, "{\"action\":\"power_on\",\"temp\":%.1f}", t);
                 return new Route("/api/vehicle/climate", body, null, 20_000L, false);
             }
@@ -604,7 +624,7 @@ final class RailsCommandRunner {
                 return new Route("/api/vehicle/seat", String.format(Locale.ROOT, "{\"action\":\"%s\",\"position\":%d}",
                         c.type == VehicleCommand.SEAT_MEMORY_SAVE ? "save" : "position", c.intArg), null, 0L, false);
             }
-            // ── The full climate controls (100..113): the climate and seat actions the app's own vehicle controls
+            // ── The full climate controls (100..118): the climate, seat and vent actions the app's own vehicle controls
             // send, so VehicleCommandRouter keeps its driving gates, wake rules and the car's confirmations. ──
             case VehicleCommand.CLIMATE_SET_FAN: {
                 if (c.intArg < BydDataCollector.AC_FAN_LEVEL_MIN || c.intArg > BydDataCollector.AC_FAN_LEVEL_MAX) {
@@ -643,14 +663,17 @@ final class RailsCommandRunner {
                 return climate("{\"action\":\"set_airflow\",\"mode\":" + c.intArg + "}", READBACK_MS);
             }
             case VehicleCommand.CLIMATE_SET_MAX_COOL:
-                return climate(toggle("max_cool", c.intArg), 0L);
+                // climate-parity: read back where the car reports BYD's MAX (getAcMaxCoolingState), else accepted
+                return climate(toggle("max_cool", c.intArg), READBACK_MS);
             case VehicleCommand.CLIMATE_SET_PURIFY:
-                return climate(toggle("purify", c.intArg), 0L);
+                // BYD's Automatic purification setting, read back where the car reports it (DiLink 3/4)
+                return climate(toggle("purify", c.intArg), READBACK_MS);
             case VehicleCommand.CLIMATE_SET_STEERING_HEAT:
                 return climate(toggle("steering_heat", c.intArg), READBACK_MS);
             case VehicleCommand.SEAT_SET_HEAT:
             case VehicleCommand.SEAT_SET_VENT: {
-                // The seat path takes levels 0..2 (off, low, high), as the car reports them.
+                // The seat path takes levels 0..2 (off, low, high), as the car reports them, and 3 on a seat that
+                // proved a third level (the seat route refuses a level above the seat's top).
                 if (c.intArg != 0 && c.intArg != 1) throw new IllegalArgumentException("seat");
                 if (c.intArg2 < 0 || c.intArg2 > SEAT_LEVEL_MAX) throw new IllegalArgumentException("seat level");
                 String action = c.type == VehicleCommand.SEAT_SET_HEAT ? "heating" : "ventilation";
@@ -658,6 +681,34 @@ final class RailsCommandRunner {
                         "{\"action\":\"%s\",\"position\":%d,\"level\":%d}", action, c.intArg + 1, c.intArg2),
                         null, READBACK_MS, false);
             }
+            // climate-vents: the front electric vents, as the climate page's vent_mode and vent_direction (the path
+            // clamps a direction to the vent's reach and answers with the degrees it sent); read back from the car
+            case VehicleCommand.CLIMATE_SET_AIR_VENT_MODE: {
+                String side = c.intArg == 0 ? "driver" : c.intArg == 1 ? "passenger" : null;
+                String mode = AirVents.modeName(c.intArg2);
+                if (side == null || mode == null) throw new IllegalArgumentException("vent mode");
+                return climate("{\"action\":\"vent_mode\",\"side\":\"" + side + "\",\"mode\":\"" + mode + "\"}",
+                        READBACK_MS);
+            }
+            case VehicleCommand.CLIMATE_SET_AIR_VENT_DIRECTION: {
+                if (!com.overdrive.app.byd.AcVentControl.isValidVent(c.intArg)) throw new IllegalArgumentException("vent");
+                int span = com.overdrive.rails.VehicleSnapshot.AIR_VENT_DEGREES;
+                if (Math.abs(c.intArg2) > span || Math.abs(c.intArg3) > span) {
+                    throw new IllegalArgumentException("vent direction");
+                }
+                return climate(String.format(Locale.ROOT, "{\"action\":\"vent_direction\",\"vent\":\"%s\",\"h\":%d,\"v\":%d}",
+                        com.overdrive.app.byd.AcVentControl.VENT_NAMES[c.intArg], c.intArg2, c.intArg3), READBACK_MS);
+            }
+            // rear-ac: the climate API's rear actions; the car carries them out about five seconds later
+            case VehicleCommand.CLIMATE_SET_REAR:
+                return climate(toggle("rear_power", c.intArg), REAR_READBACK_MS);
+            case VehicleCommand.CLIMATE_SET_REAR_FAN: {
+                // the car's own top level (4 or 7) is the route's to check
+                if (c.intArg < 1 || c.intArg > REAR_FAN_MAX) throw new IllegalArgumentException("rear fan");
+                return climate("{\"action\":\"set_rear_fan\",\"fan\":" + c.intArg + "}", REAR_READBACK_MS);
+            }
+            case VehicleCommand.CLIMATE_SET_REAR_LOCK:
+                return climate(toggle("rear_lock", c.intArg), REAR_READBACK_MS);
             default:
                 return null;
         }
@@ -701,8 +752,12 @@ final class RailsCommandRunner {
 
     /** How long a climate control's new state may take to read back. */
     private static final long READBACK_MS = 6_000L;
-    /** The highest seat heat or ventilation level the car has. */
-    private static final int SEAT_LEVEL_MAX = 2;
+    /** rear-ac: the same for the rear A/C: on the M6 a write showed about five seconds after the car took it (#2174). */
+    private static final long REAR_READBACK_MS = 15_000L;
+    /** rear-ac: the most levels any rear fan has. */
+    private static final int REAR_FAN_MAX = 7;
+    /** The highest seat heat or ventilation level any car has; a seat's own top is the seat route's to check. */
+    private static final int SEAT_LEVEL_MAX = 3;
 
     private static Route climate(String body, long readbackMs) {
         return new Route("/api/vehicle/climate", body, null, readbackMs, false);
@@ -712,6 +767,13 @@ final class RailsCommandRunner {
     private static String toggle(String name, int on) {
         if (on != 0 && on != 1) throw new IllegalArgumentException(name);
         return "{\"action\":\"" + name + (on == 1 ? "_on" : "_off") + "\"}";
+    }
+
+    /** climate-parity: [tempNotches] for a step already checked (a merge's), without throwing: 0 for none. */
+    static int notchesOf(float stepC) {
+        if (Float.isNaN(stepC) || Float.isInfinite(stepC) || stepC == 0f) return 0;
+        int n = Math.round(stepC);
+        return n == 0 ? (stepC > 0f ? 1 : -1) : n;
     }
 
     /**
@@ -844,6 +906,33 @@ final class RailsCommandRunner {
             return r;
         }
 
+        /**
+         * DiLink 5 reads none of recirculation, defrost, Auto, Sync or purification back (the AC device's getters
+         * answer only on DiLink 3/4, and the snapshot leaves them unknown there): the car's acceptance confirms them at
+         * once.
+         */
+        @Override
+        public boolean unreadable(VehicleCommand c) {
+            com.overdrive.app.rails.widgets.DebugCarHooks debug = com.overdrive.app.rails.widgets.DebugCarHooks.get();
+            if (debug != null && debug.active()) return false;
+            return di5Unreadable(c.type, com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected());
+        }
+
+        /** {@link #unreadable}'s rule for a command {@code type} on DiLink 5 ({@code di5}) or not. Pure. */
+        static boolean di5Unreadable(int type, boolean di5) {
+            if (!di5) return false;
+            switch (type) {
+                case VehicleCommand.CLIMATE_SET_RECIRC:
+                case VehicleCommand.CLIMATE_SET_DEFROST:
+                case VehicleCommand.CLIMATE_SET_AUTO:
+                case VehicleCommand.CLIMATE_SET_SYNC:
+                case VehicleCommand.CLIMATE_SET_PURIFY:
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
         @Override
         public boolean stepUpBlocks(String gate) {
             if (com.overdrive.app.rails.widgets.DebugCarHooks.on()) return false;
@@ -901,32 +990,68 @@ final class RailsCommandRunner {
                     return matches(col.readAcTemperatureSyncNow(), c.intArg == 1);
                 case VehicleCommand.CLIMATE_SET_DEFROST:
                     return matches(col.readAcDefrostNow(c.intArg == 0 ? 1 : 2), c.intArg2 == 1);
+                case VehicleCommand.CLIMATE_SET_PURIFY:
+                    return matches(col.readAirPurifyNow(), c.intArg == 1);
+                case VehicleCommand.CLIMATE_SET_MAX_COOL: // climate-parity
+                    return matches(col.readAcMaxCoolingNow(), c.intArg == 1);
                 case VehicleCommand.CLIMATE_SET_RECIRC: {
                     BydVehicleData vd = col.getData();
-                    // as the snapshot reads it: DiLink 3/4 while powered, 0 fresh air / 1 recirculation
-                    if (vd == null || com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected() || !acCurrent(vd)
-                            || (vd.acCycleMode != 0 && vd.acCycleMode != 1)) {
+                    // where the snapshot reads it (DiLink 3/4 while powered), live: its AC poll is 5 s, so a read-back
+                    // from it came late or matched a reading from before the write. 0 fresh air / 1 recirculation.
+                    if (vd == null || com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected() || !acCurrent(vd)) {
                         return UNKNOWN;
                     }
-                    return (vd.acCycleMode == 1) == (c.intArg == 1) ? YES : NO;
+                    return matches(col.readAcRecirculationNow(), c.intArg == 1);
                 }
                 case VehicleCommand.CLIMATE_SET_AIRFLOW: {
                     BydVehicleData vd = col.getData();
                     if (vd == null || !acCurrent(vd)) return UNKNOWN;
-                    return same(vd.acWindMode, c.intArg);
+                    // live on DiLink 3/4, as recirculation
+                    return same(com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()
+                            ? vd.acWindMode : col.readAcWindModeNow(), c.intArg);
                 }
                 case VehicleCommand.CLIMATE_SET_STEERING_HEAT: {
-                    BydVehicleData vd = col.getData();
-                    // the car reports 2 heating, 1 off
-                    if (vd == null || (vd.steeringWheelHeat != 1 && vd.steeringWheelHeat != 2)) return UNKNOWN;
-                    return (vd.steeringWheelHeat == 2) == (c.intArg == 1) ? YES : NO;
+                    // The car reports 2 heating, 1 off. DiLink 3/4 read it live: the snapshot's poll is 5 s (90 s
+                    // parked), so a read-back from it came seconds late, or matched a reading from before the write.
+                    // DiLink 5's comes from the app process over the bridge.
+                    int wheel;
+                    if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
+                        BydVehicleData vd = col.getData();
+                        wheel = vd != null ? vd.steeringWheelHeat : BydVehicleData.UNAVAILABLE;
+                    } else {
+                        wheel = col.getSteeringWheelHeatingState();
+                    }
+                    return steeringReadback(wheel, c.intArg == 1);
                 }
                 case VehicleCommand.SEAT_SET_HEAT:
                 case VehicleCommand.SEAT_SET_VENT:
                     return same(col.readSeatClimateNow(c.type == VehicleCommand.SEAT_SET_HEAT, c.intArg + 1), c.intArg2);
+                // climate-vents: the side's mode flags, live
+                case VehicleCommand.CLIMATE_SET_AIR_VENT_MODE:
+                    return AirVents.modeReadback(col.readAcVentModeNow(AirVents.side(c.intArg)), c.intArg2);
+                case VehicleCommand.CLIMATE_SET_AIR_VENT_DIRECTION: {
+                    // the path answered with the degrees it sent, clamped to the vent's reach: the vent reads them back
+                    if (reply == null || !reply.has("h") || !reply.has("v")) return UNKNOWN;
+                    int[] now = new int[2];
+                    if (!col.readAcVentDirectionNow(c.intArg, now)) return UNKNOWN;
+                    return AirVents.directionReadback(now[0], now[1], reply.optInt("h"), reply.optInt("v"));
+                }
+                // rear-ac
+                case VehicleCommand.CLIMATE_SET_REAR:
+                    return same(col.readRearAcPowerNow(), c.intArg);
+                case VehicleCommand.CLIMATE_SET_REAR_FAN:
+                    return same(col.readRearAcWindLevelNow(), c.intArg);
+                case VehicleCommand.CLIMATE_SET_REAR_LOCK:
+                    return same(col.readRearAcLockNow(), c.intArg);
                 default:
                     return UNKNOWN;
             }
+        }
+
+        /** Steering heat as BYD reports it (2 heating, 1 off) against {@code wantOn}; UNKNOWN for any other answer. */
+        static int steeringReadback(int wheel, boolean wantOn) {
+            if (wheel != 1 && wheel != 2) return UNKNOWN;
+            return (wheel == 2) == wantOn ? YES : NO;
         }
 
         /** YES when [read] is [want], NO when it is another reading, UNKNOWN when the car gave none. */

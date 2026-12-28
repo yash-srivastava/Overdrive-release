@@ -198,6 +198,15 @@ public class KeyFobEventEvaluatorTest {
         }
     }
 
+    @Test public void vehicleOnOnlyReportsParkedRestrictionWithoutAuthorizingAnEvent() throws Exception {
+        KeyFobEventEvaluator e = evaluator("near");
+        KeyFobEventEvaluator.Snapshot snapshot = e.observe(observation(1, 1, 8, 100), 100, false);
+        assertFalse(snapshot.active);
+        assertFalse(snapshot.arrival);
+        assertFalse(snapshot.departure);
+        assertEquals("vehicle_on_only", e.current(101).toJson(101, "near").getString("reason"));
+    }
+
     @Test public void wrongRevisionAndDisabledConsentNeverProduceArrival() throws Exception {
         for (boolean disabled : new boolean[] {false, true}) {
             KeyFobEventEvaluator e = evaluator("near");

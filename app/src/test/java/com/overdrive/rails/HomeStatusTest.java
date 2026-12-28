@@ -1,6 +1,7 @@
 package com.overdrive.rails;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
@@ -104,5 +105,51 @@ public class HomeStatusTest {
                 new String[] {"recordings", "remote_communication"});
         assertEquals(1, s.size());
         assertEquals("remote_communication", s.target(0));
+    }
+
+    // ── the voice assistant's talk state (VoiceTalk) ─────────────────────────────────────────────────────────────
+
+    private static HomeStatus rec(int voice) {
+        return HomeStatus.of(new int[] {HomeStatus.KIND_REC}, new int[] {HomeStatus.TONE_LIVE}, new String[] {"REC"},
+                null, voice);
+    }
+
+    @Test
+    public void theTalkStateRidesWithTheChips() {
+        HomeStatus idle = rec(com.overdrive.rails.bar.VoiceTalk.IDLE);
+        assertEquals(1, idle.size());
+        assertEquals(com.overdrive.rails.bar.VoiceTalk.IDLE, idle.voice());
+        assertEquals(idle, rec(com.overdrive.rails.bar.VoiceTalk.IDLE));
+        assertEquals(idle.hashCode(), rec(com.overdrive.rails.bar.VoiceTalk.IDLE).hashCode());
+        // a change of state alone is a change: the home hears it
+        assertNotEquals(idle, rec(com.overdrive.rails.bar.VoiceTalk.LISTENING));
+        assertTrue(idle.toString().contains("idle"));
+    }
+
+    @Test
+    public void aTalkStateAloneIsNotNone() {
+        HomeStatus s = HomeStatus.of(new int[0], new int[0], new String[0], null,
+                com.overdrive.rails.bar.VoiceTalk.LISTENING);
+        assertTrue(s.isEmpty());
+        assertFalse(s.isNone());
+        assertEquals(com.overdrive.rails.bar.VoiceTalk.LISTENING, s.voice());
+        assertTrue(HomeStatus.NONE.isNone());
+    }
+
+    @Test
+    public void anUnknownTalkStateReadsAsNone() {
+        assertEquals(com.overdrive.rails.bar.VoiceTalk.NONE, rec(9).voice());
+        assertEquals(com.overdrive.rails.bar.VoiceTalk.NONE, rec(-1).voice());
+        assertSame(HomeStatus.NONE, HomeStatus.of(new int[0], new int[0], new String[0], null, 9));
+        assertSame(HomeStatus.NONE, HomeStatus.of(null, null, null, null, com.overdrive.rails.bar.VoiceTalk.IDLE));
+    }
+
+    @Test
+    public void chipsWithoutTheExtraHaveNone() {
+        HomeStatus s = HomeStatus.of(new int[] {HomeStatus.KIND_REC}, new int[] {HomeStatus.TONE_LIVE},
+                new String[] {"REC"});
+        assertEquals(com.overdrive.rails.bar.VoiceTalk.NONE, s.voice());
+        assertEquals(com.overdrive.rails.bar.VoiceTalk.NONE, HomeStatus.NONE.voice());
+        assertEquals(s, rec(com.overdrive.rails.bar.VoiceTalk.NONE));
     }
 }

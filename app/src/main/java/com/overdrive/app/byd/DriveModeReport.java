@@ -14,8 +14,10 @@ final class DriveModeReport {
                 || frame[3] != 0x42 || frame[4] != 0 || frame[5] != 0) {
             return UNRELATED;
         }
-        if (frame.length < 14) return UNKNOWN;
-        switch ((frame[8] & 0xff) >>> 4) {
+        // #2337: after the clock prefix a DiLink 5 payload can carry in front of the CAN data.
+        int data = com.overdrive.app.byd.can.CanKey.dataOffset(frame);
+        if (frame.length < data + 8) return UNKNOWN;
+        switch ((frame[data + 2] & 0xff) >>> 4) {
             case 1: return 2; // Eco
             case 2: return 3; // Sport
             case 3:

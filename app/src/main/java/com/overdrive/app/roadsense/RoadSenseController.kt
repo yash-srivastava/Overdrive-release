@@ -32,6 +32,7 @@ import com.overdrive.app.roadsense.source.VehicleDataSource
 import com.overdrive.app.roadsense.source.VehicleStateGate
 import com.overdrive.app.roadsense.store.RoadSenseStore
 import com.overdrive.app.roadsense.store.SpatialIndex
+import com.overdrive.app.roadsense.store.UploadSelection
 import com.overdrive.app.roadsense.sync.CloudflareEdgeSyncProvider
 import com.overdrive.app.roadsense.sync.DeviceId
 import com.overdrive.app.roadsense.sync.RoadSenseSyncProvider
@@ -228,6 +229,13 @@ class RoadSenseController @JvmOverloads constructor(
     // Sidecar stall-recovery relaunch throttle (daemon tick thread only) — don't spam
     // `am start` while a just-relaunched sidecar is still coming up.
     private var lastSidecarRelaunchMs = 0L
+    /** What the IMU sidecar was last asked for (null: stopped); [lifecycleLock]. */
+    private var sidecarAsked: RoadSenseImuSidecarService.ImuRate? = null
+    /**
+     * A sidecar start or the fast dynamics poll held back while OverDrive steps back (BYD's camera view, the ACC-on
+     * start-up); the tick sends it within half a second of that ending ([resumeDetectionLocked]). [lifecycleLock].
+     */
+    @Volatile private var detectionOwed = false
     // Last confirmed forward gear + timestamp so transient UNAVAILABLE/0 staleness blips
     // from GearMonitor (e.g. DiLink 5 bridge jitter) don't thrash DRIVING ↔ RELAXED.
     private var lastForwardGear = 0
@@ -312,7 +320,8 @@ class RoadSenseController @JvmOverloads constructor(
     // gate; it is WRITTEN solely on syncExecutor (single-threaded). Volatile gives the
     // tick thread visibility of the latest write without a lock.
     @Volatile private var lastSyncMs = -1L
-    // Last uploaded row's updated_ms, PERSISTED in UCM (roadSense.lastUploadCursor)
+    // updated_ms of the last row the upload scan looked at (sent, or passed over with
+    // nothing new: UploadSelection), PERSISTED in UCM (roadSense.lastUploadCursor)
     // so a daemon restart / ACC cycle doesn't re-scan and re-upload every eligible
     // local row from 0 (wasted bandwidth) and — worse — re-contribute this device's
     // own backlog under a NEW rotating deviceId after the 30-day id rotation,
@@ -504,6 +513,8 @@ class RoadSenseController @JvmOverloads constructor(
         if (started) return
         started = true
         store.init()
+        // A replaced store lost its downloaded crowd hazards; empty cursors fetch them again.
+        if (store.takeFileReplaced()) tileCursor.clear()
         store.start()
         // groundTruth is deliberately NOT init()ed here: it opens lazily on the first
         // label write (see GroundTruthStore.record). Labels arrive at most a few times
@@ -552,6 +563,8 @@ class RoadSenseController @JvmOverloads constructor(
         // during teardown and guarantees the app-process service is torn
         // down even if a later step wedges and the process is halted.
         RoadSenseImuSidecarService.stop()
+        sidecarAsked = null
+        detectionOwed = false
         // The overlay is an app-process service, independent of this daemon-side
         // detector. The master-disable reconcile stops the ticker immediately, so no
         // later vehicle-state edge exists to tear the overlay down for us.
@@ -777,6 +790,14 @@ class RoadSenseController @JvmOverloads constructor(
         // no IMU, no pipeline. This is the master switch's teeth.
         val newRegime = if (!featureEnabled) VehicleStateGate.Regime.OFF
         else VehicleStateGate.evaluate(accOn, accAuth, gear)
+        // OverDrive steps back while RoadSense detects (BYD's turn-signal or radar view in D: no regime edge): the
+        // stream pauses on this tick; held back, it starts again on the tick after the hold ends.
+        val held = com.overdrive.app.priority.ReversePriority.held()
+        if (held && !detectionOwed && regime == VehicleStateGate.Regime.DRIVING) {
+            synchronized(lifecycleLock) { if (started) pauseDetectionLocked() }
+        } else if (!held && detectionOwed) {
+            synchronized(lifecycleLock) { if (started) resumeDetectionLocked(now) }
+        }
         if (newRegime == regime) return
         // RACE FIX: serialize the edge with stop()/detach(). This tick may have
         // passed the started check at the top just before shutdown or a toggle-
@@ -806,15 +827,24 @@ class RoadSenseController @JvmOverloads constructor(
         gear: Int,
     ) {
         val action = VehicleStateGate.transition(regime, newRegime)
+        val from = regime
+        // While OverDrive steps back (BYD's camera view up, the ACC-on start-up) RoadSense's detection waits: no IMU
+        // stream, no fast dynamics poll, no service start; the regime (the overlay, approach warnings) goes on.
+        val held = com.overdrive.app.priority.ReversePriority.held()
         Log.i(TAG, "regime $regime → $newRegime")
         // Persist regime transitions (survives a no-ADB drive). gear + acc context so
         // a post-drive read explains WHY it did/didn't reach DRIVING.
-        plog.info("regime $regime → $newRegime (acc=$accOn auth=$accAuth gear=$gear feature=$featureEnabled)")
+        plog.info("regime $regime → $newRegime (acc=$accOn auth=$accAuth gear=$gear feature=$featureEnabled" +
+            (if (held) ", detection held: OverDrive steps back)" else ")"))
         regime = newRegime
 
+        val runningFast = sidecarAsked == RoadSenseImuSidecarService.ImuRate.FAST
         when {
-            action.startImu -> {
+            action.startImu -> if (VehicleStateGate.sidecarWaits(true, runningFast, held)) {
+                detectionOwed = true
+            } else {
                 RoadSenseImuSidecarService.start(RoadSenseImuSidecarService.ImuRate.FAST)
+                sidecarAsked = RoadSenseImuSidecarService.ImuRate.FAST
                 // Give the freshly-launched sidecar its grace window before the warn-tick
                 // stall check would consider relaunching it: lastFeedMs can be stale from
                 // a prior DRIVING stint (live stays true across RELAXED/OFF), so without
@@ -822,8 +852,17 @@ class RoadSenseController @JvmOverloads constructor(
                 // fire a redundant `am start` on the service we just launched.
                 lastSidecarRelaunchMs = now
             }
-            action.slowImu -> RoadSenseImuSidecarService.start(RoadSenseImuSidecarService.ImuRate.SLOW)
-            action.stopImu -> RoadSenseImuSidecarService.stop()
+            action.slowImu -> if (VehicleStateGate.sidecarWaits(false, runningFast, held)) {
+                detectionOwed = true
+            } else {
+                RoadSenseImuSidecarService.start(RoadSenseImuSidecarService.ImuRate.SLOW)
+                sidecarAsked = RoadSenseImuSidecarService.ImuRate.SLOW
+            }
+            action.stopImu -> {
+                RoadSenseImuSidecarService.stop()
+                sidecarAsked = null
+                detectionOwed = false
+            }
         }
 
         // App-side overlay lifecycle (D-024): show the floating pill/card whenever the
@@ -841,9 +880,12 @@ class RoadSenseController @JvmOverloads constructor(
         // (audio is daemon-owned, independent of this app window). So when the user has
         // hidden it, DON'T launch the overlay on a regime edge (and the service's own poll
         // self-stops if it was already up). We still tear it down on OFF unconditionally.
+        //
+        // While OverDrive steps back, a DRIVING↔RELAXED flip re-sends nothing: the overlay is up since ACC-on, and a
+        // parking shuffle's R/D flips under BYD's camera view were an `am` each.
         if (newRegime == VehicleStateGate.Regime.OFF || !cfgSnap.overlayVisible) {
             com.overdrive.app.roadsense.overlay.RoadSenseOverlayService.stopFromDaemon()
-        } else {
+        } else if (!held || from == VehicleStateGate.Regime.OFF) {
             com.overdrive.app.roadsense.overlay.RoadSenseOverlayService.startFromDaemon()
         }
 
@@ -863,7 +905,9 @@ class RoadSenseController @JvmOverloads constructor(
         // active) — and since !featureEnabled forces regime=OFF above, this is
         // implicitly gated on RoadSense being enabled too. Any non-DRIVING regime
         // (RELAXED/OFF) stops it, so it costs nothing when parked or feature-off.
-        if (newRegime == VehicleStateGate.Regime.DRIVING) {
+        if (newRegime == VehicleStateGate.Regime.DRIVING && held) {
+            detectionOwed = true
+        } else if (newRegime == VehicleStateGate.Regime.DRIVING) {
             try { vehicleSource.collectorOrNull()?.startFastDynamicsPoll() }
             catch (t: Throwable) { Log.w(TAG, "startFastDynamicsPoll: ${t.message}") }
         } else {
@@ -872,6 +916,44 @@ class RoadSenseController @JvmOverloads constructor(
         }
 
         if (newRegime == VehicleStateGate.Regime.DRIVING) imuStream.start(ImuStream.Rate.FULL)
+    }
+
+    /**
+     * OverDrive steps back while DRIVING: the IMU stream drops to the resident pause and the fast dynamics poll
+     * stops, owed until the hold ends ([resumeDetectionLocked]). MUST be called under [lifecycleLock] with started.
+     */
+    private fun pauseDetectionLocked() {
+        detectionOwed = true
+        if (sidecarAsked == RoadSenseImuSidecarService.ImuRate.FAST) {
+            RoadSenseImuSidecarService.start(RoadSenseImuSidecarService.ImuRate.SLOW)
+            sidecarAsked = RoadSenseImuSidecarService.ImuRate.SLOW
+        }
+        try { vehicleSource.collectorOrNull()?.stopFastDynamicsPoll() }
+        catch (t: Throwable) { Log.w(TAG, "stopFastDynamicsPoll: ${t.message}") }
+        plog.info("detection held: OverDrive steps back")
+    }
+
+    /**
+     * OverDrive no longer steps back: what the regime wanted meanwhile starts now (the IMU stream and the fast
+     * dynamics poll in DRIVING, the resident service in RELAXED). MUST be called under [lifecycleLock] with started.
+     */
+    private fun resumeDetectionLocked(now: Long) {
+        detectionOwed = false
+        when (regime) {
+            VehicleStateGate.Regime.DRIVING -> {
+                RoadSenseImuSidecarService.start(RoadSenseImuSidecarService.ImuRate.FAST)
+                sidecarAsked = RoadSenseImuSidecarService.ImuRate.FAST
+                lastSidecarRelaunchMs = now
+                try { vehicleSource.collectorOrNull()?.startFastDynamicsPoll() }
+                catch (t: Throwable) { Log.w(TAG, "startFastDynamicsPoll: ${t.message}") }
+                plog.info("detection resumed: OverDrive no longer steps back")
+            }
+            VehicleStateGate.Regime.RELAXED -> if (sidecarAsked == null) {
+                RoadSenseImuSidecarService.start(RoadSenseImuSidecarService.ImuRate.SLOW)
+                sidecarAsked = RoadSenseImuSidecarService.ImuRate.SLOW
+            }
+            VehicleStateGate.Regime.OFF -> {}
+        }
     }
 
     /**
@@ -1063,7 +1145,9 @@ class RoadSenseController @JvmOverloads constructor(
         // FAST, throttled so we don't spam `am` while a freshly-launched sidecar is still
         // coming up. Only meaningful once data has flowed at least once (isStalled guards
         // lastFeedMs>0), so a not-yet-started stream on a cold tick doesn't false-trip.
-        if (imuStream.isStalled(now) && (now - lastSidecarRelaunchMs) > SIDECAR_RELAUNCH_MS) {
+        // (not while detection is held back for OverDrive stepping back: no batches are due then)
+        if (imuStream.isStalled(now) && (now - lastSidecarRelaunchMs) > SIDECAR_RELAUNCH_MS && !detectionOwed &&
+            !com.overdrive.app.priority.ReversePriority.held()) {
             // RACE FIX (same as onVehicleStatePoll's edge): recheck started under
             // lifecycleLock before relaunching — this tick may have passed the
             // started check at the top just before stop() flipped it, and a
@@ -1071,6 +1155,7 @@ class RoadSenseController @JvmOverloads constructor(
             synchronized(lifecycleLock) {
                 if (!started) return
                 lastSidecarRelaunchMs = now
+                sidecarAsked = RoadSenseImuSidecarService.ImuRate.FAST
                 Log.w(TAG, "IMU sidecar stalled → relaunch FAST")
                 plog.info("imu sidecar stalled (no batch >${DaemonImuStream.DEFAULT_STALL_MS}ms) → relaunching FAST")
                 try {
@@ -1163,6 +1248,8 @@ class RoadSenseController @JvmOverloads constructor(
      */
     private fun maybeSync(cfg: RoadSenseConfig.Snapshot, pose: com.overdrive.app.roadsense.detect.Pose, now: Long) {
         if (!cfg.crowdDownload && !cfg.crowdUpload) return
+        // Non-critical while OverDrive steps back (BYD's camera view, the ACC-on start-up): a later tick syncs.
+        if (com.overdrive.app.priority.ReversePriority.held()) return
         // Already syncing on syncExecutor → don't queue another (one at a time).
         if (syncInFlight) return
         // Lazy-load the persisted last-sync time on first use so a reboot doesn't
@@ -1258,6 +1345,7 @@ class RoadSenseController @JvmOverloads constructor(
         }
         if (cfg.crowdUpload) {
             val deviceId = DeviceId.current(now)
+            val minConfidence = cfg.uploadConfidenceThreshold.toDouble()
             // Lazy-load the persisted upload cursor on first use (same pattern as
             // lastSyncMs) so a reboot / id-rotation doesn't re-upload the backlog
             // (audit network #5).
@@ -1266,55 +1354,34 @@ class RoadSenseController @JvmOverloads constructor(
                     com.overdrive.app.config.UnifiedConfigManager.loadConfig()
                         .optJSONObject("roadSense")?.optLong("lastUploadCursor", 0L) ?: 0L
                 } catch (_: Throwable) { 0L }
+                // Rows the cursor already passed went up before uploads were remembered
+                // per hazard: mark them sent, so they don't all go again at once.
+                store.markInferredUploads(lastUploadCursor, minConfidence)
             }
-            // Cap the batch HERE to the same size the provider sends (256), so the
-            // cursor advance and the actually-uploaded slice agree. Advancing over a
-            // larger query result than was sent would silently drop rows past 256
-            // forever (audit network #1). Remaining rows go on the next tick.
-            var batch = store.queryForUpload(cfg.uploadConfidenceThreshold.toDouble(), lastUploadCursor)
-                .take(MAX_UPLOAD_BATCH)
-            // Batch-boundary tie guard (audit network #6): queryForUpload filters
-            // `updated_ms > since` STRICTLY, so once we advance the cursor to the
-            // batch's max updated_ms, any eligible row sharing that exact ms but cut
-            // off by the 256 cap is skipped FOREVER. Ties are realistic (inserts +
-            // merges stamp updated_ms = nowMs; a backlog or washboard burst can write
-            // several rows in the same ms). When the batch is full AND its trailing
-            // rows all share the max updated_ms, drop that equal-ms tail and don't
-            // advance past it, so the whole tied group is re-queried next tick instead
-            // of partially uploaded-and-skipped.
-            if (batch.size == MAX_UPLOAD_BATCH) {
-                val maxMs = batch.last().updatedMs
-                val trimmed = batch.filter { it.updatedMs < maxMs }
-                // Only trim if doing so still leaves something to send; if the ENTIRE
-                // capped batch shares one updated_ms we can't make progress by trimming
-                // (we'd send nothing forever), so send it as-is and accept that any
-                // same-ms rows beyond the cap are an extreme edge we can't page past.
-                if (trimmed.isNotEmpty()) batch = trimmed
-            }
-            if (batch.isNotEmpty()) {
-                val r = syncProvider.upload(batch, deviceId)
+            // Only what changed goes (UploadSelection): a pass over a known hazard re-stamps
+            // its row, and sending every re-stamped row made the backend rewrite the same
+            // hazards all day. A row goes when it never went, when its severity, confidence
+            // bucket, position cell, type or human verification moved, or as a reconfirmation
+            // once its last upload is 7 days old. The plan caps the batch at MAX_UPLOAD_BATCH
+            // (audit network #1: the cursor advance and the sent slice agree) and keeps
+            // the batch-boundary tie guard (audit network #6: the scan is strictly
+            // `updated_ms > since`, so rows sharing the last row's ms past the cap are left
+            // whole for the next tick rather than skipped forever).
+            val plan = UploadSelection.plan(
+                store.queryForUpload(minConfidence, lastUploadCursor), lastUploadCursor, now, MAX_UPLOAD_BATCH)
+            if (plan.batch.isNotEmpty()) {
+                val r = syncProvider.upload(plan.batch, deviceId)
                 if (r.ok) {
                     anyOk = true
-                    lastUploadCursor = batch.maxOf { it.updatedMs }
-                    try {
-                        // forceReload BEFORE the merge-write (audit concurrency D, same
-                        // as persistCalibration): updateSection rewrites the WHOLE
-                        // roadSense section by merging our key onto our CACHED config. If
-                        // the app just toggled warnMode and ext4's 1 s mtime granularity
-                        // hides it from our mtime-gated cache, our rewrite would clobber
-                        // it back. Rebuild the merge from fresh disk so app-owned keys
-                        // survive (narrow window — only when crowd-upload is enabled).
-                        com.overdrive.app.config.UnifiedConfigManager.forceReload()
-                        com.overdrive.app.config.UnifiedConfigManager.updateSection(
-                            "roadSense",
-                            org.json.JSONObject().put("lastUploadCursor", lastUploadCursor),
-                        )
-                    } catch (_: Throwable) {}
+                    store.markUploaded(plan.batch, now)
+                    saveUploadCursor(plan.cursor)
                 }
             } else {
-                // Upload enabled but nothing eligible to send — that's a successful
-                // no-op for cadence purposes (don't keep retrying every tick).
+                // Upload enabled but nothing new to send — that's a successful no-op for
+                // cadence purposes (don't keep retrying every tick). The cursor still moves
+                // past the rows looked at, so they aren't read again next time.
                 anyOk = true
+                if (plan.cursor != lastUploadCursor) saveUploadCursor(plan.cursor)
             }
         }
 
@@ -1349,6 +1416,25 @@ class RoadSenseController @JvmOverloads constructor(
             // fresh attempt is reasonable anyway).
             nextSyncAttemptMs = now + SYNC_RETRY_BACKOFF_MS
         }
+    }
+
+    /** Sets and persists the upload cursor (roadSense.lastUploadCursor). Sync thread only. */
+    private fun saveUploadCursor(cursor: Long) {
+        lastUploadCursor = cursor
+        try {
+            // forceReload BEFORE the merge-write (audit concurrency D, same
+            // as persistCalibration): updateSection rewrites the WHOLE
+            // roadSense section by merging our key onto our CACHED config. If
+            // the app just toggled warnMode and ext4's 1 s mtime granularity
+            // hides it from our mtime-gated cache, our rewrite would clobber
+            // it back. Rebuild the merge from fresh disk so app-owned keys
+            // survive (narrow window — only when crowd-upload is enabled).
+            com.overdrive.app.config.UnifiedConfigManager.forceReload()
+            com.overdrive.app.config.UnifiedConfigManager.updateSection(
+                "roadSense",
+                org.json.JSONObject().put("lastUploadCursor", cursor),
+            )
+        } catch (_: Throwable) {}
     }
 
     /**
@@ -1823,8 +1909,7 @@ class RoadSenseController @JvmOverloads constructor(
         val id = store.upsertDetection(hazard, now)
         val msg = "hazard ${v.type}/${sev.severity} realness=${"%.2f".format(v.realnessScore)} " +
             "${if (v.pitchCoupletUsed) (if (v.pitchCoupletSign < 0) "pitch:pot " else "pitch:brk ") else ""}" +
-            "cross=${"%.2f".format(v.crossingScore)} conf=${"%.2f".format(sev.confidence)} " +
-            "@${pose.lat},${pose.lng} id=$id"
+            "cross=${"%.2f".format(v.crossingScore)} conf=${"%.2f".format(sev.confidence)} id=$id"
         Log.i(TAG, msg)
         plog.info(msg)
 
@@ -1922,7 +2007,7 @@ class RoadSenseController @JvmOverloads constructor(
             altitudeM = pose.altitudeM,
         )
         val id = store.upsertDetection(hazard, now)
-        Log.i(TAG, "rough_section sev=$severity @${pose.lat},${pose.lng} id=$id")
+        Log.i(TAG, "rough_section sev=$severity id=$id")
     }
 
     // Rolling candidate-rate window for washboard rejection (R-DET-5).
@@ -2108,9 +2193,11 @@ class RoadSenseController @JvmOverloads constructor(
          *  download/upload (~30 s) on the off-tick syncExecutor — bounded, not free, so
          *  we don't poll it tightly. In-memory only (resets on daemon restart). */
         private const val SYNC_RETRY_BACKOFF_MS = 5 * 60 * 1000L  // 5 minutes
-        /** Upload batch cap — MUST match the provider/server cap (256) so the cursor
-         *  advance and the sent slice agree (audit network #1). */
-        private const val MAX_UPLOAD_BATCH = 256
+        /** Upload batch cap. At most the provider/server cap (256), so the cursor advance
+         *  and the sent slice agree (audit network #1), and equal to the backend's new
+         *  hazards per request (roadsense-edge MAX_CREATES_PER_REQUEST, 32), so nothing
+         *  this sends comes back deferred. The rest goes on the next sync. */
+        private const val MAX_UPLOAD_BATCH = 32
         /** Window for the washboard candidate-rate metric (matches RejectionFilter). */
         private const val WASHBOARD_WINDOW_MS = 2_000L
         /** Age-out horizon for the rolling gyro peak (audit detection #1). Beyond

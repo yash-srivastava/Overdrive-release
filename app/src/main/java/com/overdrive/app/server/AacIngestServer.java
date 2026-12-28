@@ -1,7 +1,10 @@
 package com.overdrive.app.server;
 
+import com.overdrive.app.camera.PanoramicCameraGpu;
+import com.overdrive.app.config.UnifiedConfigManager;
 import com.overdrive.app.daemon.CameraDaemon;
 import com.overdrive.app.logging.DaemonLogger;
+import com.overdrive.app.monitor.GearMonitor;
 import com.overdrive.app.surveillance.GpuSurveillancePipeline;
 import com.overdrive.app.surveillance.HardwareEventRecorderGpu;
 
@@ -66,6 +69,14 @@ import java.net.SocketException;
  * as soon as the pipeline starts (it builds its recorder before opening the camera). The app stops feeding its AAC encoder while a HOLD is
  * less than a second old; anything else means encode, as before.
  *
+ * <h3>Hold (parked in P, opt-in)</h3>
+ * With {@code recording.audioHoldInPark} on (Advanced, off by default) the same hold also covers a pipeline
+ * that stays up in P with nothing to record (Blind Spot keep-warm, the OEM camera): a fresh gear sample of P,
+ * the recorder lane off, no clip being written and no event or replay flush using the history ring. Packets
+ * are still pushed until the app actually holds, and an encoder rebuilt while held (no CONFIG yet) resumes
+ * the app until DATA has configured it, so the next clip's audio track is set up. Leaving P answers the next PROBE with
+ * RESUME before a drive mode starts its clip; that clip may start without its cabin-audio pre-roll.
+ *
  * <h3>Lifecycle</h3>
  * Single-client. A new connection terminates the previous one. The accept
  * loop runs on the thread spawned by CameraDaemon; the per-client read
@@ -106,6 +117,8 @@ public class AacIngestServer implements Runnable {
     static final long HOLD_AFTER_NANOS = 3_000_000_000L;
     // DATA still in flight after a HOLD: answer it at most this often.
     private static final long HOLD_RESEND_NANOS = 500_000_000L;
+    // The opt-in is read at most this often (a PROBE comes every 80 ms while held).
+    private static final long PARK_OPT_IN_TTL_NANOS = 1_000_000_000L;
 
     // Hard cap so a runaway / corrupt client can't allocate 2 GB.
     // 64 KB is far above any reasonable AAC frame at 64 kbps mono.
@@ -139,6 +152,9 @@ public class AacIngestServer implements Runnable {
     // garbage-collected when the pipeline tears down — comparing references
     // detects "different live instance" without needing an explicit ID.
     private volatile HardwareEventRecorderGpu lastConfiguredEncoder;
+
+    private volatile long parkOptInReadAt;
+    private volatile boolean parkOptIn;
 
     @Override
     public void run() {
@@ -314,8 +330,9 @@ public class AacIngestServer implements Runnable {
             // Hold state for this connection (class doc): only written to an app that set the flag.
             boolean canHold = false;
             boolean holding = false;
-            long noRecorderSince = 0L;  // first DATA dropped for want of a recorder; 0: none
+            long noRecorderSince = 0L;  // first DATA with no recorder, or parked idle; 0: none
             long holdSentAt = 0L;
+            String holdReason = null;
             java.io.OutputStream down = null;
             // Reusable read buffer — sized for the largest AAC frame we
             // expect (~256 B at 64 kbps × 20 ms). Grown on demand if a
@@ -407,19 +424,25 @@ public class AacIngestServer implements Runnable {
                         // Use the (data, offset, length, ptsUs) overload to
                         // skip the per-frame copy. AAC bytes start at
                         // offset 8 (after the 8-byte BE PTS).
+                        // Also while a park hold is pending: the next clip needs a packet since its CONFIG.
                         enc.pushAudioPacket(payloadBuf, 8, aacLength, ptsUs);
+                    }
+                    // No recorder (a starting pipeline has one before its encoder binds), or parked idle.
+                    boolean idle = canHold && (enc == null ? !recorderUp() : parkedIdle(enc));
+                    if (!idle) {
                         noRecorderSince = 0L;
-                    } else if (canHold && recorderUp()) {
-                        noRecorderSince = 0L;  // starting: its encoder binds in a moment
-                    } else if (canHold) {
-                        // No recorder: the packet is dropped. Once that has lasted, ask the app to hold.
+                    } else {
+                        // Once that has lasted, ask the app to hold.
                         long now = System.nanoTime();
                         if (noRecorderSince == 0L) noRecorderSince = now;
                         if (holdDue(noRecorderSince, holdSentAt, now)) {
                             if (down == null) down = client.getOutputStream();
                             sendDown(down, DAEMON_HOLD);
                             holdSentAt = now;
-                            if (!holding) logger.info("Cabin audio held: no recorder");
+                            if (!holding) {
+                                holdReason = enc == null ? "no recorder" : "parked in P, nothing recording";
+                                logger.info("Cabin audio held: " + holdReason);
+                            }
                             holding = true;
                         }
                     }
@@ -430,12 +453,14 @@ public class AacIngestServer implements Runnable {
                     if (!canHold) continue;  // never sent by an app that did not set the flag
                     // Up from the start of pipeline start(), before the camera opens: the app is
                     // encoding again well before the first clip can start.
-                    boolean recorder = recorderUp();
+                    // Out of P (or a clip starting) ends a park hold on the next PROBE, before the clip.
+                    HardwareEventRecorderGpu enc = currentEncoder();
+                    boolean resume = recorderUp() && (enc == null || !parkedIdle(enc));
                     if (down == null) down = client.getOutputStream();
-                    sendDown(down, recorder ? DAEMON_RESUME : DAEMON_HOLD);
-                    if (recorder) {
+                    sendDown(down, resume ? DAEMON_RESUME : DAEMON_HOLD);
+                    if (resume) {
                         noRecorderSince = 0L;
-                        if (holding) logger.info("Cabin audio resumed: recorder up");
+                        if (holding) logger.info("Cabin audio resumed (was held: " + holdReason + ")");
                         holding = false;
                     }
                 } else if (msgType == MSG_PCM) {
@@ -535,6 +560,38 @@ public class AacIngestServer implements Runnable {
     private static boolean recorderUp() {
         GpuSurveillancePipeline pipeline = CameraDaemon.getGpuPipeline();
         return pipeline != null && pipeline.hasRecorder();
+    }
+
+    /** Opt-in park hold: the pipeline is up in P and nothing uses its audio. Any doubt means encode. */
+    private boolean parkedIdle(HardwareEventRecorderGpu enc) {
+        try {
+            // An encoder rebuilt while held gets its CONFIG only from DATA: resume until it has it.
+            if (cachedCsd0 != null && (lastConfiguredEncoder != enc || !enc.hasAudioConfig())) return false;
+            GearMonitor.GearSample gear = GearMonitor.getInstance().getFreshSample();
+            GpuSurveillancePipeline pipeline = CameraDaemon.getGpuPipeline();
+            PanoramicCameraGpu camera = pipeline != null ? pipeline.getCamera() : null;
+            if (!parkedIdle(gear != null ? gear.gear : -1, camera != null && !camera.isRecorderLaneEnabled(),
+                    enc.isRecording() || enc.isWritingToFile(), enc.isPreRecordFlushInProgress())) {
+                return false;
+            }
+            long now = System.nanoTime();
+            if (parkOptInReadAt == 0L || now - parkOptInReadAt >= PARK_OPT_IN_TTL_NANOS) {
+                parkOptIn = UnifiedConfigManager.getRecording().optBoolean("audioHoldInPark", false);
+                parkOptInReadAt = now;
+            }
+            return parkOptIn;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /**
+     * Fresh P only (a stale or unknown gear encodes). The lane is on whenever something records or arms
+     * (a clip, Continuous, Proximity Guard, Sentry); a clip being written or a flush reading the history
+     * ring the audio rides in also encodes.
+     */
+    static boolean parkedIdle(int freshGear, boolean laneOff, boolean recording, boolean flushing) {
+        return freshGear == GearMonitor.GEAR_P && laneOff && !recording && !flushing;
     }
 
     private static HardwareEventRecorderGpu currentEncoder() {

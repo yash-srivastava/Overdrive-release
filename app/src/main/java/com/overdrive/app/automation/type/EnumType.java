@@ -16,6 +16,8 @@ public class EnumType extends StringSchemaType {
 
     private final Set<Label> options;
     private final Set<String> ids;
+    /** Values it takes without offering them ({@link #alsoAccepts}); empty for most. */
+    private final Set<String> unlisted = new java.util.HashSet<>();
 
     /**
      * An enum representation
@@ -51,7 +53,16 @@ public class EnumType extends StringSchemaType {
      * @return true if valid, false otherwise
      */
     public boolean isValidValue(String value) {
-        return this.ids.contains(value);
+        return this.ids.contains(value) || unlisted.contains(value);
+    }
+
+    /**
+     * Values this enum also takes but never offers (its schema lists only {@link #getOptions}): a word a caller other
+     * than the editor may send, which the action itself checks against the car.
+     */
+    public EnumType alsoAccepts(String... values) {
+        unlisted.addAll(Arrays.asList(values));
+        return this;
     }
 
     @Override

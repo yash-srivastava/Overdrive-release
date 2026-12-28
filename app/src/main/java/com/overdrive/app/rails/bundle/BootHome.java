@@ -24,6 +24,12 @@ import java.nio.file.Files;
  * launcher's own "Use as home" is off (that switch is the owner's choice: it is then not wanted any more). A restore
  * that keeps failing holds the bar until the launcher is the home again or the owner keeps the other one.
  *
+ * <p>The same window also opens without a restart (#home-key): BYD's launcher takes HOME back when the car wakes from
+ * sleep (ACC on, the head unit never restarted), and then a Home press on our bar went to BYD's home until the owner
+ * made the launcher the default again in OverDrive. So the window also opens at each ACC on, at a Home press on our bar
+ * while HOME isn't the launcher's, and back in P after the driving hand-over ({@link #armAgain}). Those windows never
+ * hold our bar: it was up already.
+ *
  * <p>Pure, except {@link #bootId()}; the bundle thread runs it.
  */
 final class BootHome {
@@ -97,6 +103,35 @@ final class BootHome {
                 && homeTakenAtMs <= 0;
     }
 
+    /**
+     * Whether a window opens now on an event that isn't a restart: the car woke (ACC on), a Home press on our bar while
+     * HOME isn't the launcher's, or P again after the driving hand-over. The launcher must be wanted as the home, and a
+     * take seen before must be one {@link #takenRestorable} lets core undo.
+     */
+    static boolean armAgain(Boolean homeWanted, long homeTakenAtMs, boolean takenRestorable) {
+        return Boolean.TRUE.equals(homeWanted) && (homeTakenAtMs <= 0 || takenRestorable);
+    }
+
+    /**
+     * Whether a take seen before may be undone without the owner: nobody has HOME (a crash cleared it), or the head
+     * unit's own home took it while no home picker was on screen (BYD's launcher bringing back its "best home"). A home
+     * the owner picked, or another app the owner installed, stays: the notice offers the launcher back.
+     */
+    static boolean takenRestorable(String takenBy, boolean takenBySystemHome, boolean takenWhilePicking) {
+        if (takenWhilePicking) return false;
+        return takenBy == null || takenBySystemHome;
+    }
+
+    /**
+     * Whether our bar's Home press opens the launcher itself instead of sending Android's HOME, which goes to whoever
+     * has HOME: the launcher is wanted as the home, on and ours, but isn't the home now. Not out of P on a head unit that
+     * blocks apps while driving: there the head unit's own home is the one to show (#2193).
+     */
+    static boolean barHomeOpensLauncher(boolean wanted, boolean ours, boolean launcherOn, boolean signerOk,
+                                        boolean aliasOn, boolean appsBlockedNow) {
+        return wanted && !ours && launcherOn && signerOk && aliasOn && !appsBlockedNow;
+    }
+
     static Step step(Look l) {
         if (!l.wanted) return Step.LEAVE;
         if (l.ours) return l.sinceStartMs > WINDOW_MS ? Step.DONE : Step.OURS;
@@ -108,6 +143,11 @@ final class BootHome {
         if (l.homePackage != null && !l.homeSystem) return Step.LEAVE;
         if (l.restores >= MAX_RESTORES) return Step.GIVE_UP;
         return Step.RESTORE;
+    }
+
+    /** {@link #holds(int, boolean, boolean)}, for a window that may hold the bar (a restart's; the others never do). */
+    static boolean holds(int phase, boolean wanted, boolean ours, boolean windowHoldsBar) {
+        return windowHoldsBar && holds(phase, wanted, ours);
     }
 
     /** Whether the bar host holds our bar in {@code phase}, the launcher wanted as the home but not it. */

@@ -389,6 +389,19 @@ class GlassHost(
     private var ambientHoldMs = 0L
 
     /**
+     * The home rests its ambient scenes (the weather sky, a Widget Builder pulse) while the car is off and nobody uses
+     * it: they hold still on the frame they show and go on from it once let go ([GlassEnv.ambientHeld]). Apart from that,
+     * the ambient rules above stay as they are.
+     */
+    var ambientHeld: Boolean
+        get() = env.ambientHeld
+        set(v) {
+            if (env.ambientHeld == v) return
+            env.holdAmbient(v, android.os.SystemClock.uptimeMillis())
+            for (i in hosted.indices) hosted[i].view.envChanged()
+        }
+
+    /**
      * lv2-weather: ambient scenes such as the weather sky keep moving while driving, at their slowest rate (on by
      * default); off, they hold still while driving.
      */

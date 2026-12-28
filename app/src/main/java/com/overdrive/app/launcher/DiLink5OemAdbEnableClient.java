@@ -26,12 +26,13 @@ import java.util.function.BooleanSupplier;
  * Binds the OEM enablement services and asks them to re-open ADB, for the
  * DiLink 5 recovery fallback.
  *
- * <p><b>Call only from a worker thread (the escalation thread or the manual
- * ADB operation thread), never on the main thread.</b> Stage A's descriptor and
+ * <p><b>Call only from a worker thread (the escalation, manual ADB operation or
+ * classic fallback thread), never on the main thread.</b> Stage A's descriptor and
  * transaction code are UNVERIFIED on our firmware — they come from field reports
  * about a reference implementation on a different DiLink 5 build. Automatically,
- * both stages run only behind {@link DiLink5AdbFallbackGate}; Stage B can also be
- * started by the owner from Settings → ADB. Each call binds a service,
+ * both stages run behind {@link DiLink5AdbFallbackGate}, and Stage B also runs once
+ * per boot as the classic fallback behind the automatic restore switch; the owner
+ * can start Stage B from Settings → ADB. Each call binds a service,
  * raw-transacts its methods, and unbinds; no connection is cached and no
  * exception propagates.
  *
@@ -39,8 +40,8 @@ import java.util.function.BooleanSupplier;
  * Settings-level ADB flag (no adbd restart). Stage B asks the vendor settings
  * property Binder to switch on BYD's classic (non-TLS) wireless ADB and checks
  * the result by reading the properties back; see
- * {@link DiLink5ClassicAdbProperties}. The caller picks the scope; the
- * automatic escalation uses {@link DiLink5ClassicAdbProperties.Scope#VOLATILE},
+ * {@link DiLink5ClassicAdbProperties}. The caller picks the scope; both
+ * automatic callers use {@link DiLink5ClassicAdbProperties.Scope#VOLATILE},
  * which writes nothing that survives a reboot. Stage B's bind action, interface
  * and transaction codes match BYD's own settings SDK on the Sealion 7
  * (ts-framework); what the head unit does with the properties is still
@@ -107,8 +108,16 @@ public final class DiLink5OemAdbEnableClient {
     public static final class StageResult {
         public final Outcome outcome;
         public final String detail;
+        /** Something may have been written: always for a completed write, also for a failure mid-sequence. */
+        public final boolean wroteAny;
 
         public StageResult(Outcome outcome, String detail) {
+            this(outcome, detail, outcome == Outcome.SENT || outcome == Outcome.VERIFIED
+                    || outcome == Outcome.NOT_VERIFIED || outcome == Outcome.TRIGGER_STUCK);
+        }
+
+        public StageResult(Outcome outcome, String detail, boolean wroteAny) {
+            this.wroteAny = wroteAny;
             this.outcome = outcome;
             if (detail == null) {
                 this.detail = "";
@@ -152,15 +161,18 @@ public final class DiLink5OemAdbEnableClient {
      * properties back ({@link DiLink5ClassicAdbProperties}). adbd restarts if the
      * head unit acts on the trigger. {@link Outcome#VERIFIED} only on an exact
      * read-back. Blocks for about 4 s. Callers: the gated escalation (stage
-     * selector allows it, no recording) and the owner-triggered classic ADB
-     * restart. {@code stillNeeded} is checked once the sequence lock is held, just
-     * before the first write, so a caller that waited behind another run does not
-     * restart adbd a second time; false gives {@link Outcome#SKIPPED}.
+     * selector allows it, no recording), the owner-triggered classic ADB restart
+     * and its automatic fallback. {@code stillNeeded} is checked once the sequence
+     * lock is held, just before the first write, so a caller that waited behind
+     * another run does not restart adbd a second time; false gives
+     * {@link Outcome#SKIPPED}.
      */
     public static StageResult requestClassicAdbViaTsSettings(
             Context ctx, long timeoutMs, DiLink5ClassicAdbProperties.Scope scope,
             BooleanSupplier stillNeeded) {
-        return withService(ctx, TS_SETTINGS_PACKAGE, TS_SETTINGS_SERVICE, TS_ADAPTER_DESCRIPTOR,
+        final java.util.concurrent.atomic.AtomicBoolean sequenceStarted =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
+        StageResult result = withService(ctx, TS_SETTINGS_PACKAGE, TS_SETTINGS_SERVICE, TS_ADAPTER_DESCRIPTOR,
                 timeoutMs, binder -> {
                     IBinder property = propertyAdapter(binder);
                     if (property == null) {
@@ -173,18 +185,22 @@ public final class DiLink5OemAdbEnableClient {
                         if (stillNeeded != null && !stillNeeded.getAsBoolean()) {
                             return new StageResult(Outcome.SKIPPED, "no longer needed");
                         }
+                        sequenceStarted.set(true);
                         return toStageResult(DiLink5ClassicAdbProperties.apply(
                                 new TsProperties(property), Thread::sleep, scope));
                     } finally {
                         CLASSIC_SEQUENCE_LOCK.unlock();
                     }
                 });
+        // A failure once the sequence started may have left some properties written.
+        return sequenceStarted.get() && !result.wroteAny
+                ? new StageResult(result.outcome, result.detail, true) : result;
     }
 
     /**
      * Passive check that the vendor settings service resolves for Stage B's bind
-     * intent. It binds nothing and changes nothing; it only decides whether the
-     * manual classic ADB restart is offered.
+     * intent. It binds nothing and changes nothing; it decides whether the classic
+     * ADB restart is offered and whether its automatic fallback may run.
      */
     public static boolean isClassicAdbServiceAvailable(Context ctx) {
         if (ctx == null) {
@@ -279,6 +295,15 @@ public final class DiLink5OemAdbEnableClient {
      * cannot be parsed (so an unknown state never blocks or forces a decision).
      */
     public static Boolean isCameraDaemonRecording() {
+        return isCameraDaemonRecording(false);
+    }
+
+    /**
+     * With {@code refusedMeansIdle} (automatic restarts), a refused connection (no daemon
+     * listening) is {@code FALSE}, while a timeout or unreadable reply stays {@code null}, so a
+     * daemon that is alive but not answering is never treated as idle.
+     */
+    public static Boolean isCameraDaemonRecording(boolean refusedMeansIdle) {
         Socket socket = new Socket();
         try {
             socket.connect(new InetSocketAddress("127.0.0.1", CAMERA_DAEMON_TCP_PORT), 500);
@@ -293,6 +318,8 @@ public final class DiLink5OemAdbEnableClient {
             }
             JSONArray recording = new JSONObject(line).optJSONArray("recording");
             return recording != null && recording.length() > 0;
+        } catch (java.net.ConnectException refused) {
+            return refusedMeansIdle ? Boolean.FALSE : null;
         } catch (Exception unreachableOrUnparseable) {
             return null;
         } finally {

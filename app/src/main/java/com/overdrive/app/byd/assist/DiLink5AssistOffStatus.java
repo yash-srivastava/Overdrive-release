@@ -18,13 +18,13 @@ import org.json.JSONObject;
  * and it feeds no vehicle-state vocabulary.
  *
  * <p>Shape: {@code {cycleGeneration, accGeneration, trigger, modelId, startedAt,
- * readinessObservedAt, finishedAt, updatedAt, skipReason, controls: {cpd: {state, attempts,
- * lastAttemptAt, before, after, detail}, lda: {...}, elka: {...}, dms: {state, attempts,
- * lastAttemptAt, detail}, slw: {...}}, lastReadinessPoll, previousCycle}}. The previous cycle is
- * its last published snapshot, which can be unfinished after a process restart. States:
- * {@code disabled / pending / applied / verified / failed / request_sent / skipped}. DMS has no
- * readback and is never {@code verified} or
- * {@code applied}; {@link #update} rejects both.
+ * readinessObservedAt, finishedAt, updatedAt, skipReason, watch, controls: {cpd: {state,
+ * attempts, lastAttemptAt, before, after, detail}, lda: {...}, elka: {...}, dms: {state, attempts,
+ * lastAttemptAt, detail}, slw: {...}, chime: {...}}, lastReadinessPoll, previousCycle}}. The previous
+ * cycle is its last published snapshot, which can be unfinished after a process restart. States:
+ * {@code disabled / pending / applied / verified / failed / request_sent / skipped}. DMS is read back
+ * through its settings callback (the readings are in its detail) and is never {@code applied};
+ * {@link #update} rejects that.
  *
  * <p>Location: the app UID cannot create files in the shell-owned scratch root, so — exactly like
  * {@code power.IgnitionBroadcastHint} — the file lives in the app's external files directory, which
@@ -97,6 +97,7 @@ public final class DiLink5AssistOffStatus {
     private String skipReason = "";
     private JSONObject previousCycle;
     private JSONObject lastReadinessPoll;
+    private String watch = "";
     private final Map<Control, ControlStatus> controls = new EnumMap<>(Control.class);
 
     public DiLink5AssistOffStatus(
@@ -176,10 +177,15 @@ public final class DiLink5AssistOffStatus {
         return skipReason;
     }
 
+    /** The re-apply watch after the pass: {@code ""}, {@code "watching ..."} or {@code "ended: ..."}. */
+    public void watch(String state) {
+        watch = state == null ? "" : state;
+    }
+
     /**
-     * Records one control's progress. DMS goes through a Binder route without any readback, so it
-     * can never be reported {@link State#APPLIED} or {@link State#VERIFIED}; only
-     * {@link State#REQUEST_SENT} says the request went out.
+     * Records one control's progress. DMS goes through a Binder route that is only read back by
+     * its callback, so it is never {@link State#APPLIED}; {@link State#VERIFIED} needs that
+     * readback and {@link State#REQUEST_SENT} says a request went out without one.
      */
     public void update(
             Control control,
@@ -190,9 +196,8 @@ public final class DiLink5AssistOffStatus {
             int after,
             String detail) {
         if (control == null || state == null) throw new IllegalArgumentException("control/state");
-        if (control == Control.DMS && (state == State.VERIFIED || state == State.APPLIED)) {
-            throw new IllegalArgumentException(
-                    "DMS has no readback; it is never " + state.json);
+        if (control == Control.DMS && state == State.APPLIED) {
+            throw new IllegalArgumentException("DMS is never " + state.json);
         }
         ControlStatus cs = controls.get(control);
         cs.state = state;
@@ -249,6 +254,7 @@ public final class DiLink5AssistOffStatus {
             json.put("finishedAt", finishedAtMs);
             json.put("updatedAt", System.currentTimeMillis());
             json.put("skipReason", skipReason == null ? "" : skipReason);
+            json.put("watch", watch);
             JSONObject perControl = new JSONObject();
             for (Control c : Control.values()) {
                 perControl.put(c.key(), controls.get(c).toJson(c != Control.DMS));

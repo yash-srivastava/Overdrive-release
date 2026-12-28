@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="glass_card_car_value">Valore auto</string>
+    <string name="glass_card_car_control">Comando auto</string>
+    <string name="ct_hold_to_confirm">Tieni premuto per confermare</string>
+    <string name="ct_locked">Bloccato da una modalità</string>
+    <string name="ct_needs_newer">Richiede un OverDrive più recente</string>
+    <string name="ct_not_known">Non ancora noto</string>
+    <string name="ct_at_limit">Al limite</string>
+    <string name="ct_tap_to">Tocca per %1$s</string>
+</resources>

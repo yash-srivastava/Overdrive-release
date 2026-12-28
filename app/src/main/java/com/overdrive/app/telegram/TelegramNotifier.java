@@ -250,6 +250,20 @@ public class TelegramNotifier {
                                              String severity,
                                              int personCount, int vehicleCount, int bikeCount, int animalCount,
                                              String closestProximity, String camera) {
+        notifyMotionFinalized(videoFilename, heroPhotoPath, severity,
+                personCount, vehicleCount, bikeCount, animalCount, closestProximity, camera, false);
+    }
+
+    /**
+     * @param impactCaption the clip has no classified threat (after the scenery
+     *                      demotion) and was triggered by a parked impact: the
+     *                      daemon reads its impact title and body instead of the
+     *                      generic motion text, like the push does.
+     */
+    public static void notifyMotionFinalized(String videoFilename, String heroPhotoPath,
+                                             String severity,
+                                             int personCount, int vehicleCount, int bikeCount, int animalCount,
+                                             String closestProximity, String camera, boolean impactCaption) {
         // Capture the finalization time at the call moment (see notifyMotion).
         final long eventTimeMs = System.currentTimeMillis();
         executor.execute(() -> {
@@ -261,6 +275,7 @@ public class TelegramNotifier {
                 JSONObject cmd = new JSONObject();
                 cmd.put("cmd", "notifyMotionFinalized");
                 cmd.put("eventTimeMs", eventTimeMs);
+                if (impactCaption) cmd.put("impactCaption", true);
                 if (videoFilename != null && !videoFilename.isEmpty()) {
                     cmd.put("videoFilename", videoFilename);
                 }

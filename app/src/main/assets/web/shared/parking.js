@@ -32,9 +32,10 @@
         'parking.now_parked': 'Parked now', 'parking.live_tag': 'LIVE', 'parking.parked_for': 'Parked for {d}', 'parking.stat_parked_for': 'Parked for',
         'parking.no_sessions_title': 'No parking sessions yet', 'parking.no_sessions': 'The first one is created the next time the car is switched off.',
         'parking.no_sessions_range': 'No parking sessions in this range.', 'parking.disabled_title': 'Parking Intelligence is off',
-        'parking.disabled_body': 'When on, every switch-off opens a parking session: where the car is, a four-camera still after you walk away, which vehicles arrived or left next to you while sentry watched, and a "Back at car" summary when you return.',
+        'parking.disabled_body': 'When on, every switch-off opens a parking session: where the car is, a four-camera still after you walk away, which vehicles arrived or left next to you while Sentry watched, and a "Back at car" summary when you return.',
         'parking.unknown_place': 'Location unavailable', 'parking.events_n': '{n} events', 'parking.neighbours_n': '{n} neighbours',
-        'parking.gps_fresh': 'GPS fresh', 'parking.gps_recent': 'GPS recent', 'parking.gps_stale': 'GPS stale · garage?', 'parking.gps_unknown': 'No GPS',
+        'parking.gps_fresh': 'Location was current when parked', 'parking.gps_recent': 'Location was a few minutes old when parked', 'parking.gps_stale': 'Location may be old — garage?', 'parking.gps_unknown': 'No GPS signal',
+        'parking.gps_short_fresh': 'Current when parked', 'parking.gps_short_recent': 'A few minutes old', 'parking.gps_short_stale': 'May be old — garage?', 'parking.gps_short_unknown': 'No signal',
         'parking.sentry_armed': 'Sentry armed', 'parking.sentry_lock_wait': 'Waiting for lock', 'parking.sentry_pipeline_down': 'Camera off',
         'parking.sentry_suppressed_safe_zone': 'Safe zone', 'parking.sentry_suppressed_schedule': 'Outside schedule',
         'parking.sentry_surveillance_off': 'Sentry off', 'parking.sentry_vehicle_on_only': 'Vehicle-on only', 'parking.sentry_unknown': 'Sentry unknown',
@@ -56,7 +57,7 @@
         'parking.status_present_on_arrival': 'Already there', 'parking.status_arrived': 'Arrived', 'parking.status_departed': 'Left',
         'parking.status_still_there': 'Still there', 'parking.status_left_unknown': 'Left (time unknown)', 'parking.status_passed': 'Passed close',
         'parking.arrived_at': 'Arrived {t}', 'parking.left_at': 'Left {t}', 'parking.last_seen': 'Last seen {t}', 'parking.clip': 'clip', 'parking.clip_unavailable': 'This recording is unavailable.',
-        'parking.events': 'Sentry events', 'parking.no_events': 'No sentry events during this session.', 'parking.open_events': 'Recordings',
+        'parking.events': 'Sentry events', 'parking.no_events': 'No Sentry events during this session.', 'parking.open_events': 'Recordings',
         'parking.delete': 'Delete session', 'parking.delete_confirm': 'Delete this session, its stills and frames?', 'parking.deleted': 'Session deleted',
         'parking.delete_failed': 'Could not delete (open session?)', 'parking.enabled_toast': 'Parking Intelligence turned on',
         'errors.load_failed': 'Failed to load',
@@ -67,7 +68,8 @@
         'parking.map': 'Map', 'parking.kind_close_pass': 'Close pass', 'parking.vehicle': 'Vehicle', 'parking.bike': 'Bike', 'parking.person': 'Person', 'parking.animal': 'Animal',
         'parking.status_paused': 'On · not running', 'parking.load_more': 'Load more sessions', 'parking.filter_all': 'All', 'parking.filter_days_90': '90 Days',
         'parking.enable': 'Turn on Parking Intelligence', 'parking.gps_label': 'GPS', 'parking.sentry_label': 'Sentry',
-        'parking.energy_used': 'Energy used', 'parking.soc_charged': 'Charged while parked',
+        'parking.energy_used': 'Energy used', 'parking.energy_battery_delta': '{delta}% battery', 'parking.soc_charged': 'Charged while parked',
+        'parking.battery_rise': 'Battery level',
         'trip.filter.days_7': '7 Days', 'trip.filter.days_30': '30 Days'
     };
     FALLBACK['tlview.watchSession'] = 'Watch this session';
@@ -163,9 +165,12 @@
             '<div class="park-metric-copy"><div class="park-metric-value">' + esc(value) + '</div>' +
             '<div class="park-metric-label">' + esc(label) + '</div></div></div>';
     }
+    // Short value under a "GPS" label; the hero line keeps the full text.
+    // shortcut: English only until the translation sheets add parking.gps_short_*; other languages keep their full label.
+    function gpsShort(q) { return t(((lang() || 'en') === 'en' ? 'parking.gps_short_' : 'parking.gps_') + q.toLowerCase()); }
     function gpsText(s) {
         var q = gpsQuality(s);
-        var label = t('parking.gps_' + q.toLowerCase());
+        var label = gpsShort(q);
         // Same hint as the notification: a coarse (cell / Wi-Fi) fix gets its radius.
         var acc = s.gps && s.gps.accuracy;
         if (q !== 'UNKNOWN' && acc >= 100) label += ' (±' + Math.round(acc) + ' m)';
@@ -182,25 +187,29 @@
     //   source     'bms' | 'soc'   (a '≈' marks the estimate)
     //   measurable above the source's noise floor — a flat reading is hidden,
     //              never shown as "0": the polled SoC gauge is whole-percent.
+    //   charged    it rose and the car charged; a rise without a charge shows the level only
+    function roseUncharged(e) { return !e.charged && (e.kwh != null ? e.kwh : e.socDelta) > 0; }
     function hasEnergy(s) {
-        return !!(s.energy && s.energy.measurable && (s.energy.kwh != null || s.energy.socDelta != null));
+        var e = s.energy;
+        if (!e || !e.measurable) return false;
+        return roseUncharged(e) ? e.socDelta >= 0.5 : (e.kwh != null || e.socDelta != null);
     }
     function fmtEnergy(s) {
         if (!hasEnergy(s)) return null;
         var e = s.energy, parts = [];
-        if (e.kwh != null) {
+        if (e.kwh != null && !roseUncharged(e)) {
             // "≈" leads for the SoC-derived estimate: "≈−0.66 kWh", never "−≈0.66".
             parts.push((e.source === 'soc' ? '≈' : '') + (e.kwh > 0 ? '+' : '−') + Math.abs(e.kwh).toFixed(2) + ' kWh');
         }
         // SoC only when the gauge itself moved (whole-percent on most trims): a
         // real BMS draw with a flat SoC must not print "−0.0% SoC" beside it.
         if (e.socDelta != null && Math.abs(e.socDelta) >= 0.5) {
-            parts.push((e.socDelta > 0 ? '+' : '−') + Math.abs(e.socDelta).toFixed(1) + '% SoC');
+            parts.push(t('parking.energy_battery_delta', { delta: (e.socDelta > 0 ? '+' : '−') + Math.abs(e.socDelta).toFixed(1) }));
         }
         return parts.join(' · ');
     }
     function energyLabel(s) {
-        return t(s.energy && s.energy.charged ? 'parking.soc_charged' : 'parking.energy_used');
+        return t(s.energy.charged ? 'parking.soc_charged' : roseUncharged(s.energy) ? 'parking.battery_rise' : 'parking.energy_used');
     }
     function tag(text, cls) { return '<span class="pk-tag' + (cls ? ' ' + cls : '') + '">' + esc(text) + '</span>'; }
 
@@ -589,7 +598,7 @@
                     (hasEnergy(s) ? stat(fmtEnergy(s), energyLabel(s), true) : '') +
                     stat(String(s.eventCount || 0), t('parking.events')) +
                     stat(String((d.neighbours || []).length), t('parking.neighbours')) +
-                    stat(t('parking.gps_' + gpsQuality(s).toLowerCase()), t('parking.gps_label'), true) +
+                    stat(gpsShort(gpsQuality(s)), t('parking.gps_label'), true) +
                     stat(t('parking.sentry_' + (s.sentryState || 'unknown')), t('parking.sentry_label'), true) +
                     (s.endTrigger ? stat(triggerLabel(s.endTrigger), t('parking.trigger'), true) : '') +
                 '</div>' +

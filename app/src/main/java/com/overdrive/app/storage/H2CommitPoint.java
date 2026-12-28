@@ -1,5 +1,6 @@
 package com.overdrive.app.storage;
 
+import com.overdrive.app.diagnostics.WorkTrace;
 import com.overdrive.app.logging.DaemonLogger;
 
 import org.h2.engine.Database;
@@ -138,10 +139,18 @@ public final class H2CommitPoint {
     }
 
     private static Object call(Object target, Method m, Object[] args) throws Throwable {
+        Object trace = WorkTrace.database(m.getName());
+        Throwable failure = null;
         try {
             return m.invoke(target, args);
         } catch (InvocationTargetException e) {
-            throw e.getCause();
+            failure = e.getCause();
+            throw failure;
+        } catch (Throwable t) {
+            failure = t;
+            throw t;
+        } finally {
+            if (trace != null) WorkTrace.end(trace, failure, failure == null);
         }
     }
 

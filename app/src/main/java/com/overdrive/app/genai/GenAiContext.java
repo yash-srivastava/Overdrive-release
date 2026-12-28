@@ -217,7 +217,8 @@ public final class GenAiContext {
 
     /**
      * Realtime sessions start without vehicle data. The provider must request
-     * one bounded, read-only context mode after the user asks for it.
+     * one bounded, read-only context mode after the user asks for it. Text chat
+     * turns without context offer the same tool with these instructions.
      */
     public static Snapshot buildRealtime() {
         return new Snapshot(

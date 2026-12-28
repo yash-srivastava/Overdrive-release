@@ -41,6 +41,7 @@ public final class SafeKeepConfig {
         public final String name;
         public final boolean enabled;
         public final boolean humanLayout;
+        public final boolean flatMediaLayout;
         public final String proxyMode;
         public final boolean encrypt;
         public final List<String> recipients;
@@ -49,13 +50,16 @@ public final class SafeKeepConfig {
         public final int settingsKeep;
         public final int maxQuotaPct;
         public final JSONObject params;
+        public final boolean videosOnly;
 
         Destination(JSONObject j) {
             id = j.optString("id", "");
             type = j.optString("type", "").toLowerCase(Locale.ROOT);
             name = j.optString("name", type);
             enabled = j.optBoolean("enabled", true);
-            humanLayout = !"machine".equals(j.optString("layout", "s3".equals(type) ? "machine" : "human"));
+            String layout = j.optString("layout", "s3".equals(type) ? "machine" : "human");
+            humanLayout = !"machine".equals(layout);
+            flatMediaLayout = "flat".equals(layout);
             proxyMode = j.optString("proxyMode", "auto");
             JSONObject enc = j.optJSONObject("encryption");
             List<String> r = new ArrayList<>();
@@ -76,6 +80,12 @@ public final class SafeKeepConfig {
             maxQuotaPct = Math.max(50, Math.min(99, ret.optInt("maxQuotaPct", 85)));
             JSONObject p = j.optJSONObject("params");
             params = p == null ? new JSONObject() : p;
+            videosOnly = j.optBoolean("videosOnly", false);
+        }
+
+        /** Media sidecars are optional per destination; video anchors are always eligible. */
+        boolean includesMediaFile(boolean isAnchor) {
+            return isAnchor || !videosOnly;
         }
     }
 
@@ -85,6 +95,7 @@ public final class SafeKeepConfig {
         public final JSONObject rule;
         public final int backfillDays;
         public final boolean includeSentry;
+        public final boolean includeSentryThumbnails;
         public final boolean includeProximity;
         public final boolean includeReplay;
         public final boolean includeOemDashcam;
@@ -105,6 +116,7 @@ public final class SafeKeepConfig {
             backfillDays = Math.max(0, Math.min(365, j.optInt("backfillDays",
                     lane == Lane.EVIDENCE ? 7 : 0)));
             includeSentry = j.optBoolean("includeSentry", true);
+            includeSentryThumbnails = j.optBoolean("includeSentryThumbnails", true);
             includeProximity = j.optBoolean("includeProximity", true);
             includeReplay = j.optBoolean("includeReplay", true);
             includeOemDashcam = j.optBoolean("includeOemDashcam", true);
@@ -257,6 +269,12 @@ public final class SafeKeepConfig {
     public Route route(Lane lane, String destId) {
         for (Route r : routes) if (r.lane == lane && r.destIds.contains(destId)) return r;
         return null;
+    }
+
+    /** Sentry thumbnails follow the destination's Evidence rule, including manual uploads. */
+    boolean includesSentryThumbnails(String destId) {
+        Route r = route(Lane.EVIDENCE, destId);
+        return r == null || r.includeSentryThumbnails;
     }
 
     /** Folder-safe name: OneDrive/SMB/Windows reserved characters removed, no trailing dot/space. */

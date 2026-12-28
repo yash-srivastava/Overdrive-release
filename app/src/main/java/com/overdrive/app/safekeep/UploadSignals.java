@@ -9,6 +9,7 @@ import com.overdrive.app.automation.value.StringValue;
 import com.overdrive.app.automation.value.Value;
 import com.overdrive.app.byd.BydDataCollector;
 import com.overdrive.app.byd.BydVehicleData;
+import com.overdrive.app.camera.OemDashcamPipeline;
 import com.overdrive.app.config.UnifiedConfigManager;
 import com.overdrive.app.daemon.CameraDaemon;
 import com.overdrive.app.monitor.AccMonitor;
@@ -47,6 +48,14 @@ public final class UploadSignals {
     private static final long SSID_REFRESH_MS = 5 * 60_000L;
     private static final long THERMAL_REFRESH_MS = 30_000L;
     private static final long LATCH_RELEASE_MS = 10_000L;
+    private static final long RECORDER_REFRESH_MS = 100L;
+    private static Snap lastRecorder;
+
+    /** Whether {@code nowMs} is past the head unit's pre-NTP boot clock. */
+    static boolean validClock(long nowMs) {
+        return nowMs > MIN_VALID_CLOCK_MS;
+    }
+    private static long recorderAtElapsed = -1L;
     private static final String[] DAYS =
             {"sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"};
 
@@ -72,11 +81,16 @@ public final class UploadSignals {
         public boolean bsVisible;
         public boolean voiceBusy;
         public boolean devView;
+        /** OverDrive steps back (BYD's camera view, the ACC-on start-up): clips wait as for the views above. */
+        public boolean priorityHeld;
+        /** Claimed Sentry start or recording; motion candidates alone do not qualify. */
         public boolean eventActive;
         public boolean writing;
         public long writerLagMs;
         public int queueDepth;
         public long drops;
+        public long oemDrops;
+        public boolean recorderTransition;
         public float tempC = Float.NaN;
         public boolean onOnlyMode;
 
@@ -86,7 +100,7 @@ public final class UploadSignals {
         }
 
         public boolean interactive() {
-            return bsVisible || voiceBusy || devView;
+            return bsVisible || voiceBusy || devView || priorityHeld;
         }
     }
 
@@ -106,7 +120,7 @@ public final class UploadSignals {
     public Snap capture(long maxAgeMs) {
         Snap s = last;
         long el = android.os.SystemClock.elapsedRealtime();
-        if (s != null && el >= lastAtElapsed && el - lastAtElapsed <= maxAgeMs) return s;
+        if (maxAgeMs > 0 && s != null && el >= lastAtElapsed && el - lastAtElapsed <= maxAgeMs) return s;
         s = read(System.currentTimeMillis());
         last = s;
         lastAtElapsed = el;
@@ -161,7 +175,7 @@ public final class UploadSignals {
         Snap s = new Snap();
         s.at = now;
         s.net = NetRoute.probe();
-        s.clockValid = now > MIN_VALID_CLOCK_MS;
+        s.clockValid = validClock(now);
         Calendar c = Calendar.getInstance();
         s.minuteOfDay = c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE);
         s.day = DAYS[c.get(Calendar.DAY_OF_WEEK) - 1];
@@ -239,6 +253,7 @@ public final class UploadSignals {
             s.devView = RemoteDevViewApiHandler.isSessionActive();
         } catch (Throwable ignored) {
         }
+        s.priorityHeld = com.overdrive.app.priority.ReversePriority.held();
         try {
             GpuSurveillancePipeline p = CameraDaemon.getGpuPipeline();
             if (p != null) {
@@ -251,25 +266,17 @@ public final class UploadSignals {
                     s.liveView = ws != null && ws.hasActiveClients();
                 } catch (Throwable ignored) {
                 }
-                try {
-                    SurveillanceEngineGpu sentry = p.getSentry();
-                    s.eventActive = sentry != null && sentry.hasActiveMotion();
-                } catch (Throwable ignored) {
-                }
-                try {
-                    HardwareEventRecorderGpu enc = p.getEncoder();
-                    if (enc != null) {
-                        s.writing = enc.isWritingToFile();
-                        long lw = enc.getLastDiskWrittenMs();
-                        s.writerLagMs = (s.writing && lw > 0) ? Math.max(0, now - lw) : 0;
-                        s.queueDepth = enc.getMuxerQueueDepth();
-                        s.drops = enc.getMuxerDropCount();
-                    }
-                } catch (Throwable ignored) {
-                }
             }
         } catch (Throwable ignored) {
         }
+        Snap recorder = recorderSnapshot();
+        s.eventActive = recorder.eventActive;
+        s.writing = recorder.writing;
+        s.writerLagMs = recorder.writerLagMs;
+        s.queueDepth = recorder.queueDepth;
+        s.drops = recorder.drops;
+        s.oemDrops = recorder.oemDrops;
+        s.recorderTransition = recorder.recorderTransition;
 
         long nowElapsed = android.os.SystemClock.elapsedRealtime();
         if (SafeKeepTiming.intervalDue(nowElapsed, thermalAtElapsed, THERMAL_REFRESH_MS)) {
@@ -283,6 +290,48 @@ public final class UploadSignals {
         }
 
         return s;
+    }
+
+    /** Recorder-only snapshot, shared across the planner and paced reads for at most 100 ms. */
+    static synchronized Snap recorderSnapshot() {
+        long elapsed = android.os.SystemClock.elapsedRealtime();
+        if (lastRecorder != null
+                && !SafeKeepTiming.intervalDue(elapsed, recorderAtElapsed, RECORDER_REFRESH_MS)) {
+            return lastRecorder;
+        }
+        Snap s = new Snap();
+        long now = System.currentTimeMillis();
+        try {
+            GpuSurveillancePipeline p = CameraDaemon.getGpuPipeline();
+            if (p != null) {
+                SurveillanceEngineGpu sentry = p.getSentry();
+                s.eventActive = sentry != null && sentry.isRecordingOrStarting();
+                s.drops = readEncoder(s, p.getRecordingEncoder(), now);
+            }
+        } catch (Throwable ignored) {
+            s.recorderTransition = true; // Unknown recorder health must not permit disk reads.
+        }
+        try {
+            OemDashcamPipeline oem = CameraDaemon.getOemDashcamPipeline();
+            if (oem != null) s.oemDrops = readEncoder(s, oem.getEncoder(), now);
+        } catch (Throwable ignored) {
+            s.recorderTransition = true;
+        }
+        lastRecorder = s;
+        recorderAtElapsed = elapsed;
+        return s;
+    }
+
+    private static long readEncoder(Snap s, HardwareEventRecorderGpu enc, long now) {
+        if (enc == null) return 0;
+        boolean transition = enc.isUploadSensitiveTransition();
+        boolean writing = enc.isWritingToFile() || transition;
+        s.writing |= writing;
+        s.recorderTransition |= transition;
+        long lw = enc.getLastDiskWrittenMs();
+        if (writing && lw > 0) s.writerLagMs = Math.max(s.writerLagMs, Math.max(0, now - lw));
+        s.queueDepth = Math.max(s.queueDepth, enc.getMuxerQueueDepth());
+        return enc.getUploadBackpressureDropCount();
     }
 
     /** Every ACC-on report starts a new parking session (seen even when nothing was captured while driving). */

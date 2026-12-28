@@ -71,14 +71,16 @@ final class MediaSessionClient {
     static final class Duck {
         final Boolean supported;
         final boolean ducked;
+        final boolean lowersVolume;
 
-        Duck(Boolean supported, boolean ducked) {
+        Duck(Boolean supported, boolean ducked, boolean lowersVolume) {
             this.supported = supported;
             this.ducked = ducked;
+            this.lowersVolume = lowersVolume;
         }
     }
 
-    static final Duck NO_DUCK_REPLY = new Duck(null, false);
+    static final Duck NO_DUCK_REPLY = new Duck(null, false, false);
 
     // ---- Pure (JVM-tested) ----
 
@@ -103,16 +105,23 @@ final class MediaSessionClient {
     }
 
     static JSONObject duckRequest(String action, long leaseMs) throws Exception {
+        return duckRequest(action, leaseMs, 0);
+    }
+
+    /** The same request with this volume-lowering hold's id, which the daemon keeps between calls. */
+    static JSONObject duckRequest(String action, long leaseMs, long hold) throws Exception {
         JSONObject request = new JSONObject().put("target", "media_duck").put("action", action);
         if (leaseMs > 0) request.put("leaseMs", leaseMs);
+        if (hold > 0) request.put("hold", hold);
         return request;
     }
 
     /** A daemon without the duck target answers success=false: that is "not supported", not "no answer". */
     static Duck parseDuck(JSONObject reply) {
         if (reply == null) return NO_DUCK_REPLY;
-        if (!reply.optBoolean("success", false)) return new Duck(Boolean.FALSE, false);
-        return new Duck(reply.optBoolean("supported", false), reply.optBoolean("ducked", false));
+        if (!reply.optBoolean("success", false)) return new Duck(Boolean.FALSE, false, false);
+        return new Duck(reply.optBoolean("supported", false), reply.optBoolean("ducked", false),
+                reply.optBoolean("lowersVolume", false));
     }
 
     static Paused parsePause(JSONObject reply) {
@@ -177,9 +186,10 @@ final class MediaSessionClient {
         }
     }
 
+    /** Polled while a turn may need it, so it goes to the daemon's unlogged poll path. */
     static Duck duckState() {
         try {
-            return parseDuck(post(PATH, duckRequest("state", 0), 600, 1500));
+            return parseDuck(post(POLL_PATH, duckRequest("state", 0), 600, 1500));
         } catch (Throwable t) {
             return NO_DUCK_REPLY;
         }
@@ -187,8 +197,13 @@ final class MediaSessionClient {
 
     /** Ducks media for {@code leaseMs}, or renews the duck; the daemon releases it when not renewed. */
     static Duck duck(long leaseMs) {
+        return duck(leaseMs, 0);
+    }
+
+    /** As above, naming the volume-lowering hold so a renewal that sees the release cannot lower again. */
+    static Duck duck(long leaseMs, long hold) {
         try {
-            return parseDuck(post(PATH, duckRequest("duck", leaseMs), 1000, 3000));
+            return parseDuck(post(PATH, duckRequest("duck", leaseMs, hold), 1000, 3000));
         } catch (Throwable t) {
             Log.w(TAG, "media duck failed: " + t.getMessage());
             return NO_DUCK_REPLY;
@@ -196,8 +211,12 @@ final class MediaSessionClient {
     }
 
     static void releaseDuck() {
+        releaseDuck(0);
+    }
+
+    static void releaseDuck(long hold) {
         try {
-            post(PATH, duckRequest("release", 0), 1000, 3000);
+            post(PATH, duckRequest("release", 0, hold), 1000, 3000);
         } catch (Throwable t) {
             Log.w(TAG, "media duck release failed: " + t.getMessage());
         }

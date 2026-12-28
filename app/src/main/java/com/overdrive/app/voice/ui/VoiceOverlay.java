@@ -82,6 +82,7 @@ public final class VoiceOverlay {
     }
 
     public void show(int orbState, CharSequence text) {
+        com.overdrive.app.voice.VoiceTalkState.shown(orbState); // the launcher's talk buttons show it too
         long ticket = requests.incrementAndGet();
         main.post(() -> {
             // a later show, finish or hide was asked for meanwhile: it decides what is on screen
@@ -96,6 +97,7 @@ public final class VoiceOverlay {
 
     /** Shows a terminal state and hides after {@code holdMs}. */
     public void finish(int orbState, CharSequence text, long holdMs) {
+        com.overdrive.app.voice.VoiceTalkState.ended(); // the turn is over: a press may start the next
         long ticket = requests.incrementAndGet();
         main.post(() -> {
             if (ticket != requests.get()) return;
@@ -109,16 +111,19 @@ public final class VoiceOverlay {
     }
 
     public void setLevel(float level) {
+        com.overdrive.app.voice.VoiceTalkState.level(level);
         VoiceOrbView o = orb;
         if (o != null) o.setLevel(level);
     }
 
     public void hide() {
+        com.overdrive.app.voice.VoiceTalkState.ended();
         requests.incrementAndGet();
         main.post(hideRunnable);
     }
 
     public void release() {
+        com.overdrive.app.voice.VoiceTalkState.ended();
         requests.incrementAndGet();
         main.post(() -> {
             hideNow();

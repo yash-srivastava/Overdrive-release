@@ -58,7 +58,7 @@ internal object PuckArt {
     }
 
     /** acc = mix(accent, glowAccent, .55). */
-    private fun acc(t: GlassTheme) = MapGlassPalette.of(t.night).puck
+    private fun acc(t: GlassTheme) = MapGlassPalette.of(t).puck
 
     /** od-puck (bearing-image): §4.4 glow on the car point, the side baked [SIDE_DY] behind, then the faceted chevron. */
     fun puck(t: GlassTheme, k: Float, dpi: Int): Bitmap {
@@ -69,6 +69,14 @@ internal object PuckArt {
         side(c, t, SIDE_DY)
         chevron(c, t)
         ArtKit.end()
+        return bmp
+    }
+
+    /** od-puck-faint: the puck at half strength, for a place that is worked out and not measured. */
+    fun faint(puck: Bitmap): Bitmap {
+        val bmp = Bitmap.createBitmap(puck.width, puck.height, Bitmap.Config.ARGB_8888)
+        bmp.density = puck.density
+        Canvas(bmp).drawBitmap(puck, 0f, 0f, Paint().apply { alpha = 128 })
         return bmp
     }
 

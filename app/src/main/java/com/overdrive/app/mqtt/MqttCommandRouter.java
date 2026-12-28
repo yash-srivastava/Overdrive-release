@@ -117,54 +117,116 @@ public class MqttCommandRouter {
                 logger.debug("Tailgate open interrupted while waiting for the preceding STOP");
                 return;
             }
-            BydDataCollector collector = BydDataCollector.getInstance();
-            BydVehicleData snap = collector.isInitialized() ? collector.getData() : null;
-
-            // HA can retain an entity after discovery has withdrawn it, and MQTT clients may
-            // publish directly to its generic topic. Do not let either path probe or write an
-            // unverified charge-stop backend.
-            if (VehicleControlCatalog.isGenericChargeCapControl(entity.key)
-                    && !hasVerifiedChargeCapBackend(collector.isChargeCapSupported(),
-                    collector.getChargeCapPercent(), collector.getChargeCapEnabled())) {
-                logger.warn("Ignoring charge-cap command without a verified backend: " + entity.key);
-                return;
-            }
-
-            VehicleControlCatalog.ControlAction action = entity.toAction(sub, payload, snap);
-            if (action == null || action.command == null) {
-                logger.debug("No action for " + entity.key + (sub != null ? "/" + sub : "") + " payload='" + payload + "'");
-                return;
-            }
-
-            VehicleCommandRouter router = VehicleCommandRouter.getInstance();
-            VehicleCommandRouter.VehicleCommand command = router.bindTailgateOpenStopGeneration(
-                    action.command, tailgateOpenGeneration);
-            if (tailgateStopAlreadyAborted) {
-                command = router.bindTailgateStopCancellation(command);
-            }
-            VehicleCommandRouter.CommandResult r = command.allowCloudFallbackFromMqtt()
-                    ? router.execute(command) : router.executeSdkOnly(command);
-
-            // Record what we commanded for a blind-toggle entity once the command reached the
-            // vehicle (either outcome), but never when it was refused before getting there —
-            // see ControlAction.commitIfAttempted. Kept outside the SUCCESS branch on purpose:
-            // committing only on SUCCESS would freeze a no-readback toggle on one value.
-            action.commitIfAttempted(r.outcome);
-
+            Direct sent = send(entity, sub, payload, tailgateOpenGeneration, tailgateStopAlreadyAborted);
+            if (sent.result == null) return;
+            VehicleCommandRouter.CommandResult r = sent.result;
             if (r.outcome == VehicleCommandRouter.Outcome.SUCCESS) {
                 logger.info("Control '" + entity.key + (sub != null ? "/" + sub : "")
-                        + "' -> " + command.name() + " ok (" + r.latencyMs + "ms)");
-                if (action.echoKey != null && action.echoValue != null && echo != null) {
-                    String value = verifiedEchoValue(action, collector);
-                    if (value != null) echo.publish(action.echoKey, value);
+                        + "' -> " + sent.command.name() + " ok (" + r.latencyMs + "ms)");
+                if (sent.echoKey != null && sent.echoValue != null && echo != null) {
+                    echo.publish(sent.echoKey, sent.echoValue);
                 }
             } else {
-                logger.warn("Control '" + entity.key + "' -> " + command.name()
+                logger.warn("Control '" + entity.key + "' -> " + sent.command.name()
                         + " " + r.outcome + " (" + r.displayMessage + ")");
             }
         } catch (Exception e) {
             logger.error("Command dispatch error for " + entity.key + ": " + e.getMessage());
         }
+    }
+
+    /** Why {@link #send} sent nothing. */
+    public static final String REFUSED_UNKNOWN = "unknown_entity";
+    public static final String REFUSED_SENSITIVE = "sensitive_entity";
+    public static final String REFUSED_CHARGE_CAP_UNVERIFIED = "charge_cap_unverified";
+    public static final String REFUSED_INVALID = "invalid_payload";
+
+    /** One catalog command and what became of it. */
+    public static final class Direct {
+        /** A {@code REFUSED_*} reason when nothing was sent, else null. */
+        public final String refused;
+        public final VehicleCommandRouter.VehicleCommand command;
+        /** The router's result; null when nothing was sent. */
+        public final VehicleCommandRouter.CommandResult result;
+        /** State topic for the echo, and its value after a success (a charge limit's is its verified readback). */
+        public final String echoKey, echoValue;
+
+        Direct(String refused, VehicleCommandRouter.VehicleCommand command,
+               VehicleCommandRouter.CommandResult result, String echoKey, String echoValue) {
+            this.refused = refused;
+            this.command = command;
+            this.result = result;
+            this.echoKey = echoKey;
+            this.echoValue = echoValue;
+        }
+
+        static Direct notSent(String reason) {
+            return new Direct(reason, null, null, null, null);
+        }
+    }
+
+    /** The one dispatch path of a catalog command; tailgate ordering is the caller's. */
+    private static Direct send(VehicleControlCatalog.ControlEntity entity, String sub, String payload,
+                               long tailgateOpenGeneration, boolean tailgateStopAlreadyAborted) {
+        BydDataCollector collector = BydDataCollector.getInstance();
+        BydVehicleData snap = collector.isInitialized() ? collector.getData() : null;
+
+        // HA can retain an entity after discovery has withdrawn it, and MQTT clients may
+        // publish directly to its generic topic. Do not let either path probe or write an
+        // unverified charge-stop backend.
+        if (VehicleControlCatalog.isGenericChargeCapControl(entity.key)
+                && !hasVerifiedChargeCapBackend(collector.isChargeCapSupported(),
+                collector.getChargeCapPercent(), collector.getChargeCapEnabled())) {
+            logger.warn("Ignoring charge-cap command without a verified backend: " + entity.key);
+            return Direct.notSent(REFUSED_CHARGE_CAP_UNVERIFIED);
+        }
+
+        VehicleControlCatalog.ControlAction action = entity.toAction(sub, payload, snap);
+        if (action == null || action.command == null) {
+            logger.debug("No action for " + entity.key + (sub != null ? "/" + sub : "") + " payload='" + payload + "'");
+            return Direct.notSent(REFUSED_INVALID);
+        }
+
+        VehicleCommandRouter router = VehicleCommandRouter.getInstance();
+        VehicleCommandRouter.VehicleCommand command = router.bindTailgateOpenStopGeneration(
+                action.command, tailgateOpenGeneration);
+        if (tailgateStopAlreadyAborted) {
+            command = router.bindTailgateStopCancellation(command);
+        }
+        VehicleCommandRouter.CommandResult r = command.allowCloudFallbackFromMqtt()
+                ? router.execute(command) : router.executeSdkOnly(command);
+
+        // Record what we commanded for a blind-toggle entity once the command reached the
+        // vehicle (either outcome), but never when it was refused before getting there —
+        // see ControlAction.commitIfAttempted. Kept outside the SUCCESS branch on purpose:
+        // committing only on SUCCESS would freeze a no-readback toggle on one value.
+        action.commitIfAttempted(r.outcome);
+
+        String echoValue = null;
+        if (r.outcome == VehicleCommandRouter.Outcome.SUCCESS
+                && action.echoKey != null && action.echoValue != null) {
+            echoValue = verifiedEchoValue(action, collector);
+        }
+        return new Direct(null, command, r, action.echoKey, echoValue);
+    }
+
+    /**
+     * One catalog command run now on the caller's thread, exactly as a Home Assistant command
+     * runs, with its result. For the agent control tools, which pass fixed keys and payloads;
+     * the windows, sunroof, sunshade and tailgate entities are refused here as well.
+     */
+    public static Direct runDirect(String key, String sub, String payload) {
+        VehicleControlCatalog.ControlEntity entity = VehicleControlCatalog.get(key);
+        if (entity == null) return Direct.notSent(REFUSED_UNKNOWN);
+        if (entity.sensitive || "tailgate".equals(entity.key)) return Direct.notSent(REFUSED_SENSITIVE);
+        return send(entity, sub, payload == null ? "" : payload, -1L, false);
+    }
+
+    /** Whether the generic charge limit has the verified backend a catalog command needs. */
+    public static boolean chargeCapBackendVerified() {
+        BydDataCollector collector = BydDataCollector.getInstance();
+        return hasVerifiedChargeCapBackend(collector.isChargeCapSupported(),
+                collector.getChargeCapPercent(), collector.getChargeCapEnabled());
     }
 
     /**

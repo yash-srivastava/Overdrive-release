@@ -205,6 +205,15 @@ public class VehicleControlApiHandlerDoorLockConfirmationTest {
         assertEquals(1, count(router, "public CommandResult executeCloudOnly(VehicleCommand cmd)"));
     }
 
+    @Test
+    public void theHeadUnitWifiLineIsLoggedOffTheReplyPath() throws IOException {
+        String route = method(readRepositoryFile(HANDLER),
+                "private static JSONObject routeDoorLockWithLocalConfirmation(");
+        assertEquals(0, count(route, "WifiStateProbe.describe()"));
+        assertEquals(1, count(route, "WifiStateProbe.describeAsync("));
+        assertTrue(route.indexOf("router.executeSdkOnly(cmd)") < route.indexOf("WifiStateProbe.describeAsync("));
+    }
+
     private static String readRepositoryFile(String relativePath) throws IOException {
         Path current = Paths.get(System.getProperty("user.dir")).toAbsolutePath().normalize();
         while (current != null) {

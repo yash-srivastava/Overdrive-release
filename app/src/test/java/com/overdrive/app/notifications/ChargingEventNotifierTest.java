@@ -11,6 +11,18 @@ import org.junit.Test;
 public class ChargingEventNotifierTest {
 
     @Test
+    public void theReasonAChargeEndedIsAFixedWord() {
+        assertEquals("finished", ChargingEventNotifier.stopReason(2));
+        assertEquals("terminated", ChargingEventNotifier.stopReason(4));
+        for (int fault = 5; fault <= 8; fault++) assertEquals("fault", ChargingEventNotifier.stopReason(fault));
+        assertEquals("scheduled", ChargingEventNotifier.stopReason(9));
+        assertEquals("timeout", ChargingEventNotifier.stopReason(10));
+        assertEquals("unknown", ChargingEventNotifier.stopReason(1));
+        assertEquals("unknown", ChargingEventNotifier.stopReason(15));
+        assertEquals("unknown", ChargingEventNotifier.stopReason(Integer.MIN_VALUE));
+    }
+
+    @Test
     public void stoppedAndNewerSessionGenerationsRejectOldFullChecks() {
         ChargingEventNotifier.FullSessionState state =
                 new ChargingEventNotifier.FullSessionState();

@@ -38,7 +38,7 @@ class Di5HdmiClusterExperimentTest {
     }
 
     private fun admitted(unit: HeadUnit, config: JSONObject, requireOptIn: Boolean = true) =
-        Sealion7HdmiProjection.admissionRejection(tested(unit), experimentHeadUnit(unit), config, requireOptIn) == null
+        Sealion7HdmiProjection.admissionRejection(tested(unit), experimentHeadUnit(unit), config, requireOptIn, unit.sdk == 30) == null
 
     @Test
     fun onlyUntestedHdmiFamilyHeadUnitsThatAreNotD50fOfferTheTestMode() {
@@ -63,10 +63,14 @@ class Di5HdmiClusterExperimentTest {
                 assertTrue(admitted(unit, config(experiment, sealion7Switch = true, sealion7Model = true)))
                 assertTrue("switch offered", admitted(unit, config(experiment, false, true), requireOptIn = false))
             }
-            // Another HDMI DiLink 5: only the test mode admits it, whatever the Sealion 7 switch and model say.
+            // Another Android 11 build: the test mode admits it, and a picked Sealion 7 also its own switch.
             for (switch in listOf(false, true)) for (model in listOf(false, true)) {
-                assertEquals(experiment, admitted(shark, config(experiment, switch, model)))
-                assertFalse("never offers the Sealion 7 switch", admitted(shark, config(experiment, switch, model), false))
+                assertEquals(experiment || model && switch, admitted(shark, config(experiment, switch, model)))
+                assertEquals("offers the Sealion 7 switch only to a picked Sealion 7", model,
+                    admitted(shark, config(experiment, switch, model), false))
+                // Android 12/13 stay on the test mode alone.
+                assertEquals(experiment, admitted(sharkOnAndroid13, config(experiment, switch, model)))
+                assertFalse(admitted(sharkOnAndroid13, config(experiment, switch, model), false))
                 // D50F and non-DI5: never, with every switch on.
                 for (unit in listOf(d50f, d50fTrinket, dilink3, android14)) {
                     assertFalse(admitted(unit, config(experiment, switch, model)))
@@ -83,9 +87,10 @@ class Di5HdmiClusterExperimentTest {
         for (value in listOf<Any>("true", 1, "on", JSONObject(), false)) {
             assertFalse("$value", Sealion7HdmiProjection.isExperimentOn(
                 JSONObject().put(Sealion7HdmiProjection.EXPERIMENT_KEY, value)))
-            assertFalse("$value", admitted(shark, config(value, sealion7Switch = true, sealion7Model = true)))
+            // With the Sealion 7 switch off, only a Boolean true test mode admits a picked Sealion 7.
+            assertFalse("$value", admitted(shark, config(value, sealion7Switch = false, sealion7Model = true)))
         }
-        assertFalse(admitted(shark, config(null, sealion7Switch = true, sealion7Model = true)))
+        assertFalse(admitted(shark, config(null, sealion7Switch = false, sealion7Model = true)))
         assertTrue(Sealion7HdmiProjection.isExperimentOn(JSONObject().put(Sealion7HdmiProjection.EXPERIMENT_KEY, true)))
     }
 

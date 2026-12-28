@@ -30,6 +30,8 @@ public class Di3ProjectionTransportContractTest {
                 "runLegacyBinderAttempt(",
                 "attempt.completion.await(",
                 "watchLateLegacyBinderAttempt(attempt, op)",
+                "if (attempt.result == LegacyTransportResult.NATIVE_UNAVAILABLE)",
+                "legacyCommandResult(attempt.result)",
                 "if (attempt.result == LegacyTransportResult.UNAVAILABLE)",
                 "sendLegacyInfoShell(service, op)");
         assertTrue(dispatch.contains(
@@ -54,6 +56,19 @@ public class Di3ProjectionTransportContractTest {
                 "LegacyTransportResult.INDETERMINATE");
         assertFalse(shellFallback.contains("destroyForcibly"));
         assertFalse(shellFallback.contains("updateValues"));
+    }
+
+    @Test
+    public void missingAutoContainerNativeIsTerminallyUnavailable() {
+        Throwable missingNative = new java.lang.reflect.InvocationTargetException(
+                new IllegalStateException("no AutoContainerNative"));
+        Throwable otherFailure = new java.lang.reflect.InvocationTargetException(
+                new IllegalStateException("binder transaction failed"));
+
+        assertTrue(ClusterProjectionController.isAutoContainerNativeUnavailable(
+                missingNative));
+        assertFalse(ClusterProjectionController.isAutoContainerNativeUnavailable(
+                otherFailure));
     }
 
     @Test
@@ -157,6 +172,20 @@ public class Di3ProjectionTransportContractTest {
                 "return acquireSustained(token, true)", "public boolean acquireAutomaticMapHold()",
                 "return acquireSustained(\"map\", false)", "if (!requestOpen())",
                 "if (notifySelection) notifyCustomLayoutsOfOwner(holderToken)");
+    }
+
+    @Test
+    public void aMapFromBeforeADaemonRestartGoesWithTheNextStop() throws IOException {
+        // Its Activity polls the saved flag, which only a stop of a map this daemon knows used to clear: it stayed under
+        // the layout that took the cluster, still drawing.
+        String map = readRepositoryFile("app/src/main/java/com/overdrive/app/navmap/ClusterMapProjector.java");
+        assertOrdered(section(map, "public static synchronized boolean stop()", "public static synchronized boolean stopForCustomLayouts"),
+                "if (!active) {", "dismissLeftover();", "return true;", "active = false;");
+        assertOrdered(section(map, "private static void dismissLeftover()", "public static synchronized boolean stopForCustomLayouts"),
+                "optBoolean(K_CLUSTER_MAP_ACTIVE)", "publishActiveFlag(false)");
+        // A start the driver no longer wants is dropped without waiting for one that runs.
+        assertOrdered(section(map, "public static void dropQueuedStart()", "}"), "intentEpoch++;");
+        assertOrdered(map, "public static boolean startWhenSettled()", "return startWhenSettled(true);");
     }
 
     @Test

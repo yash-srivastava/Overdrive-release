@@ -18,7 +18,9 @@ import com.overdrive.app.telegram.TelegramNotifier;
  *   <li><b>surveillance.*</b> is EXCLUDED — surveillance motion (the two-stage
  *       {@code sendRichMotionNotifications}/{@code sendFinalTelegramNotification}
  *       flow) and proximity ({@code ProximityRecordingHandler}) already deliver
- *       to Telegram directly. Forwarding them here too would DOUBLE-SEND.</li>
+ *       to Telegram directly. Forwarding them here too would DOUBLE-SEND.
+ *       The one exception is {@code surveillance.impact} (parked knock/bump),
+ *       which has no direct path and is forwarded here.</li>
  *   <li>Only <b>WARN</b> and <b>CRITICAL</b> severities are forwarded. Routine
  *       INFO events (charging started/stopped, door closed) would be Telegram
  *       spam — they stay Web-Push-only. WARN/CRITICAL (charging full/fault,
@@ -61,7 +63,7 @@ public final class TelegramSink implements NotificationBus.Sink {
                 return;
             }
             // Already delivered to Telegram via the direct path — don't dup.
-            if (event.category != null && event.category.startsWith("surveillance.")) {
+            if (isDeliveredDirectly(event.category)) {
                 return;
             }
             // Door open/close stays Web-Push-only. This sink rides the
@@ -148,6 +150,16 @@ public final class TelegramSink implements NotificationBus.Sink {
         String icon = "parking.session.ended".equals(event.category) ? "🚗" : "🅿️";
         TelegramNotifier.notifyParking(icon + " " + (event.title == null ? "" : event.title),
                 body, photo, buttons);
+    }
+
+    /**
+     * surveillance.* categories that already reach Telegram through the direct motion /
+     * proximity path. {@code surveillance.impact} has no direct path, so it is forwarded
+     * here like any other WARN vehicle alert (criticalAlerts gate, not the motion tiers).
+     */
+    static boolean isDeliveredDirectly(String category) {
+        return category != null && category.startsWith("surveillance.")
+                && !"surveillance.impact".equals(category);
     }
 
     /** Lock/unlock icon only when the car confirmed the new state; a warning otherwise. */

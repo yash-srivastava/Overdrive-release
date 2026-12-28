@@ -70,4 +70,21 @@ public class GenAiTripBriefingTest {
             assertFalse(mode, s.contains("It is morning"));
         }
     }
+
+    @Test
+    public void aClusterLayoutWithNoMapIsAskedForInAsManyWords() {
+        GenAiTripBriefing beside = GenAiTripBriefing.parse("{\"mode\":\"cluster\",\"apps\":[],\"line\":\"Show it?\"}");
+        GenAiTripBriefing over = GenAiTripBriefing.parse(
+                "{\"mode\":\"cluster\",\"apps\":[],\"line\":\"Show it?\",\"takeover\":true}");
+        assertFalse(beside.takesOver);
+        assertTrue(over.takesOver);
+        assertFalse(beside.instructions().contains("take over"));
+        String s = over.instructions();
+        assertTrue(s, s.contains("has no map"));
+        assertTrue(s, s.contains("take over the whole cluster until they arrive"));
+        assertFalse("no question that leaves it out", s.contains("in a few words whether to show them on"));
+        assertFalse(over.openAiTool().optString("description").equals(beside.openAiTool().optString("description")));
+        // Only the cluster question knows of a layout.
+        assertFalse(GenAiTripBriefing.parse("{\"mode\":\"ask\",\"apps\":[],\"takeover\":true}").takesOver);
+    }
 }

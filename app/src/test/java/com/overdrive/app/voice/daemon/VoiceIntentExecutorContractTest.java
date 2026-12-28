@@ -95,6 +95,139 @@ public class VoiceIntentExecutorContractTest {
         assertTrue(body.contains("\"seat.vent\""));
     }
 
+    @Test
+    public void appOpenIsATierOneExtendedIntent() {
+        assertTrue(VoiceIntentExecutor.EXTENDED.contains("app.open"));
+        assertTrue(!VoiceIntentExecutor.RISKY.contains("app.open"));
+        assertEquals(1, VoiceIntentExecutor.tierOf("app.open"));
+    }
+
+    @Test
+    public void mediaSearchCarriesTheNamedAppAndItsReasons() throws Exception {
+        String body = block(readProjectFile(EXECUTOR),
+                "    private static void mediaSearch(Plan plan, JSONObject slots) {");
+        assertTrue(body.contains(".with(\"app\","));
+        assertTrue(body.contains("\"rejected\""));
+        assertTrue(body.contains("\"app_not_found\""));
+    }
+
+    @Test
+    public void navGoIsHandledInRunWithTheSessionAndConfirmToken() throws Exception {
+        // nav.go needs the session and confirm token, which only run() has, so it is handled
+        // there and removed from runExtended.
+        String run = block(readProjectFile(EXECUTOR),
+                "    private static JSONObject run(String intent, JSONObject slots, String session, String confirmToken) {");
+        assertTrue(run.contains("case \"nav.go\":"));
+        assertTrue(run.contains("VoiceNavigator.navigate(slots.optString(\"query\", \"\"),"));
+        // The other name of the place is passed for the second search.
+        assertTrue(run.contains("slots.optString(\"query_alt\", \"\")"));
+        assertTrue(run.contains("session, confirmToken"));
+        // The response carries the token the way missing is carried.
+        assertTrue(run.contains("out.put(\"confirmToken\", plan.confirmToken);"));
+        // Nothing else still routes nav.go through runExtended.
+        String extended = block(readProjectFile(EXECUTOR),
+                "    private static boolean runExtended(Plan plan, String intent, JSONObject slots) {");
+        assertTrue(!extended.contains("case \"nav.go\":"));
+    }
+
+    @Test
+    public void mediaPlayPassesTheNamedAppOnAndTheOthersDoNot() throws Exception {
+        String body = block(readProjectFile(EXECUTOR),
+                "    private static boolean runExtended(Plan plan, String intent, JSONObject slots) {");
+        assertTrue(body.contains("case \"media.play\": media(plan, \"play\", slots.optString(\"app\", \"\"));"));
+        assertTrue(body.contains("case \"media.pause\": media(plan, \"pause\", \"\");"));
+        assertTrue(body.contains("case \"media.next\": media(plan, \"next\", \"\");"));
+        assertTrue(body.contains("case \"media.previous\": media(plan, \"previous\", \"\");"));
+    }
+
+    @Test
+    public void aCarThatCannotSwitchOffIsNotAskedFirst() throws Exception {
+        String run = block(readProjectFile(EXECUTOR),
+                "    private static JSONObject run(String intent, JSONObject slots, String session, String confirmToken) {");
+        int check = run.indexOf("powerOffRouteOf()");
+        assertTrue(check >= 0);
+        // After the step-up refusal and before the confirmation is consumed.
+        assertTrue(check > run.indexOf("stepUpRefusalText()"));
+        assertTrue(check < run.indexOf("VoiceConfirmations.consume("));
+    }
+
+    @Test
+    public void powerOffKeepsItsConfirmationAndPicksTheRailBeforeAsking() {
+        assertTrue(VoiceIntentExecutor.RISKY.contains("vehicle.power_off"));
+        // Local rail first, else the verified cloud, else no.
+        assertEquals(VoiceIntentExecutor.PowerOffRoute.LOCAL,
+                VoiceIntentExecutor.powerOffRoute(true, false,
+                        VoiceIntentExecutor.CloudPowerOff.UNSUPPORTED));
+        assertEquals(VoiceIntentExecutor.PowerOffRoute.LOCAL,
+                VoiceIntentExecutor.powerOffRoute(true, true,
+                        VoiceIntentExecutor.CloudPowerOff.UNSUPPORTED));
+        assertEquals(VoiceIntentExecutor.PowerOffRoute.UNAVAILABLE,
+                VoiceIntentExecutor.powerOffRoute(false, false,
+                        VoiceIntentExecutor.CloudPowerOff.SUPPORTED));
+        assertEquals(VoiceIntentExecutor.PowerOffRoute.UNAVAILABLE,
+                VoiceIntentExecutor.powerOffRoute(false, true,
+                        VoiceIntentExecutor.CloudPowerOff.UNSUPPORTED));
+        assertEquals(VoiceIntentExecutor.PowerOffRoute.CLOUD,
+                VoiceIntentExecutor.powerOffRoute(false, true,
+                        VoiceIntentExecutor.CloudPowerOff.SUPPORTED));
+        // An unread list is not a "no": ask, and let the router check it.
+        assertEquals(VoiceIntentExecutor.PowerOffRoute.CLOUD,
+                VoiceIntentExecutor.powerOffRoute(false, true,
+                        VoiceIntentExecutor.CloudPowerOff.UNKNOWN));
+        // A missing cached list is unknown, never unsupported.
+        assertEquals(VoiceIntentExecutor.CloudPowerOff.UNKNOWN,
+                VoiceIntentExecutor.cloudPowerOff(null));
+    }
+
+    @Test
+    public void thePowerOffRouteChecksTheLocalServiceNotTheOwnerSwitch() throws Exception {
+        // The route must use hasLocalService: a car with the service stays on it even when the
+        // owner switched the local key off, and then fails as before instead of going to the cloud.
+        String body = block(readProjectFile(EXECUTOR),
+                "    private static PowerOffRoute powerOffRouteOf() {");
+        assertTrue(body.contains("hasLocalService("));
+        assertTrue(!body.contains("isAvailable("));
+    }
+
+    @Test
+    public void aCloudPowerOffLookupThatFailsIsATryableFailureNotUnsupported() throws Exception {
+        // finishFrom already maps NOT_SUPPORTED to UNSUPPORTED, so the failed-lookup branch must
+        // overwrite the code with FAILED and say the car is still on, not that it cannot do it.
+        String body = block(readProjectFile(EXECUTOR), "    private static void powerOff(Plan plan) {");
+        assertTrue(body.contains("plan.code = FAILED;"));
+        assertTrue(body.contains("POWER_OFF_NOT_REACHED"));
+    }
+
+    @Test
+    public void theNamedPlaySuccessMessageNamesThePlayingApp() throws Exception {
+        assertEquals("Playing.", VoiceIntentExecutor.playSuccessMessage(
+                new JSONObject().put("app", "")));
+        assertEquals("Playing.", VoiceIntentExecutor.playSuccessMessage(null));
+        assertEquals("Playing in Spotify.", VoiceIntentExecutor.playSuccessMessage(
+                new JSONObject().put("app", "Spotify")));
+    }
+
+    @Test
+    public void theNamedPlayFailureMessagesNameTheAppAndTheReason() {
+        assertEquals("That music app is not on the car or did not open.",
+                VoiceIntentExecutor.appNotFoundMessage());
+        assertEquals("Spotify is open, but it did not start playing. Ask what to play.",
+                VoiceIntentExecutor.namedPlayDidNotStartMessage("Spotify"));
+        assertEquals("YouTube Music is open, but it did not start playing. Ask what to play.",
+                VoiceIntentExecutor.namedPlayDidNotStartMessage("YouTube Music"));
+    }
+
+    @Test
+    public void theSearchSuccessMessageUsesOnlyTheKnownParts() {
+        assertEquals("Playing.", VoiceIntentExecutor.searchSuccessMessage("", "", ""));
+        assertEquals("Playing in Spotify.", VoiceIntentExecutor.searchSuccessMessage("", "", "Spotify"));
+        assertEquals("Playing Tum Hi Ho.", VoiceIntentExecutor.searchSuccessMessage("Tum Hi Ho", "", ""));
+        assertEquals("Playing Tum Hi Ho by Arijit Singh.",
+                VoiceIntentExecutor.searchSuccessMessage("Tum Hi Ho", "Arijit Singh", ""));
+        assertEquals("Playing Tum Hi Ho by Arijit Singh in Spotify.",
+                VoiceIntentExecutor.searchSuccessMessage("Tum Hi Ho", "Arijit Singh", "Spotify"));
+    }
+
     /** Returns the text between a method's opening line and its closing brace at the same indent. */
     private static String block(String src, String openingLine) {
         int start = src.indexOf(openingLine);

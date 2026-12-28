@@ -130,7 +130,8 @@ abstract class CardFace(protected val ctx: Context) {
     abstract fun hasData(data: GlassDataSource): Boolean
 
     /** A frame while something moves; true while it still needs frames. */
-    open fun animate(nowMs: Long): Boolean = pendingId >= 0 || flashUntil > nowMs
+    open fun animate(nowMs: Long): Boolean = pendingId >= 0 || flashUntil > nowMs ||
+        (pressedId >= 0 && holdMs(pressedId) > 0L)
 
     /** A short description for accessibility, from the bound state. */
     open fun describe(): CharSequence = labelText
@@ -169,6 +170,24 @@ abstract class CardFace(protected val ctx: Context) {
     var pressedId = -1
         internal set
 
+    /** When the finger went down on [pressedId] (uptime ms): a hold's ring fills from it ([holdMs]). */
+    var pressedAt = 0L
+        internal set
+
+    /**
+     * Car controls: control [id] confirms with a hold of this many ms instead of a tap (0: a tap): the card fires
+     * [onLongPress] once held that long, and frames run meanwhile so its ring can fill ([holdProgress]).
+     */
+    open fun holdMs(id: Int): Long = 0L
+
+    /** How far a hold on [id] has come now (0..1), 0 while it isn't held. */
+    protected fun holdProgress(id: Int, nowMs: Long): Float {
+        if (pressedId != id) return 0f
+        val ms = holdMs(id)
+        if (ms <= 0L || pressedAt <= 0L) return 0f
+        return ((nowMs - pressedAt).toFloat() / ms).coerceIn(0f, 1f)
+    }
+
     /** Registers a tap target with [id] (≥ 0), in view px; call from [layout]. */
     protected fun region(id: Int, r: RectF) = region(id, r.left, r.top, r.right, r.bottom)
 
@@ -181,6 +200,21 @@ abstract class CardFace(protected val ctx: Context) {
     }
 
     protected fun clearRegions() { regionCount = 0 }
+
+    /**
+     * audiosrc: moves tap target [id] to the box given (added when it isn't there yet), for a control whose size follows
+     * its data (a chip whose text changes), between layouts.
+     */
+    protected fun moveRegion(id: Int, l: Float, t: Float, r: Float, b: Float) {
+        for (i in 0 until regionCount) {
+            if (regionIds[i] != id) continue
+            if (r <= l || b <= t) { regions[i].setEmpty(); return }
+            val slop = 6f * u
+            regions[i].set(l - slop, t - slop, r + slop, b + slop)
+            return
+        }
+        region(id, l, t, r, b)
+    }
 
     internal fun hit(x: Float, y: Float): Int {
         for (i in 0 until regionCount) if (regions[i].contains(x, y)) return regionIds[i]
@@ -376,6 +410,10 @@ abstract class CardFace(protected val ctx: Context) {
     /** Header height: the chip row is 30 tall, a bare label 18. */
     protected fun headerH(withChip: Boolean) = (if (withChip) 30f else 18f) * u
 
+    private val nameX get() = pad + if (t.flat) 0f else 14f * u
+    /** Where the card's name ends on the header row ([drawLabel]). */
+    protected val nameEnd get() = nameX + label.measureText(labelText)
+
     /**
      * The dotted label at the top-left (`.label .dot`). For a moment after a refused tap its words wait for [drawCaption],
      * which says there that the tap waits for OverDrive (the name comes back after).
@@ -383,10 +421,10 @@ abstract class CardFace(protected val ctx: Context) {
     protected fun drawLabel(c: Canvas, withChip: Boolean) {
         val cy = padY + headerH(withChip) / 2f
         if (!t.flat) dot.draw(c, pad + 3f * u, cy)
-        val x = pad + if (t.flat) 0f else 14f * u
+        val x = nameX
         labelX = x
         headerCy = cy
-        labelEnd = x + label.measureText(labelText)
+        labelEnd = nameEnd
         labelDeferred = noticing
         if (!labelDeferred) c.drawText(labelText, x, label.baselineFor(cy), label)
     }
@@ -400,11 +438,11 @@ abstract class CardFace(protected val ctx: Context) {
     }
 
     /** A chip ending at [right] with its top at [top]; returns its width. */
-    protected fun drawChip(c: Canvas, right: Float, top: Float, txt: CardTxt, ic: CardIcon?, tone: Tone, height: Float = 30f): Float {
+    protected fun drawChip(c: Canvas, right: Float, top: Float, txt: CardTxt, ic: CardIcon?, tone: Tone, height: Float = 30f,
+                           trail: CardIcon? = null): Float {
         val hgt = height * u
         val iconS = min(20f * u, hgt * .66f)
-        val tw = txt.width(chipText)
-        val cw = 12f * u * 2 + tw + if (ic != null) iconS + 6f * u else 0f
+        val cw = chipWidth(txt, ic, height, trail)
         val l = right - cw
         // a chip on the header row ends the room the caption after the name has ([drawCaption])
         if (top < padY + headerH(true) && top + hgt > padY) headerRight = if (headerRight.isNaN()) l else min(headerRight, l)
@@ -422,7 +460,7 @@ abstract class CardFace(protected val ctx: Context) {
         c.drawRoundRect(l, top, right, top + hgt, hgt / 2f, hgt / 2f, chipFill)
         val i = chipRing.strokeWidth / 2f
         c.drawRoundRect(l + i, top + i, right - i, top + hgt - i, hgt / 2f, hgt / 2f, chipRing)
-        var x = l + 12f * u
+        var x = l + if (txt.isEmpty && ic != null) (cw - iconS) / 2f else 12f * u
         if (ic != null) {
             icon.color = color
             ic.draw(c, x, top + (hgt - iconS) / 2f, iconS, icon)
@@ -430,7 +468,22 @@ abstract class CardFace(protected val ctx: Context) {
         }
         chipText.color = color
         txt.draw(c, x, chipText.baselineFor(top + hgt / 2f), chipText)
+        // audiosrc: a trailing glyph (the source chip's chevron: it opens a choice)
+        if (trail != null) {
+            val ts = iconS * .72f
+            icon.color = color
+            trail.draw(c, right - 10f * u - ts, top + (hgt - ts) / 2f, ts, icon, 2.2f)
+        }
         return cw
+    }
+
+    /** The width [drawChip] takes for [txt] with [ic] and [trail]; without words, a round chip of [ic] alone. */
+    protected fun chipWidth(txt: CardTxt, ic: CardIcon?, height: Float = 30f, trail: CardIcon? = null): Float {
+        val hgt = height * u
+        if (txt.isEmpty && ic != null) return hgt
+        val iconS = min(20f * u, hgt * .66f)
+        return 12f * u * 2 + txt.width(chipText) + (if (ic != null) iconS + 6f * u else 0f) +
+            (if (trail != null) iconS * .72f + 4f * u else 0f)
     }
 
     /** The chip at the header's right end. */

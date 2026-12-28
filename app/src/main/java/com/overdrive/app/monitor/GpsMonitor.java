@@ -330,7 +330,8 @@ public class GpsMonitor {
             long fixAge = fixAgeMs(fix);
             String age = fixAge < 0L ? ", fixAge=unknown"
                     : fixAge >= STALE_LOG_FIX_AGE_MS ? ", fixAge=" + fixAge / 1000 + "s" : "";
-            CameraDaemon.log(TAG + ": GPS: " + lat + ", " + lng + " (speed=" + speed + "m/s" + age + ")");
+            // Never the coordinates: uploaded logs must not carry a location trail.
+            CameraDaemon.log(TAG + ": GPS fix (speed=" + speed + "m/s" + age + ")");
         }
     }
 

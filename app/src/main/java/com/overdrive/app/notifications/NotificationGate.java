@@ -78,6 +78,54 @@ public final class NotificationGate {
         return shouldTelegram(maxSeverity(actors), cfg);
     }
 
+    /**
+     * Severity floor for an event the engine recorded on motion evidence alone.
+     * Raises NOTICE to ALERT when the motion at the trigger camera is genuinely
+     * unresolved, a person is confirmed there, or the trigger was a trusted HIGH
+     * loiter at MID/NEAR range. A classified vehicle or animal at NOTICE keeps its
+     * own severity: the trigger's distance estimate (bbox height, fisheye-warped)
+     * must not promote a passing car to ALERT. Never lowers a severity.
+     * <p>
+     * Actors seen only on other cameras do not count: they say nothing about the
+     * motion at the car that triggered the event.
+     * <pre>
+     * actor severity | trigger                      | triggerCamActors | person | result
+     * ---------------+------------------------------+------------------+--------+-------
+     * ALERT/CRITICAL | any                          | any              | any    | unchanged
+     * NOTICE         | trusted HIGH close           | any              | any    | ALERT
+     * NOTICE         | strong (NEAR / MID+approach) | 0                | -      | ALERT
+     * NOTICE         | strong (NEAR / MID+approach) | &gt;=1             | yes    | ALERT
+     * NOTICE         | strong (NEAR / MID+approach) | &gt;=1             | no     | NOTICE
+     * NOTICE         | not strong                   | any              | any    | NOTICE
+     * </pre>
+     *
+     * @param actorSeverity           severity derived from the actors ({@link #maxSeverity})
+     * @param triggerCamActors        classified, non-static actors whose cameraMask includes the trigger camera
+     * @param triggerCamPerson        one of those actors is a confirmed person
+     * @param strongThreatTrigger     trigger was trusted-HIGH close, NEAR or MID+approaching
+     * @param trustedHighClose        trigger was a trusted-HIGH loiter at MID/NEAR (subset of the above)
+     */
+    public static Actor.Severity applyMotionEvidenceFloor(Actor.Severity actorSeverity,
+                                                          int triggerCamActors,
+                                                          boolean triggerCamPerson,
+                                                          boolean strongThreatTrigger,
+                                                          boolean trustedHighClose) {
+        if (actorSeverity != Actor.Severity.NOTICE) return actorSeverity;
+        if (trustedHighClose
+                || (strongThreatTrigger && (triggerCamActors == 0 || triggerCamPerson))) {
+            return Actor.Severity.ALERT;
+        }
+        return actorSeverity;
+    }
+
+    /**
+     * True when an actor (its {@code cameraMask}) was seen on a camera in the trigger-quadrant mask.
+     * An empty mask (no trigger camera known) matches nothing, so the floor treats the motion as unresolved.
+     */
+    public static boolean seenOnTriggerCamera(int actorCameraMask, int triggerQuadMask) {
+        return (actorCameraMask & triggerQuadMask) != 0;
+    }
+
     public static Actor.Severity maxSeverity(java.util.List<Actor> actors) {
         if (actors == null || actors.isEmpty()) return Actor.Severity.NOTICE;
         Actor.Severity max = Actor.Severity.NOTICE;

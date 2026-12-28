@@ -1342,6 +1342,26 @@ class DiLink5AdbEnableCoordinatorTest {
     }
 
     @Test
+    fun byd100fLocalOnlyRecoveryAuthorityNeverAdmitsBydToolsEnablement() {
+        val local = com.overdrive.app.launcher.adb.AdbRecoveryAuthority.BYD100F_LOCAL
+        listOf("default", "dilink4", "dilink5", "camera2").forEach { mode ->
+            val workers = FakeWorkers().apply { installed += firstCandidate.processName }
+            val log = FakeLog()
+            val strategy = FakeStrategy()
+            val authority = BydManualAdbModeAuthority { BydManualAdbModeAuthority.Scope(mode) }
+            val client = coordinator(workers, log, strategy, FakeState(), mode = authority)
+
+            assertEquals(mode, DiLink5AdbEnableCoordinator.Stage.CANCELLED, client.enable(local).stage)
+            assertEquals(mode, DiLink5AdbEnableCoordinator.Stage.CANCELLED, client.requestDeveloperPage(local).stage)
+            assertEquals(mode, DiLink5AdbEnableCoordinator.Stage.CANCELLED, client.restore(local).stage)
+            assertEquals(mode, 0, workers.writeCalls)
+            assertEquals(mode, 0, workers.inspectMainCalls)
+            assertEquals(mode, 0, log.calls)
+            assertEquals(mode, 0, strategy.setCalls)
+        }
+    }
+
+    @Test
     fun logOnlyFirmwareSkipsAccountAbiAndDoesNotFallbackAfterAnUncertainSentRequest() {
         val workers = FakeWorkers().apply { installed += firstCandidate.processName }
         val log = FakeLog().apply {

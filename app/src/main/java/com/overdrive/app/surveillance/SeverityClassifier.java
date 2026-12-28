@@ -18,6 +18,19 @@ public final class SeverityClassifier {
     private SeverityClassifier() {}
 
     /**
+     * Minimum continuous time a person must stay VERY_CLOSE before it counts as
+     * CRITICAL. 0 (default) keeps the original behaviour: VERY_CLOSE alone is
+     * CRITICAL. A positive value lets a pedestrian walking past a car parked
+     * along a sidewalk stay at ALERT, while someone who stops at the car
+     * (tampering, loitering) still escalates.
+     */
+    private static volatile long criticalDwellMs = 0;
+
+    public static void setCriticalDwellMs(long ms) { criticalDwellMs = Math.max(0, ms); }
+
+    public static long getCriticalDwellMs() { return criticalDwellMs; }
+
+    /**
      * Classify an in-flight tracker observation.
      *
      * @param classGroup     Coarse class
@@ -57,9 +70,11 @@ public final class SeverityClassifier {
 
         // CRITICAL — physical threat hints (proximity + intent)
         if (classGroup == ClassGroup.PERSON) {
-            // VERY_CLOSE is itself the threat signal; no dwell required.
+            // VERY_CLOSE is the threat signal; criticalDwellMs (0 by default)
+            // optionally requires the person to stay there before CRITICAL.
             if (proximity == Proximity.VERY_CLOSE) {
-                return Severity.CRITICAL;
+                return (criticalDwellMs <= 0 || dwellMs >= criticalDwellMs)
+                        ? Severity.CRITICAL : Severity.ALERT;
             }
             if (proximity == Proximity.CLOSE) {
                 return Severity.ALERT;

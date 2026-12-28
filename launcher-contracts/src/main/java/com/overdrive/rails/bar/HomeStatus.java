@@ -13,7 +13,8 @@ import java.util.Arrays;
  * language), and optionally the main app's page a tap on it opens. The recording chip is always there while the car is
  * on: Settings → Status overlay's camera switch is the floating pill's, over other apps, and the chip is the way into
  * the home's recording controls. Immutable; {@link #of} drops anything malformed, so a bad extra shows nothing rather
- * than garbage.
+ * than garbage. It also carries the voice assistant's talk state for the launcher's talk buttons ({@link #voice()},
+ * {@link VoiceTalk}), so a change of that alone is a change the home hears.
  */
 public final class HomeStatus {
     /** Dashcam recording (its label is the mode: off, recording or proximity). */
@@ -57,18 +58,21 @@ public final class HomeStatus {
     /** A target is a page name of at most this many lower-case letters and '_'; anything else is no target. */
     public static final int MAX_TARGET = 32;
 
-    public static final HomeStatus NONE = new HomeStatus(new int[0], new int[0], new String[0], new String[0]);
+    public static final HomeStatus NONE = new HomeStatus(new int[0], new int[0], new String[0], new String[0],
+            VoiceTalk.NONE);
 
     private final int[] kinds;
     private final int[] tones;
     private final String[] labels;
     private final String[] targets;
+    private final int voice;
 
-    private HomeStatus(int[] kinds, int[] tones, String[] labels, String[] targets) {
+    private HomeStatus(int[] kinds, int[] tones, String[] labels, String[] targets, int voice) {
         this.kinds = kinds;
         this.tones = tones;
         this.labels = labels;
         this.targets = targets;
+        this.voice = voice;
     }
 
     /** Chips without targets: {@link #of(int[], int[], String[], String[])}. */
@@ -85,7 +89,18 @@ public final class HomeStatus {
     @NonNull
     public static HomeStatus of(@Nullable int[] kinds, @Nullable int[] tones, @Nullable String[] labels,
                                 @Nullable String[] targets) {
+        return of(kinds, tones, labels, targets, VoiceTalk.NONE);
+    }
+
+    /**
+     * Chips with the voice assistant's talk state [voice] ({@link VoiceTalk}; one it doesn't define is none). No chips
+     * and no state is {@link #NONE}; a state alone is not.
+     */
+    @NonNull
+    public static HomeStatus of(@Nullable int[] kinds, @Nullable int[] tones, @Nullable String[] labels,
+                                @Nullable String[] targets, int voice) {
         if (kinds == null || tones == null || labels == null) return NONE;
+        int v = VoiceTalk.known(voice) ? voice : VoiceTalk.NONE;
         int n = Math.min(kinds.length, Math.min(tones.length, labels.length));
         int[] k = new int[MAX];
         int[] t = new int[MAX];
@@ -106,9 +121,9 @@ public final class HomeStatus {
             g[out] = targets != null && i < targets.length ? page(targets[i]) : null;
             out++;
         }
-        if (out == 0) return NONE;
+        if (out == 0 && v == VoiceTalk.NONE) return NONE;
         return new HomeStatus(Arrays.copyOf(k, out), Arrays.copyOf(t, out), Arrays.copyOf(l, out),
-                Arrays.copyOf(g, out));
+                Arrays.copyOf(g, out), v);
     }
 
     /** [s] when it is a page name (lower-case letters and '_', at most {@link #MAX_TARGET}), else null. */
@@ -127,14 +142,16 @@ public final class HomeStatus {
     public static HomeStatus from(@Nullable Intent intent) {
         if (intent == null) return NONE;
         return of(intent.getIntArrayExtra(EXTRA_KINDS), intent.getIntArrayExtra(EXTRA_TONES),
-                intent.getStringArrayExtra(EXTRA_LABELS), intent.getStringArrayExtra(EXTRA_TARGETS));
+                intent.getStringArrayExtra(EXTRA_LABELS), intent.getStringArrayExtra(EXTRA_TARGETS),
+                intent.getIntExtra(VoiceTalk.EXTRA_VOICE, VoiceTalk.NONE));
     }
 
-    /** Puts the chips on [intent] (the targets only when a chip has one). */
+    /** Puts the chips on [intent] (the targets only when a chip has one, the talk state only when there is one). */
     public void writeTo(@NonNull Intent intent) {
         intent.putExtra(EXTRA_KINDS, kinds.clone())
                 .putExtra(EXTRA_TONES, tones.clone())
                 .putExtra(EXTRA_LABELS, labels.clone());
+        if (voice != VoiceTalk.NONE) intent.putExtra(VoiceTalk.EXTRA_VOICE, voice);
         for (String target : targets) {
             if (target == null) continue;
             intent.putExtra(EXTRA_TARGETS, targets.clone());
@@ -146,8 +163,19 @@ public final class HomeStatus {
         return kinds.length;
     }
 
+    /** No chips (a talk state may still come with none). */
     public boolean isEmpty() {
         return kinds.length == 0;
+    }
+
+    /** No chips and no talk state: {@link #NONE}'s. */
+    public boolean isNone() {
+        return kinds.length == 0 && voice == VoiceTalk.NONE;
+    }
+
+    /** The voice assistant's talk state ({@link VoiceTalk}), {@link VoiceTalk#NONE} from an older main app. */
+    public int voice() {
+        return voice;
     }
 
     public int kind(int i) {
@@ -184,13 +212,13 @@ public final class HomeStatus {
         if (!(o instanceof HomeStatus)) return false;
         HomeStatus s = (HomeStatus) o;
         return Arrays.equals(kinds, s.kinds) && Arrays.equals(tones, s.tones) && Arrays.equals(labels, s.labels)
-                && Arrays.equals(targets, s.targets);
+                && Arrays.equals(targets, s.targets) && voice == s.voice;
     }
 
     @Override
     public int hashCode() {
-        return 31 * (31 * (31 * Arrays.hashCode(kinds) + Arrays.hashCode(tones)) + Arrays.hashCode(labels))
-                + Arrays.hashCode(targets);
+        return 31 * (31 * (31 * (31 * Arrays.hashCode(kinds) + Arrays.hashCode(tones)) + Arrays.hashCode(labels))
+                + Arrays.hashCode(targets)) + voice;
     }
 
     @NonNull
@@ -202,6 +230,7 @@ public final class HomeStatus {
             b.append(kinds[i]).append(':').append(tones[i]).append(':').append(labels[i]);
             if (targets[i] != null) b.append('>').append(targets[i]);
         }
+        if (voice != VoiceTalk.NONE) b.append(kinds.length > 0 ? ", " : "").append("voice:").append(VoiceTalk.name(voice));
         return b.append(']').toString();
     }
 }

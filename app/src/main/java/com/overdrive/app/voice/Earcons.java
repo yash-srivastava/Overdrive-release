@@ -1,5 +1,6 @@
 package com.overdrive.app.voice;
 
+import android.media.AudioAttributes;
 import android.media.AudioFormat;
 import android.media.AudioManager;
 import android.media.AudioTrack;
@@ -57,6 +58,23 @@ final class Earcons {
 
     @SuppressWarnings("deprecation")
     private static AudioTrack openTrack(String channel, int bytes) {
+        AudioAttributes byUsage = ChannelAudio.attributesFor(channel);
+        if (byUsage != null) {
+            AudioTrack track = null;
+            try {
+                track = new AudioTrack(byUsage, new AudioFormat.Builder()
+                        .setSampleRate(RATE)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .build(), bytes, AudioTrack.MODE_STATIC,
+                        AudioManager.AUDIO_SESSION_ID_GENERATE);
+                if (track.getState() != AudioTrack.STATE_UNINITIALIZED) return track;
+                track.release();
+            } catch (Throwable t) {
+                Log.w(TAG, "cue track for " + channel + " failed: " + t.getMessage());
+                if (track != null) track.release();
+            }
+        }
         int stream = streamFor(channel);
         try {
             return new AudioTrack(stream, RATE, AudioFormat.CHANNEL_OUT_MONO,

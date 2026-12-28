@@ -38,6 +38,9 @@ public class TripRecord {
     // remaining-kWh delta, then to the SoC estimate.
     public double elecConStart = -1;
     public double elecConEnd = -1;
+    // DI5 only, not stored: distanceKm (and the metered pair when set) came from the car's own trip
+    // counters, which cover the whole trip.
+    public boolean diLink5CarCounters;
     public double efficiencySocPerKm;  // SoC% / km (legacy)
     public double energyPerKm;         // kWh / km (from BMS kWh readings)
     public double electricityRate;     // Cost per kWh at time of trip
@@ -77,6 +80,18 @@ public class TripRecord {
     public final AtomicInteger iceSecondsAtomic = new AtomicInteger(0);
     /** Convenience accessor — most call sites only need a plain int. */
     public int iceSeconds() { return iceSecondsAtomic.get(); }
+
+    /**
+     * Whether a hybrid's engine ran: the electric figures then cover only part of the distance. Null when a hybrid's
+     * engine use wasn't captured (the trip began before the powertrain was known); false for an electric car.
+     */
+    public Boolean engineRan() {
+        if (iceSeconds() > 0 || litresUsed > 0.05
+                || (fuelPctStart >= 0 && fuelPctEnd >= 0 && fuelPctStart - fuelPctEnd >= 2)) return Boolean.TRUE;
+        boolean captured = fuelPctStart >= 0 || fuelConStart >= 0;
+        return isPhev && !captured ? null : Boolean.FALSE;
+    }
+
     public String kinematicState;      // HEAVY_GRIDLOCK, URBAN_FLOW, HIGHWAY_CRUISING
     public String gradientProfile;     // FLAT, HILLY, MOUNTAIN (terrain classification)
     public double elevationGainM;      // Cumulative meters gained (uphill)

@@ -186,7 +186,8 @@ class GlassCustomView(context: Context, env: GlassEnv, ticker: GlassTicker, val 
     }
 
     private fun loopRunning(): Boolean {
-        if (pulses.isEmpty() || !env.allows(GlassEnv.Loop.AMBIENT, stale)) return false
+        // the host's rest (GlassEnv.ambientHeld): no frames; a pulse shows the frame it was on (PulseLayer)
+        if (pulses.isEmpty() || env.ambientHeld || !env.allows(GlassEnv.Loop.AMBIENT, stale)) return false
         for (p in pulses) if (p.visible) return true
         return false
     }
@@ -620,14 +621,15 @@ class GlassCustomView(context: Context, env: GlassEnv, ticker: GlassTicker, val 
 
         override fun themeChanged() { shader = null }
 
-        // an ambient loop: it breathes only parked, without reduce motion, with fresh data; otherwise it holds still
+        // an ambient loop: it breathes only parked, without reduce motion, with fresh data; otherwise it holds still. On
+        // the ambient clock (the uptime less the host's rests), so a rest holds its breath where it is, to go on from there
         override fun render(c: Canvas, now: Long, k: Float) {
             val sh = shader ?: return
             if (color == null) return
             var a = 0.6f
             var s = 1f
             if (env.allows(GlassEnv.Loop.AMBIENT, stale)) {
-                val wave = (0.5 + 0.5 * sin((now - loopStart) / 1000.0 / period * 2.0 * PI)).toFloat()
+                val wave = (0.5 + 0.5 * sin((env.ambientMs(now) - loopStart) / 1000.0 / period * 2.0 * PI)).toFloat()
                 a = 0.35f + 0.65f * wave; s = 0.9f + 0.1f * wave
             }
             paint.style = Paint.Style.FILL

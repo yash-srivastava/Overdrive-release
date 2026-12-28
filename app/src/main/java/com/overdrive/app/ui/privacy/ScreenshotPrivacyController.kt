@@ -8,10 +8,13 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
+import android.os.Handler
+import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
 import com.overdrive.app.config.UnifiedConfigManager
+import java.util.concurrent.Executors
 import kotlin.math.max
 
 /**
@@ -28,10 +31,31 @@ class ScreenshotPrivacyController(private val activity: Activity) {
     }
     private val overlay = PrivacyOverlayView(activity)
     private var started = false
+    private val handler = Handler(Looper.getMainLooper())
+    private var configWorker = Executors.newSingleThreadExecutor()
+    private var generation = 0
+
+    fun refresh() {
+        if (!started) return
+        val readGeneration = ++generation
+        val worker = configWorker
+        worker.execute {
+            val enabled = runCatching {
+                UnifiedConfigManager.isScreenshotPrivacyModeEnabled()
+            }.getOrNull()
+            handler.post {
+                if (started && configWorker === worker && generation == readGeneration &&
+                    enabled != null && overlay.isPrivacyEnabled() != enabled) {
+                    overlay.setPrivacyEnabled(enabled)
+                }
+            }
+        }
+    }
 
     fun start() {
         if (started) return
         started = true
+        if (configWorker.isShutdown) configWorker = Executors.newSingleThreadExecutor()
         contentRoot.addView(
             overlay,
             ViewGroup.LayoutParams(
@@ -43,6 +67,7 @@ class ScreenshotPrivacyController(private val activity: Activity) {
     }
 
     fun setEnabled(enabled: Boolean) {
+        generation++
         overlay.setPrivacyEnabled(enabled)
     }
 
@@ -51,6 +76,7 @@ class ScreenshotPrivacyController(private val activity: Activity) {
         overlay.setPrivacyEnabled(false)
         if (overlay.parent === contentRoot) contentRoot.removeView(overlay)
         started = false
+        configWorker.shutdownNow()
     }
 
     private inner class PrivacyOverlayView(activity: Activity) : View(activity) {
@@ -88,6 +114,8 @@ class ScreenshotPrivacyController(private val activity: Activity) {
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
             setLayerType(LAYER_TYPE_SOFTWARE, null)
         }
+
+        fun isPrivacyEnabled(): Boolean = privacyEnabled
 
         fun setPrivacyEnabled(enabled: Boolean) {
             if (privacyEnabled == enabled) {

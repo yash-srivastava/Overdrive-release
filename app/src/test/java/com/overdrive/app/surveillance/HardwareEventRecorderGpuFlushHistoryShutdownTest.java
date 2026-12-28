@@ -4,6 +4,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 
 import android.media.MediaCodec;
 
@@ -16,6 +17,7 @@ import org.junit.Test;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
+import java.util.ArrayDeque;
 
 /**
  * FLUSH_HISTORY writer-job shutdown behavior (pre-record/slow-SD fix).
@@ -81,7 +83,17 @@ public class HardwareEventRecorderGpuFlushHistoryShutdownTest {
         Method process = HardwareEventRecorderGpu.class.getDeclaredMethod(
                 "processFlushHistoryJob", packetClass);
         process.setAccessible(true);
-        process.invoke(recorder, job);
+        ArrayDeque<String> outer = DaemonLogger.beginThreadCapture();
+        String logs;
+        try {
+            process.invoke(recorder, job);
+        } finally {
+            logs = DaemonLogger.endThreadCapture(outer);
+        }
+        assertNotNull(logs);
+        assertTrue(logs.contains("Pre-record history incomplete: 0/3 video packets written, "
+                + "span=0ms; writer shutdown"));
+        assertFalse(logs.contains("Pre-record history complete:"));
 
         // Shutdown observed at the loop TOP: no ring packet consumed AND the
         // loop's first action (growing historyReadBuffer) never ran. The

@@ -2,6 +2,7 @@ package com.overdrive.app.automation.action;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 
 import com.overdrive.app.automation.AutomationAction;
 
@@ -56,5 +57,29 @@ public class CaptureVariableActionTest {
                 .put("variables", new JSONObject().put("level", "${var:captured_volume}")));
         assertNotNull("a saved volume variable must be accepted by the volume action", parsed);
         assertEquals("${var:captured_volume}", parsed.getVariables().get("level"));
+    }
+
+    @Test
+    public void carVolumeGroupIsUsedInsteadOfTheAndroidStream() {
+        String value = CaptureVariableAction.mediaVolume(new int[] {12, 0, 30}, () -> {
+            throw new AssertionError("the stream must not be read when the car answers");
+        });
+
+        assertEquals("12", value);
+    }
+
+    @Test
+    public void carVolumeGroupReportsZero() {
+        assertEquals("0", CaptureVariableAction.mediaVolume(new int[] {0, 0, 30}, () -> "7"));
+    }
+
+    @Test
+    public void streamIsUsedWithoutACarVolumeGroup() {
+        assertEquals("7", CaptureVariableAction.mediaVolume(null, () -> "7"));
+    }
+
+    @Test
+    public void neitherSourceGivesNull() {
+        assertNull(CaptureVariableAction.mediaVolume(null, () -> null));
     }
 }

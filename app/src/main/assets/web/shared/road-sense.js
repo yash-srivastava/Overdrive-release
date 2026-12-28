@@ -106,6 +106,12 @@ BYD.roadSense = {
         bsMinSpeedKmh: 0,
         bsMaxSpeedKmh: 0,
         bsSuppressReverse: false,
+        // The rear view in reverse (UCM `reverseView`): the whole rear camera as a small picture over the
+        // car's own reverse screen. Off by default; only some head units can have it.
+        rearViewSupported: false,
+        rearViewEnabled: false,
+        rearViewSizePct: 25,
+        rearViewCorner: 'tr',
         // On-screen card size (% of panel width) + corner. Persisted as a preset
         // (not absolute px) so it stays correct across portrait/landscape rotation.
         // PER-TARGET: the head-unit set (bsSizePct/bsCorner) and the cluster set
@@ -311,6 +317,14 @@ BYD.roadSense = {
             // it stuck false after one transient failure on such a config, permanently
             // disabling Apply (the flag is only ever cleared by a failed load).
             if (data && data.success && data.config) this._bsSpeedLoaded = true;
+            if (data && data.success && data.config) {
+                const rv = data.config.reverseView || {};
+                const c = this.config;
+                c.rearViewSupported = data.rearViewSupported === true;
+                c.rearViewEnabled = rv.enabled === true;
+                c.rearViewSizePct = typeof rv.sizePct === 'number' ? this._clamp(rv.sizePct, 15, 40) : 25;
+                c.rearViewCorner = rv.corner === 'tl' ? 'tl' : 'tr';
+            }
             // Blind Spot lives in its own top-level section.
             if (data && data.success && data.config && data.config.blindspot) {
                 const bs = data.config.blindspot;
@@ -593,6 +607,7 @@ BYD.roadSense = {
         // retry state left by a failed Apply. Keep the typed values and leave Apply
         // live; a fresh page load has no pending edit, so it paints normally.
         this._setChecked('bsSuppressReverse', c.bsSuppressReverse);
+        this._reflectRearView();
         var speedPending = this._bsSpeedPending();
         this._bsSpeedSaved = { min: c.bsMinSpeedKmh, max: c.bsMaxSpeedKmh };
         if (!speedPending) this._bsPaintSpeedWindow();
@@ -2105,10 +2120,12 @@ BYD.roadSense = {
         };
         // Another app's cluster layout is selected: sessions leave it, turning the switch off and on replaces it.
         const foreign = barsOn && c.state === 'notInstalled' && c.reason === 'foreign_carrier';
+        const noLink = c.state === 'error' && c.reason === 'no_cluster_link';
         let line = c.busy ? ['road_sense.map_cluster_bars_working', 'Setting up the cluster\u2026']
             : (!barsOn && !c.restartRecommended) ? ['road_sense.map_cluster_bars_off', 'Off \u00b7 the BYD top and bottom bars stay']
             : foreign ? ['road_sense.map_cluster_bars_foreign', 'Another app\u2019s cluster layout is selected \u00b7 turn Full cluster off and on again to use OverDrive\u2019s']
             : (c.restartRecommended && c.state !== 'pendingRestart') ? ['road_sense.map_cluster_bars_restored', 'BYD cluster restored \u00b7 restart the cluster to finish']
+            : noLink ? ['road_sense.map_cluster_bars_no_link', 'Not available \u00b7 the head unit has no connection to this car\u2019s cluster']
             : (lines[c.state] || lines.unknown);
         const status = document.getElementById('rsClusterBarsStatus');
         if (status) {
@@ -3060,6 +3077,58 @@ BYD.roadSense = {
                 this._toastFailed();
             }
         }
+    },
+
+    // ── The rear view in reverse ───────────────────────────────────────────────
+
+    /** Its card, only on head units that can have it; size and position only while it's on. */
+    _reflectRearView() {
+        const c = this.config;
+        const card = document.getElementById('rearViewCard');
+        if (!card) return;
+        card.style.display = c.rearViewSupported ? '' : 'none';
+        this._setChecked('rearViewEnabled', c.rearViewEnabled);
+        document.getElementById('rearViewRow').style.borderBottom = c.rearViewEnabled ? '' : 'none';
+        ['rearViewSizeRow', 'rearViewCornerRow'].forEach(function (id) {
+            document.getElementById(id).style.display = c.rearViewEnabled ? '' : 'none';
+        });
+        const press = function (id, on) {
+            const b = document.getElementById(id);
+            b.classList.toggle('active', on);
+            b.setAttribute('aria-pressed', on ? 'true' : 'false');
+        };
+        const sizes = [20, 25, 35];
+        const nearest = sizes.reduce(function (a, b) {
+            return Math.abs(b - c.rearViewSizePct) < Math.abs(a - c.rearViewSizePct) ? b : a;
+        });
+        sizes.forEach(function (n) { press('rearViewSize' + n, n === nearest); });
+        press('rearViewCornerTl', c.rearViewCorner === 'tl');
+        press('rearViewCornerTr', c.rearViewCorner !== 'tl');
+    },
+
+    /** Saves one of its settings at once; puts the old one back when that fails. */
+    async _rearViewSave(key, value, delta) {
+        const before = this.config[key];
+        this.config[key] = value;
+        this._reflectRearView();
+        const data = await this._saveSection('reverseView', delta);
+        if (data && data.success) { this._toastSaved(); return; }
+        if (this.config[key] === value) this.config[key] = before;
+        this._reflectRearView();
+        this._toastFailed();
+    },
+
+    rearViewToggle() {
+        const on = document.getElementById('rearViewEnabled').checked;
+        return this._rearViewSave('rearViewEnabled', on, { enabled: on });
+    },
+
+    rearViewSetSize(pct) {
+        return this._rearViewSave('rearViewSizePct', pct, { sizePct: pct });
+    },
+
+    rearViewSetCorner(corner) {
+        return this._rearViewSave('rearViewCorner', corner, { corner: corner });
     },
 
     /** Hide the card while reverse gear is engaged. Independent of the speed window,

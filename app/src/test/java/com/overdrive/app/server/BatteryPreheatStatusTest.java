@@ -9,6 +9,7 @@ import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 public class BatteryPreheatStatusTest {
@@ -17,6 +18,19 @@ public class BatteryPreheatStatusTest {
         JSONObject result = new JSONObject();
         VehicleControlApiHandler.putBatteryHeatStatus(result, data, cloud, now);
         return result;
+    }
+
+    @Test public void theHomeTileSaysOnOnlyWhileTheBatteryIsHeating() throws Exception {
+        long now = System.currentTimeMillis();
+        VehicleCloudSnapshot cloudOn = VehicleCloudSnapshot.fromVehicleInfo(
+                new JSONObject().put("batteryHeatState", 1).put("time", now - 1000L)).build();
+        Boolean[] expected = {false, true, false}; // off, heating, completed
+        for (int raw = 0; raw < expected.length; raw++) {
+            BydVehicleData local = new BydVehicleData.Builder().batteryPreheat(raw, now - 1000L).build();
+            assertEquals(expected[raw], VehicleControlApiHandler.batteryHeating(local, cloudOn, now));
+        }
+        assertEquals(true, VehicleControlApiHandler.batteryHeating(null, cloudOn, now));
+        assertNull(VehicleControlApiHandler.batteryHeating(null, null, now));
     }
 
     @Test public void localFeedbackSurvivesBridgeWithItsOriginalAgeAndDistinguishesCompletion()

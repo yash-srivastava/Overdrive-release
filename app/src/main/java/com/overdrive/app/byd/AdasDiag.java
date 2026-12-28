@@ -229,6 +229,12 @@ public final class AdasDiag {
         if (quiet()) { ticker.shutdown(); return; }
         flushPending();
         if (sweepDone) return;
+        // The register sweep was a field trail for our own cars: 24 HAL reads a second while driving. Off in every
+        // build, debug included; `setprop debug.od.opt.adas_sweep 1` turns it on for a study. The change-only lines stay.
+        if (!com.overdrive.app.util.OptSwitch.optedIn(com.overdrive.app.util.OptSwitch.ADAS_SWEEP)) {
+            sweepDone = true;
+            return;
+        }
         if (sweptMs >= SWEEP_BUDGET_MS) {
             sweepDone = true;
             flushBaseline();

@@ -12,6 +12,20 @@ package com.overdrive.app.byd;
  */
 final class PassengerSeatbeltTracker {
     static final long CALLBACK_OVERRIDE_MS = 2_000L;
+    private static final int CALLBACK_BURST_CHANGES = 4;
+    private static final long CALLBACK_BURST_MS = 2_000L;
+
+    enum CallbackResult {
+        CHANGED, UNCHANGED, QUARANTINED_CHANGED, QUARANTINED_UNCHANGED, INVALID;
+
+        boolean changed() {
+            return this == CHANGED || this == QUARANTINED_CHANGED;
+        }
+
+        boolean publishable() {
+            return this == CHANGED || this == UNCHANGED;
+        }
+    }
 
     private enum Phase {
         AWAITING_CONFIRMED_UNBUCKLED,
@@ -38,6 +52,11 @@ final class PassengerSeatbeltTracker {
     private int pendingCallbackState = BydVehicleData.UNAVAILABLE;
     private long pendingCallbackAtMs;
     private int lastCallbackState = BydVehicleData.UNAVAILABLE;
+    private final long[] callbackChangesAtMs = new long[CALLBACK_BURST_CHANGES];
+    private int callbackChangeCount;
+    private int nextCallbackChange;
+    private long lastCallbackChangeAtMs;
+    private boolean callbackQuarantined;
 
     synchronized Reading resolveGetter(int getterState, int independentOccupancy) {
         return resolveGetter(getterState, independentOccupancy, monotonicMs());
@@ -45,6 +64,13 @@ final class PassengerSeatbeltTracker {
 
     synchronized Reading resolveGetter(
             int getterState, int independentOccupancy, long nowMs) {
+        expireCallbackBurst(nowMs);
+        if (callbackQuarantined) {
+            // A flapping callback can also invalidate the session used to trust the getter.
+            // Withhold both until the source has been quiet long enough to establish a new one.
+            return new Reading(BydVehicleData.UNAVAILABLE, BydVehicleData.UNAVAILABLE,
+                    false, false);
+        }
         if (isBeltState(pendingCallbackState)) {
             int callbackState = pendingCallbackState;
             if (getterState == callbackState) {
@@ -120,25 +146,48 @@ final class PassengerSeatbeltTracker {
                 reading.callbackAuthoritative);
     }
 
-    /**
-     * Record a typed SDK belt edge.
-     *
-     * @return true when the callback value changed within the current passenger session
-     */
-    synchronized boolean recordCallback(int state) {
+    /** Record a typed SDK belt edge, withholding sustained rapid alternation. */
+    synchronized CallbackResult recordCallback(int state) {
         return recordCallback(state, monotonicMs());
     }
 
-    synchronized boolean recordCallback(int state, long nowMs) {
-        if (!isBeltState(state)) return false;
+    synchronized CallbackResult recordCallback(int state, long nowMs) {
+        if (!isBeltState(state)) return CallbackResult.INVALID;
+        expireCallbackBurst(nowMs);
         boolean changed = lastCallbackState != state;
         lastCallbackState = state;
+        if (changed) {
+            callbackChangesAtMs[nextCallbackChange] = nowMs;
+            nextCallbackChange = (nextCallbackChange + 1) % CALLBACK_BURST_CHANGES;
+            if (callbackChangeCount < CALLBACK_BURST_CHANGES) callbackChangeCount++;
+            lastCallbackChangeAtMs = nowMs;
+            if (callbackChangeCount == CALLBACK_BURST_CHANGES
+                    && nowMs - callbackChangesAtMs[nextCallbackChange] <= CALLBACK_BURST_MS) {
+                callbackQuarantined = true;
+                clearPendingCallback();
+                if (phase != Phase.DOOR_OPEN) phase = Phase.AWAITING_CONFIRMED_UNBUCKLED;
+            }
+        }
+        if (callbackQuarantined) {
+            return changed ? CallbackResult.QUARANTINED_CHANGED
+                    : CallbackResult.QUARANTINED_UNCHANGED;
+        }
         pendingCallbackState = state;
         pendingCallbackAtMs = nowMs;
         if (phase != Phase.DOOR_OPEN) {
             phase = Phase.TRACKING;
         }
-        return changed;
+        return changed ? CallbackResult.CHANGED : CallbackResult.UNCHANGED;
+    }
+
+    private void expireCallbackBurst(long nowMs) {
+        if (callbackChangeCount == 0 || nowMs - lastCallbackChangeAtMs <= CALLBACK_BURST_MS) {
+            return;
+        }
+        if (callbackQuarantined) lastCallbackState = BydVehicleData.UNAVAILABLE;
+        callbackQuarantined = false;
+        callbackChangeCount = 0;
+        nextCallbackChange = 0;
     }
 
     /**
@@ -165,10 +214,13 @@ final class PassengerSeatbeltTracker {
         phase = Phase.AWAITING_CONFIRMED_UNBUCKLED;
         clearPendingCallback();
         lastCallbackState = BydVehicleData.UNAVAILABLE;
+        callbackQuarantined = false;
+        callbackChangeCount = 0;
+        nextCallbackChange = 0;
     }
 
     synchronized String diagnosticState() {
-        return phase.name();
+        return callbackQuarantined ? "CALLBACK_QUARANTINED" : phase.name();
     }
 
     private static boolean isBeltState(int state) {

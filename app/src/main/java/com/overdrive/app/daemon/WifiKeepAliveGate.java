@@ -6,8 +6,8 @@ import android.net.wifi.WifiManager;
 final class WifiKeepAliveGate {
     /** The Wi-Fi state could not be read: the command runs, as before this gate. */
     static final int STATE_UNREADABLE = -1;
-    /** Blind run on the first tick and then every 30 ticks (5 min at the 10 s tick). */
-    static final long BLIND_EVERY_TICKS = 30;
+    /** Blind run on the first tick and then every 90 ticks (15 min at the 10 s tick). */
+    static final long BLIND_EVERY_TICKS = 90;
 
     private WifiKeepAliveGate() {}
 

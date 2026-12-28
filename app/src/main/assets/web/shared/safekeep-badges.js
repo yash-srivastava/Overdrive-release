@@ -77,8 +77,16 @@ window.SafeKeepBadges = (function () {
         if (pending) return;
         pending = setTimeout(function () {
             pending = null;
-            checkEnabled().then(function (on) { if (on) fetchStates(); });
+            checkEnabled().then(function (on) {
+                showQueueButton(on);
+                if (on) fetchStates();
+            });
         }, 250);
+    }
+
+    function showQueueButton(on) {
+        var button = document.getElementById('selectSafeKeepBtn');
+        if (button) button.style.display = on ? '' : 'none';
     }
 
     function badgeEls() {
@@ -129,7 +137,7 @@ window.SafeKeepBadges = (function () {
     function partlyText(files) {
         return states[files[0]] && states[files[0]].locked
             ? t('safekeep.partly_360', 'Partly locked · only the 360° video is kept')
-            : t('safekeep.partly_front', 'Partly locked · only the dashcam front video is kept');
+            : t('safekeep.partly_front', 'Partly locked · only the windshield video is kept');
     }
 
     function fetchStates() {
@@ -153,6 +161,7 @@ window.SafeKeepBadges = (function () {
                 if (refreshTimer !== null) clearTimeout(refreshTimer);
                 refreshTimer = null;
                 hideAll();
+                showQueueButton(false);
                 return;
             }
             if (!r.success) {
@@ -243,11 +252,14 @@ window.SafeKeepBadges = (function () {
             outside_window: t('safekeep.r_outside_window', 'Outside the upload time window'),
             manual_only: t('safekeep.r_manual_only', 'Uploads only when you ask'),
             mobile_cap: t('safekeep.r_mobile_cap', 'Monthly mobile data allowance used'),
-            waiting_lan: t('safekeep.r_waiting_lan', 'Waiting for home Wi-Fi (local network destination)'),
+            mobile_repair: t('safekeep.r_mobile_repair', 'Mobile data waits for Wi-Fi: the upload record was repaired'),
+            waiting_lan: t('safekeep.r_waiting_lan', 'Waiting for local network (Wi-Fi or VPN)'),
             live_view: t('safekeep.r_live_view', 'Paused while live view is open'),
             event_recording: t('safekeep.r_event', 'Paused while an event is recording'),
             recorder_busy: t('safekeep.r_recorder_busy', 'Paused: the recorder needs the card'),
             needs_auth: t('safekeep.r_needs_auth', 'Sign-in expired — reconnect the storage'),
+            auth_retry: t('safekeep.r_auth_retry', 'SFTP login rejected — will retry automatically'),
+            dest_auth_retry: t('safekeep.r_auth_retry', 'SFTP login rejected — will retry automatically'),
             quota_full: t('safekeep.r_quota_full', 'Storage is full'),
             paused_by_user: t('safekeep.r_paused', 'Paused by you'),
             offline: t('safekeep.r_offline', 'No internet connection'),
@@ -273,6 +285,7 @@ window.SafeKeepBadges = (function () {
             yield: t('safekeep.r_yield', 'Waiting behind a higher-priority upload'),
             disabled: t('safekeep.disabled', 'Disabled'),
             NETWORK: t('safekeep.r_network', 'Connection problem; retrying'),
+            connection_refused: t('safekeep.r_connection_refused', 'Storage connection refused; check the server address, port and firewall. Retrying automatically.'),
             SESSION_GONE: t('safekeep.r_restarting', 'Restarting the upload'),
             CLOCK_SKEW: t('safekeep.r_clock', 'Waiting for the car clock to be set'),
             PERMANENT: t('safekeep.r_refused', 'The storage refused the upload'),
@@ -376,21 +389,24 @@ window.SafeKeepBadges = (function () {
                 if (s.locked) locked++;
                 var parts = [label(s)];
                 if (st.locked || st.partly) parts.push(s.locked ? t('safekeep.is_locked', 'Locked') : t('safekeep.not_locked', 'Not locked'));
-                lines += '<li>' + esc(i ? t('safekeep.line_front', 'Dashcam front video') : t('safekeep.line_360', '360° video'))
+                lines += '<li>' + esc(i ? t('safekeep.line_front', 'Windshield video') : t('safekeep.line_360', '360° video'))
                     + '<span> · ' + esc(parts.join(' · ')) + '</span></li>';
             }
             html = '<ul class="sk-event-lines">' + lines + '</ul>' + html;
         }
         var s = sheet(event && !advanced() ? t('safekeep.page_title', 'SafeKeep') : file, html);
         if (st.link && /^https?:\/\//i.test(st.link)) s.add(t('safekeep.open_cloud', 'Open in cloud'), 'btn-secondary', function () { window.open(st.link, '_blank'); s.close(); });
-        if (st.state !== 'saved' && st.state !== 'uploading') {
+        if (files.some(function (f) {
+            var own = states[f];
+            return !own || (own.state !== 'saved' && own.state !== 'uploading');
+        })) {
             s.add(t('safekeep.upload_now', 'Upload now'), 'btn-primary', function () { upload(files, false, s.close); });
             if (metered) s.add(t('safekeep.upload_mobile', 'Upload now on mobile data'), 'btn-secondary', function () { upload(files, true, s.close); });
         }
         if (!event) {
             s.add(st.locked ? t('safekeep.unlock', 'Unlock') : t('safekeep.lock', 'Lock'), 'btn-secondary', function () { lockOne(file, !st.locked, s.close); });
         } else if (locked > 0 && locked < files.length) {
-            s.add(states[file] && states[file].locked ? t('safekeep.lock_front_too', 'Lock dashcam front video too')
+            s.add(states[file] && states[file].locked ? t('safekeep.lock_front_too', 'Lock windshield video too')
                 : t('safekeep.lock_360_too', 'Lock 360° video too'), 'btn-secondary', function () { lockEvent(files, true, s.close); });
             s.add(t('safekeep.unlock_event', 'Unlock event'), 'btn-secondary', function () { lockEvent(files, false, s.close); });
         } else {
@@ -459,6 +475,44 @@ window.SafeKeepBadges = (function () {
         });
     }
 
+    // Send one request at a time: a selection can span many pages and paired videos.
+    // The existing manual-upload path owns routing, deduplication and safety guards.
+    function queueFiles(files) {
+        var accepted = 0, failed = 0, firstError = null;
+        function next(i) {
+            if (i >= files.length) return Promise.resolve();
+            return post('/api/safekeep/upload', { file: files[i], mobileOk: false }).then(function (r) {
+                if (r.success) accepted++;
+                else {
+                    failed++;
+                    if (!firstError) firstError = r;
+                    if (r.httpStatus === 409) {
+                        enabled = false;
+                        showQueueButton(false);
+                        hideAll();
+                        scheduleRefresh();
+                        failed += files.length - i - 1;
+                        return;
+                    }
+                }
+                return next(i + 1);
+            });
+        }
+        return checkEnabled().then(function (on) {
+            if (!on) {
+                toast(t('safekeep.queue_unavailable', 'SafeKeep is unavailable'), 'error');
+                return;
+            }
+            return next(0).then(function () {
+                if (!failed) toast(t('safekeep.queue_accepted', 'Upload requested: {n}', { n: accepted }), 'success');
+                else if (accepted) toast(t('safekeep.queue_partial', 'Upload requested for {accepted} videos; {failed} failed',
+                    { accepted: accepted, failed: failed }), 'warning');
+                else toast(actionError(firstError), 'error');
+                setTimeout(fetchStates, 800);
+            });
+        });
+    }
+
     function toast(msg, type) {
         try { BYD.core.toast(msg, type); } catch (e) { /* no toast container */ }
     }
@@ -467,5 +521,5 @@ window.SafeKeepBadges = (function () {
         if (enabled) scheduleRefresh();
     });
 
-    return { decorate: decorate };
+    return { decorate: decorate, queueFiles: queueFiles };
 })();

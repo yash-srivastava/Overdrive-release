@@ -48,6 +48,9 @@ public final class TrafficMonitorPolicy {
      *  No leading dash and no shell metacharacters — `echo` must emit it verbatim. */
     private static final String PROBE_DELIMITER = "__OD_PROBE__";
 
+    /** Platform refusal when the firmware forbids the shell user from changing package state. */
+    private static final String SHELL_CHANGE_BLOCKED = "Shell cannot change component state";
+
     // `pm list packages -d` lists only disabled packages, so an empty result is
     // ambiguous (enabled or uninstalled). The sentinels make the negative case
     // explicit and keep the pipeline's exit code at 0.
@@ -163,6 +166,21 @@ public final class TrafficMonitorPolicy {
         if (cut < 0) return STATE_UNKNOWN;
         String probe = output.substring(cut + PROBE_DELIMITER.length());
         return probeState(probe);
+    }
+
+    /**
+     * True when the mutation half of {@link #applyThenProbeCommand(boolean)} was
+     * refused because the firmware blocks the shell user from changing package
+     * state. Only output before the probe delimiter is inspected, so the probe
+     * result cannot satisfy this check. The package state still has to be read
+     * with {@link #stateAfterApply(String)}: the probe tail is unchanged by the
+     * refusal and reports the state the package kept.
+     */
+    public static boolean isChangeBlocked(String output) {
+        if (output == null) return false;
+        int cut = output.lastIndexOf(PROBE_DELIMITER);
+        String mutation = cut < 0 ? output : output.substring(0, cut);
+        return mutation.contains(SHELL_CHANGE_BLOCKED);
     }
 
     // ==================== Persisted preference ====================

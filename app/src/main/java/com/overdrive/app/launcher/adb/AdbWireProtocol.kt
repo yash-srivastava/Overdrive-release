@@ -1,5 +1,6 @@
 package com.overdrive.app.launcher.adb
 
+import java.io.ByteArrayOutputStream
 import java.io.EOFException
 import java.io.InputStream
 import java.io.OutputStream
@@ -63,24 +64,32 @@ object AdbWireProtocol {
         output.flush()
     }
 
+    /**
+     * Opens `tcpip:5555` or one `shell:` command and collects its bytes until CLSE, or until
+     * [endsStream] accepts the last [TAIL_BYTES] read (a shell's exit line), then closes the stream.
+     */
     fun openService(
         input: InputStream,
         output: OutputStream,
         destination: String,
         negotiatedVersion: Int,
-        maxPackets: Int = 500,
+        maxPackets: Int = MAX_SERVICE_PACKETS,
         maxStreamBytes: Int = MAX_STREAM_BYTES,
         beforeIo: () -> Unit = {},
         onOpenDispatching: () -> Unit = {},
+        endsStream: (ByteArray) -> Boolean = { false },
     ): StreamResult {
-        require(destination == "tcpip:5555") { "Unexpected recovery service destination" }
+        require(destination == "tcpip:5555" || destination.startsWith("shell:")) {
+            "Unexpected service destination"
+        }
         val localId = 1
         beforeIo()
         // Mark before the write because a write failure can follow partial transmission.
         onOpenDispatching()
         writePacket(output, Packet(OPEN, localId, 0, (destination + "\u0000").toByteArray()))
         var remoteId = 0
-        val collected = ArrayList<Byte>()
+        val collected = ByteArrayOutputStream()
+        var tail = ByteArray(0)
         repeat(maxPackets) {
             val packet = try {
                 beforeIo()
@@ -100,12 +109,17 @@ object AdbWireProtocol {
                     require(packet.arg1 == localId && packet.arg0 == remoteId && remoteId != 0) {
                         "Uncorrelated ADB WRTE"
                     }
-                    if (collected.size + packet.payload.size > maxStreamBytes) {
+                    if (collected.size() + packet.payload.size > maxStreamBytes) {
                         return StreamResult.Incomplete(collected.toByteArray(), "stream_limit")
                     }
-                    packet.payload.forEach { collected.add(it) }
+                    collected.write(packet.payload)
                     beforeIo()
                     writePacket(output, Packet(OKAY, localId, remoteId, ByteArray(0)))
+                    tail = (tail + packet.payload).let { it.copyOfRange(maxOf(0, it.size - TAIL_BYTES), it.size) }
+                    if (endsStream(tail)) {
+                        writePacket(output, Packet(CLSE, localId, remoteId, ByteArray(0)))
+                        return StreamResult.Complete(collected.toByteArray())
+                    }
                 }
                 CLSE -> {
                     require(packet.arg1 == localId && packet.arg0 == remoteId && remoteId != 0) {
@@ -121,7 +135,9 @@ object AdbWireProtocol {
         return StreamResult.Incomplete(collected.toByteArray(), "packet_limit")
     }
 
-    private const val MAX_STREAM_BYTES = 1_048_576
+    internal const val MAX_SERVICE_PACKETS = 500
+    internal const val MAX_STREAM_BYTES = 1_048_576
+    private const val TAIL_BYTES = 64
 
     fun checksum(payload: ByteArray): Int = payload.fold(0) { sum, byte -> sum + (byte.toInt() and 0xff) }
 

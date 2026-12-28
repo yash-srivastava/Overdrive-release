@@ -10,6 +10,24 @@ import org.junit.Test;
 public class CloudCapabilitiesTest {
 
     @Test
+    public void powerOffIsAdvertisedOnlyByFunctionOneThousandAndThirtyOne() throws Exception {
+        JSONObject withPowerOff = new JSONObject().put("cfFixedList", new JSONArray()
+                .put(new JSONObject().put("functionNo", "1031"))
+                .put(new JSONObject().put("functionNo", "1005")));
+        assertTrue(CloudCapabilities.fromResponses("VIN", withPowerOff, null, 1L)
+                .supports(CloudCapabilities.Feature.POWER_OFF));
+
+        JSONObject withoutPowerOff = new JSONObject().put("cfFixedList", new JSONArray()
+                .put(new JSONObject().put("functionNo", "1005"))
+                .put(new JSONObject().put("functionNo", "1001")));
+        assertFalse(CloudCapabilities.fromResponses("VIN", withoutPowerOff, null, 1L)
+                .supports(CloudCapabilities.Feature.POWER_OFF));
+        // The China host's fixed core list does not advertise it.
+        assertFalse(CloudCapabilities.chinaCoreFunctions("VIN", 1L)
+                .supports(CloudCapabilities.Feature.POWER_OFF));
+    }
+
+    @Test
     public void flattensNestedFunctionNumbersAndHonorsWindowLearnInfo() throws Exception {
         JSONArray nestedFunctions = new JSONArray()
                 .put(new JSONObject().put("functionNo", "1012"));

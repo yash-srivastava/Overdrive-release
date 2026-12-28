@@ -25,11 +25,19 @@ import com.overdrive.app.logging.DaemonLogger;
 public final class DynamicsEvent {
     private static final DaemonLogger logger = DaemonLogger.getInstance("Automations");
     static final long POLL_MS = 250L;
+    /**
+     * Wanted by a Home tile alone, once a second (a tile shows no more), unless it shows hard braking or acceleration,
+     * whose episodes need the fast speed samples.
+     */
+    static final long HOME_POLL_MS = 1_000L;
     private static final ConditionalPoller poller = new ConditionalPoller(
             "dynamics",
             POLL_MS,
             DynamicsEvent::referenced,
-            DynamicsEvent::poll);
+            DynamicsEvent::poll,
+            true,
+            () -> com.overdrive.app.automation.HomeSignals.shown(BydEvent.HARD_BRAKE)
+                    || com.overdrive.app.automation.HomeSignals.shown(BydEvent.HARD_ACCEL) ? POLL_MS : HOME_POLL_MS);
 
     // Hard braking / acceleration episodes from the speed. The poll's own worker thread only.
     private static final HardMotionDetector hardMotion = new HardMotionDetector();
@@ -56,6 +64,11 @@ public final class DynamicsEvent {
 
     static boolean isScheduledForTest() {
         return poller.isScheduledForTest();
+    }
+
+    /** The pace it runs at now, ms; 0 while it doesn't run. */
+    static long periodForTest() {
+        return poller.scheduledPeriodForTest();
     }
 
     /**

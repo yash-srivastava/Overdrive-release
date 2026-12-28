@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Car value and Car control tiles: their kind names and the words their faces say. -->
+<resources>
+    <string name="glass_card_car_value">Car value</string>
+    <string name="glass_card_car_control">Car control</string>
+    <string name="ct_hold_to_confirm">Hold to confirm</string>
+    <string name="ct_locked">Locked by a mode</string>
+    <string name="ct_needs_newer">Needs a newer OverDrive</string>
+    <string name="ct_not_known">Not known yet</string>
+    <string name="ct_at_limit">At its limit</string>
+    <string name="ct_tap_to">Tap to %1$s</string>
+</resources>

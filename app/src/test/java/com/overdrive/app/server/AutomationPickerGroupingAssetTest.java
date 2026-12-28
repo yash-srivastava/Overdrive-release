@@ -25,7 +25,7 @@ public class AutomationPickerGroupingAssetTest {
                 "app/src/main/assets/web/local/key-mapping.html");
 
         assertTrue(automations.contains(
-                "const items = buckets.get(cat).slice().sort"));
+                "items: buckets.get(cat).slice().sort"));
         assertTrue(automations.contains("this._collator().compare("));
         assertTrue(keyMapping.contains(
                 "var items = buckets[cats[i]].slice().sort"));
@@ -33,8 +33,8 @@ public class AutomationPickerGroupingAssetTest {
         assertTrue(keyMapping.contains("BYD.i18n.onChange(refreshLocale)"));
         assertTrue(keyMapping.contains(
                 "action.textContent = describeAction(b.action) || b.label || '';"));
-        assertTrue(automationsPage.contains("automations.js?v=av82"));
-        assertTrue(keyMappingPage.contains("key-mapping.js?v=50"));
+        assertTrue(automationsPage.contains("automations.js?v=av86"));
+        assertTrue(keyMappingPage.contains("key-mapping.js?v=52"));
         // Saved bindings show the live picker name, not the one stored when they were saved.
         assertTrue(keyMapping.contains("automationNames[a.id] || a.name || a.id"));
         assertTrue(keyMapping.contains("fetch('/api/automations/picker', { cache: 'no-store' })"));
@@ -55,8 +55,8 @@ public class AutomationPickerGroupingAssetTest {
                 "'automation.operating_mode_help_on_only'"));
         assertTrue(automations.contains(
                 "'automation.operating_mode_help_on_and_off'"));
-        assertTrue(english.contains("entire OverDrive daemon stack"));
-        assertTrue(english.contains("all OverDrive daemons shut down"));
+        assertTrue(english.contains("everything OverDrive runs in the background"));
+        assertTrue(english.contains("OverDrive shuts down completely"));
         assertTrue(english.contains("uses more parked battery"));
     }
 
