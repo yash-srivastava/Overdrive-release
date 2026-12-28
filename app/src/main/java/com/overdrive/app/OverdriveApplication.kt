@@ -158,6 +158,8 @@ class OverdriveApplication : Application() {
             com.overdrive.app.navmap.RouteSignal.start()
             // BYD's switch-off force-stop took the cluster keyboard's service out of the enabled list.
             com.overdrive.app.services.ClusterTextInputAccess.relistAfterStart(this)
+            // A killed process may have left a turn on the windshield HUD.
+            com.overdrive.app.navmap.cluster.WindshieldHudReceiver.restoreAfterRestart(this)
             com.overdrive.app.AppStartHook.onMainProcess(this)
         }
     }

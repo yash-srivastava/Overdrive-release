@@ -17,6 +17,7 @@ public final class ClusterGuidanceApiHandler {
             JSONObject input = new JSONObject(body), updates = new JSONObject();
             if (input.has("enabled")) updates.put("clusterGuidanceEnabled", input.getBoolean("enabled"));
             if (input.has("di5StripEnabled")) updates.put("clusterGuidanceDi5StripEnabled", input.getBoolean("di5StripEnabled"));
+            if (input.has("di5HudEnabled")) updates.put("clusterGuidanceDi5HudEnabled", input.getBoolean("di5HudEnabled"));
             if (updates.length() == 0) { HttpResponse.sendError(out, 400, "missing guidance setting"); return true; }
             if (!UnifiedConfigManager.updateSection("projection", updates)) {
                 HttpResponse.sendError(out, 503, "guidance setting could not be saved"); return true;
@@ -44,7 +45,7 @@ public final class ClusterGuidanceApiHandler {
                             input.getInt("maneuverType"), input.getInt("distanceMeters"),
                             input.optString("roadName", ""), input.optInt("remainingDistanceMeters", -1),
                             input.optInt("remainingTimeSeconds", -1), input.optInt("roundaboutExit", 0),
-                            input.optInt("canIconOverride", 0));
+                            input.optInt("canIconOverride", 0), input.optInt("hudIconOverride", 0));
                     accepted = ClusterGuidanceDaemon.submit(frame, sequence);
                     // Custom Layouts draws the turn itself, whether or not the vendor cluster takes it.
                     CustomLayoutsFeed.onGuidance(frame, sequence, input);
