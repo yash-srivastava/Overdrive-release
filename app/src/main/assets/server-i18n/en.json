@@ -503,6 +503,7 @@
     "storage_stuck_body_sd": "The SD card has stopped responding and won't recover until the head unit restarts. Until then, new recordings and trips meant for it are saved to internal storage.",
     "storage_stuck_title_sd_auto": "SD card stopped responding",
     "storage_stuck_body_sd_auto": "OverDrive restarts the head unit once the car has been switched off for ten minutes, to bring the SD card back. Until then, new recordings and trips meant for it are saved to internal storage.",
+    "storage_stuck_body_sd_drive": "OverDrive brings it back by itself after you park and switch the car off. Until then, new recordings and trips meant for it are saved to internal storage.",
     "storage_restart_title_sd": "Restarting the head unit for the SD card",
     "storage_restart_body_sd": "The SD card stopped responding, and only a restart brings it back. The car stays off. Sentry and remote access are back in about two minutes.",
     "safekeep_needs_auth": "SafeKeep: sign-in to {0} expired. Open SafeKeep on the car to reconnect — clips stay queued until then.",
