@@ -81,6 +81,7 @@ Enable your preferred tunnel (Zrok, Cloudflared or Tailscale).
 - **DiLink 5 walk-away after switch-off** — If the car restarts Bluetooth, a recently nearby phone can still qualify for locking when it reconnects farther away.
 - **Bluetooth departure confirmation** can require repeated weak phone signals before a disconnect counts toward locking. Available on all cars that report connected phone signal strength. Enable it in Remote Access after calibrating Near and Away.
   On DiLink 5, a brief signal rebound can still count after repeated weak readings. A strong return cancels this evidence.
+  With automatic locking and departure confirmation enabled on DiLink 5, a phone moving out of Near can start a Bluetooth LE scan for up to 45 seconds. A weakening signal from that phone can help confirm a disconnect just short of Away.
 - **Manual Wi-Fi connection** — With Wi-Fi on, join an existing saved network visible in cached Wi-Fi scan results from the WebUI dashboard (except in DiLink 5 mode). The network stays saved and can auto-join; switching can interrupt remote access and, on some firmware, BYD cloud services.
 - **Tyre telemetry** — Dashboard shows each wheel's pressure in the selected unit and temperature in °C when available.
 - **Climate preconditioning presets** — Create named dashboard Quick Controls for a target cabin temperature, airflow direction, fan speed and run time, with optional driver and passenger seat heating. Edit saved climate presets in Key Mapping without deleting the dashboard button.

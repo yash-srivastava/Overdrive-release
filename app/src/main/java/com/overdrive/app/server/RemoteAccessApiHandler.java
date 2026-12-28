@@ -305,6 +305,7 @@ public final class RemoteAccessApiHandler {
         final ProximityEvaluator evaluator;
         final com.overdrive.app.remoteaccess.DiLink5SwitchOffVisit switchOffVisit =
                 new com.overdrive.app.remoteaccess.DiLink5SwitchOffVisit();
+        final com.overdrive.app.remoteaccess.WalkTrace walk = new com.overdrive.app.remoteaccess.WalkTrace();
         final ArrayDeque<long[]> calibration = new ArrayDeque<>();
         JSONObject signal;
         String sourceInstance = "";
@@ -868,6 +869,8 @@ public final class RemoteAccessApiHandler {
             AUTOMATION_MOTION = motion;
             updateProximityAutomationLocked(now);
             logPhoneDiagnostic(phone, sample, evaluated, eligible, power, now);
+            if (nativeProof && requireAwayBeforeDisconnect)
+                logWalk(phone, sample, evaluated, healthyNativeProof ? connected : null, raw, power, observed);
             changed();
         }
         publishProximityAutomation();
@@ -2298,6 +2301,23 @@ public final class RemoteAccessApiHandler {
                 + " mode=" + com.overdrive.app.camera.dilink5.DiLink5Platform.currentActiveMode()
                 + " sdk=" + android.os.Build.VERSION.SDK_INT + " " + diagnostic
                 + parkedLink + reconnectErrorSuffix(reconnect));
+    }
+
+    /** One line per parked disconnect: what was read before it, how the scan went and what was decided. */
+    private static void logWalk(PhoneState phone, JSONObject sample, ProximityEvaluator.Snapshot evaluated,
+                                Boolean link, Integer raw, int power, long observed) {
+        String readings = phone.walk.note(observed, link, raw, power);
+        if (readings == null) return;
+        int index = 1;
+        for (PhoneState value : PHONES.values()) {
+            if (value == phone) break;
+            index++;
+        }
+        String scan = sample.optString("departureScan");
+        com.overdrive.app.daemon.CameraDaemon.log("Proximity: phone=" + index + " walk decision="
+                + diagnosticCode(evaluated.reason) + " nearThreshold=" + phone.profile.optInt("nearThreshold", -12)
+                + " awayThreshold=" + phone.profile.optInt("awayThreshold", -24)
+                + " scan=" + (scan.matches("[a-z0-9_,-]{1,64}") ? scan : "none") + " readings=" + readings);
     }
 
     /** Which link holds the parked phone and whether its calls are off; only where phones are linked without hands-free. */
