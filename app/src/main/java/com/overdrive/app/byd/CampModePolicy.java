@@ -281,6 +281,11 @@ public final class CampModePolicy {
             return Parked.UNKNOWN;
         }
 
+        /** True during a hidden Service Mode visit: camp mode then changes nothing on the car. */
+        default boolean serviceVisit() {
+            return false;
+        }
+
         /** Socket and both sources: tells the owner the battery fell below the floor. */
         default void alertBatteryFloor(int floorPercent, int socPercent) {
         }
@@ -724,6 +729,7 @@ public final class CampModePolicy {
     private Source passSource = Source.V2L;
     private Acc passAcc = Acc.UNKNOWN;
     private boolean passV2lBusy;
+    private boolean passVisit;
 
     /** A fresh policy with nothing saved. */
     public CampModePolicy() {
@@ -905,6 +911,7 @@ public final class CampModePolicy {
             }
             passAcc = Acc.UNKNOWN;
             passV2lBusy = false;
+            passVisit = false;
             pass(port);
             next = nextPass(port.now());
         } finally {
@@ -922,12 +929,13 @@ public final class CampModePolicy {
      * running or changing, or something is still to put back with the car on. With the car not
      * on and V2L not running the passes thin out, even with something still to put back: the car
      * coming on runs a pass at once and puts it all back. A car on source waits for Park every
-     * {@link #LOOP_MS} with the car on, and every {@link #IDLE_LOOP_MS} with it off. The V2L
+     * {@link #LOOP_MS} with the car on, and every {@link #IDLE_LOOP_MS} otherwise. The V2L
      * source runs every {@link #LOOP_MS} for {@link #IDLE_AFTER_MS} after the last wake, then
      * every {@link #IDLE_LOOP_MS}, and after {@link #LONG_IDLE_AFTER_MS} every
      * {@link #LONG_IDLE_LOOP_MS}; with the car on and nothing to put back its pass reads nothing
      * from the car, and the car switching off runs one at once, so {@link #IDLE_LOOP_MS} is only
-     * a backstop. {@link #NO_PASS} with camp mode off, and with the 12 V battery low.
+     * a backstop. {@link #NO_PASS} with camp mode off, with the 12 V battery low, and during a
+     * hidden visit once everything is back: its end wakes camp mode.
      */
     private long nextPass(long now) {
         boolean quiet = passAcc != Acc.ON && !passV2lBusy;
@@ -936,8 +944,9 @@ public final class CampModePolicy {
             return LOOP_MS;
         }
         if (!passEnabled) return NO_PASS;
-        // A car on source waits for Park with the car on; off, the car coming on runs a pass.
-        if (passSource.carOn()) return passAcc == Acc.OFF ? IDLE_LOOP_MS : LOOP_MS;
+        if (passVisit) return state.saved.isEmpty() ? NO_PASS : IDLE_LOOP_MS;
+        // A car on source waits for Park with the car on; otherwise the car coming on runs a pass.
+        if (passSource.carOn()) return passAcc == Acc.ON ? LOOP_MS : IDLE_LOOP_MS;
         if (state.auxLow) return NO_PASS;
         if (passAcc == Acc.ON) {
             state.idleSince = 0L;
@@ -966,6 +975,17 @@ public final class CampModePolicy {
             return;
         }
         LazyLights lights = new LazyLights(port);
+        if (port.serviceVisit()) {
+            passVisit = true;
+            Acc acc = port.acc();
+            passAcc = acc;
+            if (!state.saved.isEmpty()) {
+                port.log("camp: a service visit is on, putting back " + savedKeys(state));
+            }
+            restoreAll(port, lights, acc, false);
+            disengage(port, "a service visit is on");
+            return;
+        }
         if (!state.saved.isEmpty() && state.source.carOn() != settings.source.carOn()) {
             port.log("camp: power source is now " + settings.source.key + ", putting back "
                     + savedKeys(state));

@@ -101,6 +101,8 @@ public final class CampMode {
         if (started || dataCollector == null || isAppProcess()) return;
         collector = dataCollector;
         started = true;
+        com.overdrive.app.config.ServiceVisit.addListener(
+                hidden -> wake("a service visit " + (hidden ? "started" : "ended")));
         CampModePolicy loaded = policy();
         boolean carryOn = loaded.active() || !loaded.applied().isEmpty();
         if (!carryOn && !settings().enabled) return;
@@ -854,6 +856,11 @@ public final class CampMode {
                 logger.debug("camp mode: Park unreadable: " + t.getMessage());
                 return CampModePolicy.Parked.UNKNOWN;
             }
+        }
+
+        /** A hidden Service Mode visit is on. */
+        public boolean serviceVisit() {
+            return com.overdrive.app.config.ServiceVisit.isHidden();
         }
 
         /** One push to the owner: the battery is below the camp floor. */

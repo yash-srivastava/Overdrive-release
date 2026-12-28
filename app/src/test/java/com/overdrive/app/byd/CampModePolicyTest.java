@@ -796,6 +796,72 @@ public class CampModePolicyTest {
     }
 
     @Test
+    public void aHiddenServiceVisitPutsEverythingBackAndLeavesTheCarAlone() {
+        car.settings = settings(true);
+        running(5 * 60 * MIN);
+        policy.tick(car);
+        assertTrue(policy.active());
+
+        car.serviceVisit = true;
+        car.acc = Acc.ON;
+        car.commands.clear();
+        policy.tick(car);
+        assertTrue(car.commands.contains("headlights 2"));
+        assertTrue(car.commands.contains("drl on"));
+        assertFalse(policy.active());
+        assertEquals("V2L keeps running", 0, car.stops);
+        assertTrue("camp mode stays switched on", car.settings.enabled);
+
+        // its timer is nearly out, and later the car is off with V2L stopped
+        policy.tick(car);
+        car.commands.clear();
+        car.remaining = MIN;
+        car.acc = Acc.OFF;
+        policy.tick(car);
+        car.state = CampModePolicy.V2L_OFF;
+        policy.tick(car);
+        assertEquals(List.of(), car.commands);
+        assertEquals(0, car.stops + car.starts);
+        assertEquals("the end of the visit wakes it", CampModePolicy.NO_PASS,
+                policy.nextPassMs());
+
+        car.serviceVisit = false;
+        running(5 * 60 * MIN);
+        policy.noteWake();
+        policy.tick(car);
+        assertTrue(policy.active());
+        assertTrue(car.commands.contains("drl off"));
+    }
+
+    @Test
+    public void aHiddenServiceVisitStopsNothingAndStartsNothingInPark() {
+        car.settings = both(true);
+        car.acc = Acc.ON;
+        car.parked = Parked.YES;
+        car.serviceVisit = true;
+        policy.tick(car);
+        assertEquals(List.of(), car.commands);
+        assertEquals(0, car.starts);
+        assertFalse(policy.active());
+
+        car.serviceVisit = false;
+        policy.tick(car);
+        assertEquals(1, car.starts);
+        assertTrue(policy.active());
+    }
+
+    @Test
+    public void aCarOnSourceIsLookedAtLessOftenWhileTheIgnitionIsUnknown() {
+        car.settings = socket(true);
+        car.acc = Acc.UNKNOWN;
+        policy.tick(car);
+        assertEquals(CampModePolicy.IDLE_LOOP_MS, policy.nextPassMs());
+        car.acc = Acc.ON;
+        policy.tick(car);
+        assertEquals(CampModePolicy.LOOP_MS, policy.nextPassMs());
+    }
+
+    @Test
     public void theParkWatchWaitsLongerBetweenPassesWhileParkStaysUnconfirmed() {
         long check = 2_000L;
         assertEquals("the first pass runs at once", 0L, CampModePolicy.parkWatchWaitMs(0, check));
@@ -1375,6 +1441,7 @@ public class CampModePolicyTest {
         Runnable onSleep;
         long headlightsBackAt;
         Parked parked = Parked.UNKNOWN;
+        boolean serviceVisit;
         final List<String> alerts = new ArrayList<>();
         boolean startWorks = true;
         boolean disarmWorks = true;
@@ -1417,6 +1484,8 @@ public class CampModePolicyTest {
         }
 
         public Parked parked() { return parked; }
+
+        public boolean serviceVisit() { return serviceVisit; }
 
         public void alertBatteryFloor(int floorPercent, int socPercent) {
             alerts.add(floorPercent + "/" + socPercent);

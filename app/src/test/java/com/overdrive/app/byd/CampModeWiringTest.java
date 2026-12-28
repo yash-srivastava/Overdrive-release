@@ -94,6 +94,19 @@ public class CampModeWiringTest {
                 soc.contains("cachedCar"));
     }
 
+    @Test
+    public void aHiddenServiceVisitIsReadEachPassAndWakesTheLoopWhenItStartsAndEnds() throws Exception {
+        String engine = read(ENGINE);
+        String start = method(engine, "public static synchronized void start(",
+                "public static void onAccEdge(");
+
+        int listens = start.indexOf("ServiceVisit.addListener(");
+        assertTrue(listens > 0);
+        assertTrue("also while camp mode is off, as it can be switched on later",
+                listens < start.indexOf("if (!carryOn && !settings().enabled) return;"));
+        assertTrue(engine.contains("return com.overdrive.app.config.ServiceVisit.isHidden();"));
+    }
+
     private static String method(String source, String from, String to) {
         int start = source.indexOf(from);
         int end = source.indexOf(to, start);
