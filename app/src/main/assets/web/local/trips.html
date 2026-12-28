@@ -2051,7 +2051,10 @@
             .trip-inline-ctl:not(.trip-rate-ctl) > .trip-num-input { flex: 1 1 auto; width: auto; }
             .trip-inline-ctl:not(.trip-rate-ctl) > .btn-group { flex: 0 0 auto; width: auto; }
             /* The fill form has more fields than fit on one row. */
-            .trip-inline-ctl.trip-fill-ctl { flex-wrap: wrap; }
+            .trip-inline-ctl.trip-fill-ctl { flex-wrap: wrap; margin-left: -8px; }
+            .trip-inline-ctl.trip-fill-ctl > * { margin-left: 8px; }
+            [dir="rtl"] .trip-inline-ctl.trip-fill-ctl { margin-left: 0; margin-right: -8px; }
+            [dir="rtl"] .trip-inline-ctl.trip-fill-ctl > * { margin-left: 0; margin-right: 8px; }
         }
     </style>
 </head>
