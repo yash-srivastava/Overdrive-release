@@ -177,6 +177,8 @@ public class BydDataCollector {
     private volatile long pm25DualChannelAt;
     /** Whether this init's first PM2.5 answer was logged (one line per init, for car checks). */
     private volatile boolean pm25FirstReadLogged;
+    /** Says in the log when the cabin's reading jumps, and what the climate did (guarded by itself). */
+    private final Pm25Jumps pm25Jumps = new Pm25Jumps();
     private Object lightDevice;
     private Object wiperDevice;
     private Object adasDevice;
@@ -15169,9 +15171,49 @@ public class BydDataCollector {
                         + " -> " + pm25Shown(inside) + ", outside " + (pm.length > 1 ? pm[1] : "none")
                         + " -> " + pm25Shown(outside) + "; dual channel " + describeFeatureState(dual));
             }
+            String jump = pm25Jump(inside, outside, now);
+            if (jump != null) logger.info(jump);
         } catch (Exception e) {
             logger.debug("collectPm25 error: " + e.getMessage());
         }
+    }
+
+    /** The line for the log when the cabin's reading jumped with this one or is back, else null. */
+    String pm25Jump(int inside, int outside, long now) {
+        synchronized (pm25Jumps) {
+            return pm25Jumps.onRead(inside, outside, now, climateForLog(snapshot.get()), this::purifyForLog);
+        }
+    }
+
+    /** The front climate as last polled, for a log line. */
+    private static String climateForLog(BydVehicleData d) {
+        if (d == null) return "unknown";
+        if (d.acStartState == 0) return "off";
+        return (d.acStartState == 1 ? "on" : "unknown") + ", fan " + logNumber(d.acFanLevel) + ", air "
+                + (d.acCycleMode == 1 ? "recirculated" : d.acCycleMode == 0 ? "from outside" : "unknown")
+                + ", outlets " + logNumber(d.acWindMode) + ", set " + logNumber(d.acSetpointDriver) + "/" + logNumber(d.acSetpointPassenger);
+    }
+
+    /**
+     * What has to do with the cabin's air, asked for a log line (raw BYD values): Automatic purification 1 on 2 off, a
+     * purification running 1 begun 2 ended 3 stopped, its reason 1 a command 2 the car itself; the sensor online 1,
+     * measuring 1, its ion generator 1 on 2 off; and what OverDrive sent to the car before.
+     */
+    private String purifyForLog() {
+        return "auto purify " + logNumber(readAcGetterNow("getAutoCleanAirState", null))
+                + ", purifying " + logNumber(readAcGetterNow("getQuickCleanAirState", null))
+                + " because " + logNumber(readAcGetterNow("getQuickCleanTip", null))
+                + ", compressor " + logNumber(readAcGetterNow("getAcCompressorMode", null))
+                + ", manual " + logNumber(readAcGetterNow("getAcControlMode", null))
+                + ", sensor " + BydDeviceHelper.callGetter(pm25Device, "getPM2p5OnlineState")
+                + "/" + BydDeviceHelper.callGetter(pm25Device, "getPM2p5DualChannelDetectState")
+                + "/" + BydDeviceHelper.callGetter(pm25Device, "getPM2p5AnionState")
+                + ", engine " + BydDeviceHelper.callGetter(engineDevice, "getEngineSpeed") + " rpm"
+                + "; sent to the car: " + CarWrites.SENT.since(10L * 60_000L, CarWrites.clock());
+    }
+
+    private static String logNumber(int v) {
+        return v == BydVehicleData.UNAVAILABLE ? "?" : String.valueOf(v);
     }
 
     private static String pm25Shown(int slot) {
