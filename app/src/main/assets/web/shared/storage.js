@@ -261,6 +261,7 @@ BYD.storagePage = {
             btn.classList.toggle('has-changes', dirty);
             // The new interface shows the bar only then.
             if (btn.parentNode && btn.parentNode.classList) btn.parentNode.classList.toggle('has-changes', dirty);
+            if (document.body) document.body.classList.toggle('st-unsaved', dirty);
         }
         const markers = {
             storageUnsaved: 'surveillance',
@@ -384,7 +385,7 @@ BYD.storagePage = {
 
     _applySettingsPayload(data, version) {
         if (!data || !data.success) {
-            this._settingsError = (data && data.error) || '';
+            this._settingsError = (data && data.code !== 'car_unreachable' && data.error) || '';
             return false;
         }
         for (const section of ['surveillance', 'recordings']) {
@@ -908,7 +909,7 @@ BYD.storagePage = {
             };
         }
         // Without that power, a parked Sentry saves in the car whatever is chosen.
-        const sentry = p.blocked && this._sentryParks ? 'INTERNAL' : p.surv;
+        const sentry = p.blocked && this._sentryParks ? 'INTERNAL' : (p.blocked && p.choice ? p.rec : p.surv);
         if (p.rec !== sentry) {
             return { title: t('two_places'), text: t('two_places_text', { sentry: this._simplePlaceText('name', sentry), recordings: this._simplePlaceText('name', p.rec) }) };
         }
@@ -1075,8 +1076,12 @@ BYD.storagePage = {
         this.renderSimple();
         try {
             if (!await this.loadStorageSettings()) throw new Error(this._tr('storage.simple_not_checked'));
+            const facts = this._simpleFacts();
             const body = await plan();
             if (!body) return;
+            // The question may have stood for a while: the answer counts only for what it was about.
+            if (!await this.loadStorageSettings()) throw new Error(this._tr('storage.simple_not_checked'));
+            if (this._simpleFacts() !== facts) throw new Error(this._tr('storage.simple_pick_again'));
             await this._enqueueWrite(async () => {
                 this._applying = true;
                 this._applyVersion++;
@@ -1098,6 +1103,16 @@ BYD.storagePage = {
             if (this._cdrVisible()) this.loadCdrConfig();
             setTimeout(() => this.loadStorageStats(), 1000);
         }
+    },
+
+    /** What a question is about: the places and limits, and the storage in the slot. */
+    _simpleFacts() {
+        const s = this.saved;
+        return JSON.stringify([s.recordingsStorageType, s.surveillanceStorageType, s.recordingsLimitMb, s.surveillanceLimitMb]
+            .concat(...['INTERNAL', 'SD_CARD', 'USB'].map(type => {
+                const at = this._simpleVolume(type);
+                return [at.there, at.total, this._maxFor(type)];
+            })));
     },
 
     _adoptSaved(data) {
@@ -1298,8 +1313,29 @@ BYD.storagePage = {
 
     // ==================== Apply ====================
 
-    applySettings() {
+    async applySettings() {
+        if (this._simpleOn() && this._lowersLimit()) {
+            const ok = await this._simpleAsk(this._tr('storage.simple_less_title'),
+                [this._tr('storage.simple_less_apply')], this._tr('storage.simple_less_ok'), true);
+            if (!ok) {
+                // The card with the edit may be hidden by now, and then nothing else could undo it.
+                if (document.documentElement.getAttribute('data-od-ui') === 'simple') {
+                    ['surveillance', 'recordings', 'trips'].forEach(section => this._revert(section));
+                    this.renderAll();
+                }
+                return;
+            }
+        }
         return this._enqueueWrite(() => this._applyNow());
+    },
+
+    /** A staged limit is lower than what the car has (0 = No Limit). */
+    _lowersLimit() {
+        const cap = mb => (mb === 0 ? Infinity : mb);
+        return ['surveillance', 'recordings', 'trips'].some(section => {
+            const key = this._fields[section][1];
+            return this._isDirty(section) && cap(this.config[key]) < cap(this.saved[key]);
+        });
     },
 
     async _applyNow() {

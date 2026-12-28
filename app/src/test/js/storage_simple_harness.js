@@ -239,6 +239,23 @@ async function main() {
     assert.strictEqual(t.els.stMapSizeRec.textContent, t.p.formatSize(14 * G));
     await t.p.simpleCam(true);
     same([t.posts, t.asked.length, t.els.stSimpleCamOn.checked], [[], 1, false]);
+    // The card is swapped, or another browser changes a limit, while the question stands: the answer no longer counts.
+    for (const change of [c => { c.sd = 31.9 * G; }, c => { c.recMb = 50000; }]) {
+        t = await open({ rec: 'INTERNAL', surv: 'INTERNAL' });
+        const now = t;
+        Object.defineProperty(t.o, 'answer', { get() { change(now.c); return true; } });
+        await t.p.simplePlace('SD_CARD');
+        same([t.posts, t.asked.length, t.toasts], [[], 1, ['pick_again']]);
+    }
+
+    // A lower limit from the advanced cards, which may be hidden by now: Apply asks too, and No undoes it there.
+    for (const [opts, posts, asked] of [[{ answer: false }, [], 1], [{ answer: true }, [5000], 1], [{ classic: true }, [5000], 0]]) {
+        t = await open({}, opts);
+        t.p.updateRecLimit('5000');
+        await t.p.applySettings();
+        same([t.posts.map(b => b.recordingsLimitMb), t.asked.length, t.p._anyDirty()], [posts, asked, false]);
+    }
+
     console.log('storage_simple_harness: sizes, places, questions and refusals passed');
 }
 main().catch(e => { console.error(e); process.exit(1); });

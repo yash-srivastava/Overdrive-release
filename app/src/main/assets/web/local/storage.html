@@ -100,7 +100,7 @@
         .st-c4 { background: var(--on-surface-variant); }
         html[data-od-ui] .st-page .footer-bar:not(.has-changes) { display: none; }
         html:not([data-od-ui]) #sdRestartCard { margin-top: var(--card-gap); } /* the group title hidden before it breaks .card + .card */
-        html[data-od-ui="simple"][data-android-embed="1"] .st-page .page-body { padding-bottom: 12px !important; }
+        html[data-od-ui="simple"][data-android-embed="1"] .st-page:not(.st-unsaved) .page-body { padding-bottom: 12px !important; }
         @media (max-width: 768px) {
             .st-seg { flex-wrap: wrap; }
             .st-seg > .rec-row-text { flex-basis: 60%; }
@@ -170,7 +170,7 @@
                     <section class="card rec-dash" id="stSimpleDash">
                         <div class="rec-row rec-main">
                             <span class="rec-chip" aria-hidden="true"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2h8l4 4v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z"/><path d="M8 6v3M11 6v3M14 7v2"/></svg></span>
-                            <span class="rec-row-text" role="status"><span class="setting-name" id="stSimpleTitle" data-i18n="storage.simple_checking">Checking storage…</span><span class="rec-state" id="stSimpleText"></span></span>
+                            <span class="rec-row-text" role="status"><span class="setting-name" id="stSimpleTitle">Checking storage…</span><span class="rec-state" id="stSimpleText"></span></span>
                         </div>
                         <div class="st-map" id="stSimpleMap" hidden>
                             <div class="st-map-bar" aria-hidden="true"><i id="stMapSentry" class="st-c1"></i><i id="stMapRec" class="st-c2"></i><i id="stMapCam" class="st-c3"></i><i id="stMapOther" class="st-c4"></i></div>
