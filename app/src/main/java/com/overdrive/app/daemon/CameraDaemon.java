@@ -7590,18 +7590,21 @@ public class CameraDaemon {
         requestAccTransitionReconciliation(true);
     }
 
-    /** Push and Telegram deliver a notice in the background; the shutdown waits this long for them. */
-    private static final long LATCHED_PARK_NOTICE_MS = 4_000L;
+    private static final long PARK_LATCH_WAIT_MS = 20_000L;
 
-    /** A battery cutoff has ended this park: shut down as "Vehicle ON only" does, once its notice is out. */
-    public static void endLatchedPark() {
+    /**
+     * A 12 V notice came in. When AccSentryDaemon ends the park over it, the latch follows a few seconds later: then shut
+     * down as "Vehicle ON only" does. The older low-battery stop latches nothing and only pauses Sentry.
+     */
+    public static void endParkOnceLatched() {
         Thread end = new Thread(() -> {
-            try {
-                Thread.sleep(LATCHED_PARK_NOTICE_MS);
-            } catch (InterruptedException e) {
+            long until = android.os.SystemClock.elapsedRealtime() + PARK_LATCH_WAIT_MS;
+            while (android.os.SystemClock.elapsedRealtime() < until) {
+                android.os.SystemClock.sleep(500L);
+                if (!com.overdrive.app.ui.model.ParkedShutdown.isSocCutoffLatched()) continue;
+                reconcileOperatingModeForCurrentAccState();
                 return;
             }
-            reconcileOperatingModeForCurrentAccState();
         }, "LatchedParkEnd");
         end.setDaemon(true);
         end.start();

@@ -891,10 +891,8 @@ public class SurveillanceIpcServer implements Runnable {
                                         com.overdrive.app.notifications.NotificationEvent.Severity.WARN,
                                         title, body, "power-" + kind,
                                         "/surveillance.html", data));
-                        // Not for the older low-battery stop, which latches nothing and only pauses Sentry.
-                        if (com.overdrive.app.power.PowerNotice.KIND_LOW_12V_STOP.equals(kind)
-                                && com.overdrive.app.ui.model.ParkedShutdown.isSocCutoffLatched()) {
-                            CameraDaemon.endLatchedPark();
+                        if (com.overdrive.app.power.PowerNotice.KIND_LOW_12V_STOP.equals(kind)) {
+                            CameraDaemon.endParkOnceLatched();
                         }
                         response.put("success", true);
                     } catch (Throwable t) {

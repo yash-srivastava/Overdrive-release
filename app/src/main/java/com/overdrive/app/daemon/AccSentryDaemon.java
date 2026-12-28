@@ -4213,6 +4213,8 @@ public class AccSentryDaemon {
         return true;
     }
 
+    private static final long LOW_12V_NOTICE_MS = 3_000L;
+
     /**
      * The 12 V battery is nearly empty. The park ends as with the low-battery cutoff, so the car can still start:
      * Sentry is back after the next drive. The camera daemon closes its files first; {@link #isParkEndedAfterSwitchOff}
@@ -4226,13 +4228,17 @@ public class AccSentryDaemon {
             log("12 V battery nearly empty (" + why + "), but the low-battery cutoff is off: carrying on");
             return true;
         }
+        boolean told = com.overdrive.app.power.PowerNotice.send(
+                com.overdrive.app.power.PowerNotice.KIND_LOW_12V_STOP, why);
         if (!com.overdrive.app.ui.model.ParkedShutdown.isSocCutoffLatched()) {
+            // The camera daemon may go as soon as it sees the latch, and push and Telegram still have to deliver.
+            if (told) android.os.SystemClock.sleep(LOW_12V_NOTICE_MS);
+            if (!latestSentryTransition.keepAwakeEnabled()) return true;
             if (!com.overdrive.app.power.SocCutoffMonitor.latchForThisPark()) return false;
             log("12 V battery nearly empty (" + why + "): ending this park");
             try { com.overdrive.app.server.timeline.TimelineJournal.note("power", "stopped", "lv_low", null); } catch (Throwable ignored) { }
         }
-        return com.overdrive.app.power.PowerNotice.send(
-                com.overdrive.app.power.PowerNotice.KIND_LOW_12V_STOP, why);
+        return told;
     }
 
     /** A running app's keep-alive service finds the marker when it is started and lets go of what the app holds. */
