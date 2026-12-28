@@ -340,6 +340,7 @@ public final class ChargingEventNotifier {
         try {
             data.put("stateCode", stateCode);
             data.put("stateName", reason);
+            data.put("reason", stopReason(stateCode));
             if (isFinite(socPercent)) data.put("socPercent", socPercent);
         } catch (Exception ignored) {}
 
@@ -396,6 +397,25 @@ public final class ChargingEventNotifier {
 
     private static ChargingStateData.ChargingStatus statusOf(int stateCode) {
         return new ChargingStateData(stateCode).status;
+    }
+
+    /**
+     * Why a charge ended, in words that stay the same in every language. "unknown" for a state that gives no reason,
+     * such as idle, or still charging when something else showed the end first.
+     */
+    static String stopReason(int stateCode) {
+        switch (stateCode) {
+            case ChargingStateData.CHARGING_BATTERY_STATE_CHARG_FINISH:
+                return "finished";
+            case ChargingStateData.CHARGING_BATTERY_STATE_CHARG_TERMINATE:
+                return "terminated";
+            case ChargingStateData.CHARGING_BATTERY_STATE_TIMEOUT:
+                return "timeout";
+            case ChargingStateData.CHARGING_BATTERY_STATE_SCHEDULE:
+                return "scheduled";
+            default:
+                return statusOf(stateCode) == ChargingStateData.ChargingStatus.ERROR ? "fault" : "unknown";
+        }
     }
 
     private static String stateLabel(int stateCode) {
