@@ -459,6 +459,7 @@ public class StorageManager {
     private static final long WRITE_FAULT_REMOUNT_WINDOW_MS = 6 * 60 * 60_000L;
     private static final long SM_UNMOUNT_TIMEOUT_MS = 10_000L;
     private static final long READER_REMOUNT_MS = 120_000L;
+    private static final long READER_WAIT_MS = 30 * 60_000L;
     private static final long HOLDER_CHECK_TIMEOUT_MS = 3_000L;
     // A probe stuck in the kernel stays alive; the next one waits for it instead of piling up.
     private static final java.util.concurrent.atomic.AtomicReference<Thread> readProbeThread =
@@ -530,10 +531,12 @@ public class StorageManager {
     // Reader request count when the SD card was found stuck; -1 = not stuck. It stays frozen until a re-enumeration.
     private volatile long sdStuckAtRequests = -1;
     private volatile String sdStuckVolumeId;
-    private volatile boolean sdStuckTold;                     // the driver knows about this outage
-    private final AtomicBoolean readerReattachRunning = new AtomicBoolean(false);
-    private final SdReaderReattach.Budget readerReattachBudget = new SdReaderReattach.Budget();
-    private boolean readerReachLogged;                        // the cleanup tick's
+    private volatile boolean sdStuckTold;                     // that only a restart is left
+    private volatile boolean sdStuckWaitTold;                 // that the card comes back after the drive
+    private volatile boolean readerStaysPowered;
+    private volatile long readerWaitsSinceMs = -1;            // parked, but something else is in the way
+    private final AtomicBoolean readerRestartRunning = new AtomicBoolean(false);
+    private final SdReaderPowerCycle.Budget readerRestartBudget = new SdReaderPowerCycle.Budget();
     private final StuckCardRestart stuckCardRestart = new StuckCardRestart();   // the cleanup tick's
     private final AtomicBoolean stuckCardJobRunning = new AtomicBoolean(false);
     private final java.util.concurrent.atomic.AtomicReferenceArray<WriteTest> writeTests =
@@ -2379,7 +2382,7 @@ public class StorageManager {
                         unreadableSdRetry.onNoCandidate(android.os.SystemClock.elapsedRealtime());
                     } else if (isSdStillStuck(sdIoCounters(unreadable[0]))) {
                         // `sm mount` can't help; it only makes Android report the card unmountable again.
-                        reattachReader();
+                        restartStuckReader();
                         unreadableSdRetry.startTry();
                         unreadableSdRetry.onFailure(android.os.SystemClock.elapsedRealtime());
                         logDebug("SD volume " + unreadable[0] + " is still stuck — not remounted");
@@ -6153,7 +6156,7 @@ public class StorageManager {
     private boolean probeSdStuck(WriteFault f, String volumeId, long[] before) {
         if (!isIoClassWriteFailure(f.reason)) return false;
         if (isSdStillStuck(sdIoCounters(volumeId))) {
-            reattachReader();
+            restartStuckReader();
             return true;
         }
         long[] after = sdIoCounters(volumeId);
@@ -6170,7 +6173,7 @@ public class StorageManager {
         return io != null && io[1] == sdStuckAtRequests;
     }
 
-    /** True when the I/O since {@code before} failed inside the kernel; then the card's reader is detected again. */
+    /** True when the I/O since {@code before} failed inside the kernel; then the card's reader has to start anew. */
     private boolean checkSdStuck(String volumeId, long[] before) {
         long[] after = sdIoCounters(volumeId);
         if (!failedBeforeReader(before, after)) return false;
@@ -6179,62 +6182,101 @@ public class StorageManager {
     }
 
     private void markSdStuck(String volumeId, long[] after, String why) {
-        if (sdStuckAtRequests == -1) sdStuckTold = false;
+        if (sdStuckAtRequests == -1) sdStuckTold = sdStuckWaitTold = false;
         sdStuckVolumeId = volumeId;
         sdStuckAtRequests = after[1];
         logWarn("SD volume " + volumeId + " is stuck: " + why + " — not remounting it");
-        reattachReader();
+        restartStuckReader();
     }
 
-    /** Has a stuck card's reader detected again, off-thread. The driver hears of the outage only when that fails. */
-    private void reattachReader() {
+    /** Every 30 s: a card that got stuck while driving comes back once the car is parked. */
+    private void checkStuckReader() {
+        if (sdStuckAtRequests >= 0 && isSdStillStuck(sdIoCounters(sdStuckVolumeId))) restartStuckReader();
+    }
+
+    /** Off-thread, see {@link SdReaderPowerCycle}. Not while driving: the driver hears then that it happens afterwards. */
+    private void restartStuckReader() {
         if (!daemonMaintenanceStarted.get()) return;  // the camera daemon's job
-        if (!readerReattachRunning.compareAndSet(false, true)) return;
+        if (!isStuckCardRestartSupported() || readerStaysPowered || isUsbDriveInUse()) {
+            tellSdStuck();
+            return;
+        }
         long now = android.os.SystemClock.elapsedRealtime();
-        if (!readerReattachBudget.take(now)) {
-            readerReattachRunning.set(false);
-            if (readerReattachBudget.isSpent(now)) tellSdStuck();
+        if (!mayRestartReader()) {
+            if (!isCarOff()) {
+                readerWaitsSinceMs = -1;
+                tellSdStuckUntilParked();
+            } else if (readerWaitsSinceMs < 0) {
+                readerWaitsSinceMs = now;
+            } else if (now - readerWaitsSinceMs > READER_WAIT_MS) {
+                tellSdStuck();
+            }
+            return;
+        }
+        readerWaitsSinceMs = -1;
+        if (!readerRestartRunning.compareAndSet(false, true)) return;
+        if (!readerRestartBudget.take(now)) {
+            readerRestartRunning.set(false);
+            if (readerRestartBudget.isSpent(now)) tellSdStuck();
             return;
         }
         Thread t = new Thread(() -> {
-            boolean back = false;
+            boolean gaveUp = false;
             try {
-                back = runReaderReattach(sdStuckVolumeId);
+                gaveUp = !runReaderRestart(sdStuckVolumeId);
             } catch (Throwable e) {
-                logWarn("SD card reader could not be detected again: " + e.getMessage());
+                // Anything else can go better the next time.
+                gaveUp = readerStaysPowered = e instanceof SdReaderPowerCycle.StillPoweredException;
+                logWarn("SD card reader did not start anew: " + e.getMessage());
             } finally {
-                readerReattachRunning.set(false);
+                readerRestartRunning.set(false);
             }
-            if (!back) tellSdStuck();
-        }, "SdReaderReattach");
+            if (gaveUp) tellSdStuck();
+        }, "SdReaderRestart");
         t.setDaemon(true);
         t.start();
     }
 
-    /** See {@link SdReaderReattach}. True when the card is mounted again. */
-    private boolean runReaderReattach(String volumeId) throws Exception {
+    /** What has to hold before the screen sleeps. What can't be read counts against it. */
+    private boolean mayRestartReader() {
+        // Switching off takes the head unit a while, with wake-ups of its own.
+        return isCarOff() && android.os.SystemClock.elapsedRealtime()
+                - com.overdrive.app.monitor.AccMonitor.lastAccOffEdgeElapsedMs() > 60_000L
+                && com.overdrive.app.power.StealthPanel.isPanelOff(com.overdrive.app.daemon.CameraDaemon.getAppContext())
+                && !isAnyClipEncoderWriting() && !sdCardFormatActive
+                && !com.overdrive.app.config.ServiceVisit.isHidden()
+                && !com.overdrive.app.byd.BydDataCollector.getInstance().isUpdateInstalling();
+    }
+
+    /** The USB drive loses its power with the reader. */
+    private boolean isUsbDriveInUse() {
+        return usbAvailable && (recordingsStorageType == StorageType.USB || surveillanceStorageType == StorageType.USB
+                || tripsStorageType == StorageType.USB);
+    }
+
+    /** True when the card is mounted again. */
+    private boolean runReaderRestart(String volumeId) throws Exception {
         File partition = blockDevice(volumeId);
         if (partition == null) throw new java.io.IOException(volumeId + " is gone");
-        // The reader comes first: once unmounted, a stuck card can't be mounted again without it.
-        try (SdReaderReattach reader = SdReaderReattach.open(
-                com.overdrive.app.daemon.CameraDaemon.getAppContext(), partition)) {
-            if (!mountLock.tryLock(MOUNT_LOCK_ACQUIRE_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
-                throw new java.io.IOException("another mount pass is running");
+        SdReaderPowerCycle.Screen screen = SdReaderPowerCycle.screen(
+                com.overdrive.app.daemon.CameraDaemon.getAppContext());
+        if (!mountLock.tryLock(MOUNT_LOCK_ACQUIRE_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
+            throw new java.io.IOException("another mount pass is running");
+        }
+        writeFaultRemountClass = "SD";
+        try {
+            if (sdCardFormatActive || !isSdStillStuck(sdIoCounters(volumeId))) {
+                throw new java.io.IOException("the card changed meanwhile");
             }
-            writeFaultRemountClass = "SD";
-            try {
-                if (sdCardFormatActive || !isSdStillStuck(sdIoCounters(volumeId))) {
-                    throw new java.io.IOException("the card changed meanwhile");
-                }
-                unmountStuckCard(volumeId);
-                File disk = reader.reattach();
-                logInfo("SD card reader detected again: the card is now " + disk.getName());
-                sdCardAvailable = false;  // its next mount counts as the card coming back
-                unreadableSdRetry.reset();
-            } finally {
-                writeFaultRemountClass = null;
-                mountLock.unlock();
-            }
+            unmountStuckCard(volumeId);
+            logInfo("SD card is stuck and the car is parked: the screen sleeps until the card reader has lost its power");
+            long ms = SdReaderPowerCycle.run(screen, partition::exists, StorageManager::isCarOff);
+            logInfo("SD card reader lost its power after " + ms / 1000 + " s, the screen is awake again");
+            sdCardAvailable = false;  // its next mount counts as the card coming back
+            unreadableSdRetry.reset();
+        } finally {
+            writeFaultRemountClass = null;
+            mountLock.unlock();
         }
         // Android checks a new card and mounts it by itself, which takes a while for a big one.
         long until = android.os.SystemClock.elapsedRealtime() + READER_REMOUNT_MS;
@@ -6244,22 +6286,6 @@ public class StorageManager {
         }
         logWarn("SD card did not come back with its reader");
         return false;
-    }
-
-    /** Once per start, for the log: whether a card that gets stuck could be brought back. */
-    private void logReaderReachOnce() {
-        android.content.Context context = com.overdrive.app.daemon.CameraDaemon.getAppContext();
-        String path = sdCardPath;
-        if (readerReachLogged || context == null || path == null || !sdCardAvailable) return;
-        readerReachLogged = true;
-        String[] row = publicVolumeRow(p -> p[2].equalsIgnoreCase(new File(path).getName()));
-        File partition = row == null ? null : blockDevice(row[0]);
-        if (partition == null || sdIoCounters(row[0]) == null) return;  // not a card that can get stuck
-        try (SdReaderReattach reader = SdReaderReattach.open(context, partition)) {
-            logInfo("SD card reader is within reach: a stuck card can be brought back without a restart");
-        } catch (java.io.IOException e) {
-            logWarn("SD card reader is out of reach, a stuck card would need a restart: " + e.getMessage());
-        }
     }
 
     /** {@code sm unmount} of a stuck card, unless vold would have to kill one of our processes for it. */
@@ -6273,6 +6299,13 @@ public class StorageManager {
         logInfo("sm unmount " + volumeId + " exit code: " + out.exitCode);
         row = publicVolumeRow(r -> r[0].equals(volumeId));
         if (row != null && row[1].startsWith("mounted")) throw new java.io.IOException(volumeId + " can't be unmounted");
+    }
+
+    /** Once per outage. */
+    private void tellSdStuckUntilParked() {
+        if (sdStuckAtRequests == -1 || sdStuckTold || sdStuckWaitTold) return;
+        sdStuckWaitTold = true;
+        notifySdStuck("notifications.storage_stuck_title_sd_auto", "notifications.storage_stuck_body_sd_drive");
     }
 
     /** Once per outage: only a head unit restart is left. */
@@ -6314,7 +6347,7 @@ public class StorageManager {
         if (!stuckCardRestart.offLongEnough(isCarOff(), now) || !isStuckCardRestartOn()) return;
         File dir = sdCardRecordingsDir;
         boolean stuck = sdStuckAtRequests >= 0;
-        if (stuck ? !sdStuckTold  // its reader may still bring it back
+        if (stuck ? !sdStuckTold  // starting its reader anew may still help
                         || !StuckCardRestart.dayPassed(lastStuckCardRestart(), System.currentTimeMillis())
                         || !mayRestartForStuckCard()
                 : dir == null || sdWriteFault != null || !stuckCardRestart.testDue(now)) return;
@@ -12999,8 +13032,8 @@ public class StorageManager {
         cleanupScheduler.scheduleAtFixedRate(() -> {
             try {
                 maybeRetestWriteFaults();  // two volatile reads unless a card is latched
+                checkStuckReader();
                 checkStuckCardRestart();
-                logReaderReachOnce();
                 // Don't run un-gated cleanup before the encoder probe is wired.
                 // Daemon-init ordering: startPeriodicCleanup() fires early
                 // (before pipeline.init), so the first scheduled tick at
