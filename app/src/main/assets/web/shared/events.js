@@ -128,7 +128,7 @@ BYD.events = {
     _recordingNavBoundary: { '-1': false, '1': false },
     _timelineSeq: 0,
     // Off by default: continuing to the next clip is an opt-in (it streams over tunnels too).
-    _playlist: { direction: 0, skipDvr: false, skipDvrOn: false, skipEvent: false, skipCam: false, unwatchedOnly: false, markedOnly: false },
+    _playlist: { direction: 0, skipDvr: false, skipDvrOn: false, skipEvent: false, skipCam: false, unwatchedOnly: false, markedOnly: false, markAllWatchedOnEnd: false },
     _playlistRequest: null,
     _PLAYLIST_LS_KEY: 'byd.events.playlist',
 
@@ -139,7 +139,7 @@ BYD.events = {
             const saved = JSON.parse(localStorage.getItem(this._PLAYLIST_LS_KEY));
             if (saved) {
                 if ([-1, 0, 1].includes(saved.direction)) this._playlist.direction = saved.direction;
-                for (const key of ['skipDvr', 'skipDvrOn', 'skipEvent', 'skipCam', 'unwatchedOnly', 'markedOnly']) {
+                for (const key of ['skipDvr', 'skipDvrOn', 'skipEvent', 'skipCam', 'unwatchedOnly', 'markedOnly', 'markAllWatchedOnEnd']) {
                     if (typeof saved[key] === 'boolean') this._playlist[key] = saved[key];
                 }
             }
@@ -304,6 +304,22 @@ BYD.events = {
         if (resume) resume.disabled = !!this._playlistRequest;
     },
 
+    _playlistSkips() {
+        const p = this._playlist;
+        return [p.skipDvr && 'skip_dvr_p=1', p.skipDvrOn && 'skip_dvr_=1', p.skipEvent && 'skip_event_=1',
+            p.skipCam && 'skip_cam_=1'].filter(Boolean);
+    },
+
+    // A playlist also ends when only the newest clip was played. So the rest is marked only once the skipped
+    // kinds are all that is left unwatched, in every date and filter: a clip nobody has seen keeps its badge.
+    async _markSkippedWatched(skips) {
+        if (!skips.length) return;
+        if (this._watchWrites.size) await Promise.all(Array.from(this._watchWrites));
+        const response = await fetch('/api/recordings/adjacent?resume=1&step=-1&' + skips.join('&'), { cache: 'no-store' });
+        const data = await response.json();
+        if (response.ok && data.success && data.status === 'end') await this.markAllWatched(true);
+    },
+
     // Resume always uses daemon watched fingerprints. Auto-advance uses the
     // same stable-ID ordering as manual navigation but adds playlist-only filters.
     async seekPlaylist(resume) {
@@ -319,10 +335,8 @@ BYD.events = {
         const params = [filters, 'step=' + step, 'pageSize=' + this.pageSize];
         if (resume) params.push('resume=1');
         else params.push('fromId=' + encodeURIComponent(this._activeRecording.id));
-        if (this._playlist.skipDvr) params.push('skip_dvr_p=1');
-        if (this._playlist.skipDvrOn) params.push('skip_dvr_=1');
-        if (this._playlist.skipEvent) params.push('skip_event_=1');
-        if (this._playlist.skipCam) params.push('skip_cam_=1');
+        const skips = this._playlistSkips();
+        params.push(...skips);
         if (this._playlist.unwatchedOnly) params.push('unwatchedOnly=1');
         const request = this._playlistRequest = { filters };
         const serial = this._recordingNavSerial;
@@ -343,6 +357,7 @@ BYD.events = {
             if (!response.ok || !data.success) throw new Error(data.status || response.status);
             if (data.status === 'end') {
                 BYD.core.toast(BYD.i18n.t(resume ? 'events.playlist_no_unwatched' : 'events.playlist_end'));
+                if (!resume && this._playlist.markAllWatchedOnEnd) await this._markSkippedWatched(skips);
                 return;
             }
             if (data.status !== 'found' || !data.recording || !Number.isInteger(data.page) || data.page < 1) {
@@ -2963,20 +2978,22 @@ BYD.events = {
         return false;
     },
 
-    async markAllWatched() {
+    async markAllWatched(skipConfirmation) {
         const button = document.getElementById('eventsMarkAllWatched');
         if (!button || this._markAllWatchedBusy) return;
         this._markAllWatchedBusy = true;
-        // It covers every recording and can't be undone, so ask first.
-        const ok = await BYD.utils.confirmDialog({
-            title: BYD.i18n.t('events.mark_all_watched_confirm_title'),
-            body: BYD.i18n.t('events.mark_all_watched_confirm_body'),
-            confirmLabel: BYD.i18n.t('events.mark_all_watched'),
-            cancelLabel: BYD.i18n.t('common.cancel')
-        });
-        if (!ok) {
-            this._markAllWatchedBusy = false;
-            return;
+        if (!skipConfirmation) {
+            // It covers every recording and can't be undone, so ask first.
+            const ok = await BYD.utils.confirmDialog({
+                title: BYD.i18n.t('events.mark_all_watched_confirm_title'),
+                body: BYD.i18n.t('events.mark_all_watched_confirm_body'),
+                confirmLabel: BYD.i18n.t('events.mark_all_watched'),
+                cancelLabel: BYD.i18n.t('common.cancel')
+            });
+            if (!ok) {
+                this._markAllWatchedBusy = false;
+                return;
+            }
         }
         button.disabled = true;
         button.setAttribute('aria-busy', 'true');
