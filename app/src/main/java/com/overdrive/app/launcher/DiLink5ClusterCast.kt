@@ -727,6 +727,13 @@ object DiLink5ClusterCast {
         )
 
     @JvmStatic
+    fun stopForPackageRemoval(expectedGeneration: Long): Boolean =
+        stopInternal(
+            expectedGeneration, rehome = false, foreground = false,
+            expectedKind = SessionKind.APP, packageRemoved = true,
+        )
+
+    @JvmStatic
     fun stopIfSession(expectedGeneration: Long): Boolean =
         if (expectedGeneration > 0L) {
             stopInternal(
@@ -3225,6 +3232,7 @@ object DiLink5ClusterCast {
                     return@Thread
                 }
                 if (!isLiveSession(live)) return@Thread
+                if (stopIfAppPackageMissing(live)) return@Thread
 
                 val foreground =
                     ClusterCast.resumedPackageOnDisplay(live.targetDisplayId)
@@ -3689,6 +3697,17 @@ object DiLink5ClusterCast {
         }
     }
 
+    private fun stopIfAppPackageMissing(live: Session): Boolean {
+        if (live.kind != SessionKind.APP ||
+            CastPackageRecovery.isInstalled(live.pkg) != false
+        ) return false
+        CastPackageRecovery.onMissing(live.pkg)
+        lastFailureReason = userReason("legacy_left", live.pkg)
+        logger.warn("DI5 cluster cast: app package ${live.pkg} was removed — ending cast")
+        stopForPackageRemoval(live.generation)
+        return true
+    }
+
     private fun startLifecycleGuardian(live: Session, target: LaunchTarget) {
         val key = "${live.generation}:${live.targetDisplayId}:${live.hostedResourceGeneration}"
         synchronized(stateLock) {
@@ -3706,6 +3725,7 @@ object DiLink5ClusterCast {
                         return@Thread
                     }
                     if (!isLiveSession(live)) return@Thread
+                    if (stopIfAppPackageMissing(live)) return@Thread
                     if (live.projectionTransport == "hosted" &&
                         !DiLink5HostedProjectionBridge.isSurfaceAlive(live.hostedResourceGeneration)
                     ) {
@@ -4071,6 +4091,7 @@ object DiLink5ClusterCast {
         foreground: Boolean,
         expectedKind: SessionKind?,
         hostedSurfaceLoss: HostedSurfaceLoss? = null,
+        packageRemoved: Boolean = false,
     ): Boolean {
         val scopedCustomStop = expectedKind == SessionKind.CUSTOM && expectedGeneration > 0L
         while (true) {
@@ -4180,6 +4201,16 @@ object DiLink5ClusterCast {
                         targetDisplayId = targetDisplayId
                     )
                 }
+                if (packageRemoved) {
+                    try {
+                        ClusterViewMirrorService.forceDetachIfActive("cast-app-uninstalled")
+                    } catch (_: Throwable) {
+                    }
+                    try {
+                        ClusterMirrorController.forceCloseIfActive("cast-app-uninstalled")
+                    } catch (_: Throwable) {
+                    }
+                }
                 val instrumentRestored = releaseInstrumentMode(live)
                 if (stoppingKind == SessionKind.MAP || stoppingKind == SessionKind.CUSTOM) {
                     try {
@@ -4211,9 +4242,11 @@ object DiLink5ClusterCast {
                         false, false, false, appMayBeMoved, targetDisplayId
                     )
                 }
-                try {
-                    ClusterViewMirrorService.forceDetachIfActive("di5-cast-stop")
-                } catch (_: Throwable) {
+                if (!packageRemoved) {
+                    try {
+                        ClusterViewMirrorService.forceDetachIfActive("di5-cast-stop")
+                    } catch (_: Throwable) {
+                    }
                 }
                 if (!cleanupStillOwned(
                         cleanupGeneration, cleanupAbandoned

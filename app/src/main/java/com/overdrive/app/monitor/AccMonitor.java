@@ -743,9 +743,16 @@ public class AccMonitor {
             } else if (projAuto
                     && projPkg != null
                     && !projPkg.isEmpty()) {
-                CameraDaemon.log(reason
-                        + ": auto-casting projection app " + projPkg);
-                com.overdrive.app.launcher.ClusterCast.startAutomaticallyWhenSettled(projPkg);
+                if (Boolean.FALSE.equals(
+                        com.overdrive.app.launcher.CastPackageRecovery.isInstalled(projPkg))) {
+                    com.overdrive.app.launcher.CastPackageRecovery.onMissing(projPkg);
+                    CameraDaemon.log(reason + ": auto-start app " + projPkg
+                            + " is missing; saved settings will clear if it remains absent for 60s");
+                } else {
+                    CameraDaemon.log(reason
+                            + ": auto-casting projection app " + projPkg);
+                    com.overdrive.app.launcher.ClusterCast.startAutomaticallyWhenSettled(projPkg);
+                }
             }
         } catch (Throwable t) {
             CameraDaemon.log(reason
