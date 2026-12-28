@@ -41,6 +41,15 @@ public class SensorDetailsTest {
     }
 
     @Test
+    public void onlySentryArmedGoesUnavailableWithTheCar() throws Exception {
+        JSONObject c = announced("sentry_armed", "sentry_enabled", "soc");
+        assertEquals("base/availability", c.getJSONObject("sentry_armed")
+                .getJSONArray("availability").getJSONObject(0).getString("topic"));
+        assertFalse(c.getJSONObject("sentry_enabled").has("availability"));
+        assertFalse(c.getJSONObject("soc").has("availability"));
+    }
+
+    @Test
     public void statesOutsideTheOfferedOptionsAreUnknown() {
         JSONObject climate = VehicleControlCatalog.get("climate").component("base", "node");
         assertEquals("{{ value if value | int(0) > 0 else 'None' }}",
