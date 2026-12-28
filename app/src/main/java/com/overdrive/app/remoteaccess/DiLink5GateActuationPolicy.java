@@ -385,6 +385,7 @@ public final class DiLink5GateActuationPolicy {
     /** Response {@code path} labels of the dashboard Lock/Unlock (the router's {@code pathString()} words). */
     public static final String MANUAL_PATH_LOCAL = "local";
     public static final String MANUAL_PATH_LOCAL_THEN_CLOUD = "local-then-cloud";
+    public static final String MANUAL_PATH_CLOUD = "cloud";
     /** English confirmation suffixes; the response shows {@link DoorLockVerdict#suffixKey} instead. */
     public static final String MANUAL_SUFFIX_CONFIRMED = " · confirmed by the car";
     public static final String MANUAL_SUFFIX_UNCONFIRMED = " · not confirmed by the car";
@@ -447,6 +448,8 @@ public final class DiLink5GateActuationPolicy {
      * and the LOCAL confirmations of the two windows; {@code cloudOutcomeName == null} = the cloud leg
      * was not run, {@code secondLocal == null} = no second window. Rows:
      * <ul>
+     * <li>{@code sdkOutcomeName == null} (the cloud leg went first and the door unlocked) + cloud SUCCESS
+     *     + CONFIRMED → {@code success}, {@code cloud}.</li>
      * <li>SDK leg not SUCCESS and {@code RATE_LIMITED|BLOCKED_DRIVING}: pass through.</li>
      * <li>SDK SUCCESS + first window CONFIRMED → {@code success}, {@code local}, "confirmed by the car".</li>
      * <li>SDK SUCCESS + UNCONFIRMED, cloud leg not run (switch off) → {@code unconfirmed}, {@code local}.</li>
@@ -474,6 +477,10 @@ public final class DiLink5GateActuationPolicy {
                     "door_lock_confirmed", true);
         }
         if ("SUCCESS".equals(cloudOutcomeName)) {
+            if (secondLocal == Confirmation.CONFIRMED && sdkOutcomeName == null) {
+                return new DoorLockVerdict("success", MANUAL_PATH_CLOUD, "cloud_sent", MANUAL_SUFFIX_CONFIRMED,
+                        "door_lock_confirmed", true);
+            }
             if (secondLocal == Confirmation.CONFIRMED) {
                 return new DoorLockVerdict("success", MANUAL_PATH_LOCAL_THEN_CLOUD, "local_unavailable_used_cloud",
                         MANUAL_SUFFIX_CONFIRMED, "door_lock_confirmed", true);

@@ -8,8 +8,8 @@ import com.overdrive.app.logging.DaemonLogger;
 import java.util.function.BooleanSupplier;
 
 /**
- * Backs up the legacy local unlock with the bodywork four-door write, and sends it first once it has
- * unlocked this car (remembered in the scratch marker {@code .overdrive_four_door_first}). Off with the
+ * Backs up the legacy local unlock with the bodywork four-door write, and sends it first in a situation
+ * where it has unlocked this car before ({@link UnlockMethodMemory}). Off with the
  * whole local rail ({@code vehicle.localRemoteKeyDisabled}) or alone ({@code vehicle.fourDoorUnlockDisabled}).
  */
 public final class FourDoorUnlock {
@@ -17,7 +17,6 @@ public final class FourDoorUnlock {
     private static final FourDoorUnlockPolicy POLICY = new FourDoorUnlockPolicy();
     private static FourDoorUnlockWriter writer;
     private static Context writerContext;
-    private static FourDoorLeadStore lead;
 
     private FourDoorUnlock() {}
 
@@ -36,13 +35,6 @@ public final class FourDoorUnlock {
         }
     }
 
-    private static synchronized FourDoorLeadStore lead() {
-        if (lead == null) {
-            lead = new FourDoorLeadStore(com.overdrive.app.util.ScratchRoot.file(".overdrive_four_door_first"));
-        }
-        return lead;
-    }
-
     private static synchronized FourDoorUnlockWriter writer(Context context) {
         if (writer == null || writerContext != context) {
             writer = new FourDoorUnlockWriter(context);
@@ -54,6 +46,7 @@ public final class FourDoorUnlock {
 
     private static final class Port implements FourDoorUnlockPolicy.Port {
         private final BydDataCollector collector;
+        private String situation;
 
         Port(BydDataCollector collector) {
             this.collector = collector;
@@ -93,8 +86,20 @@ public final class FourDoorUnlock {
 
         public void warn(String message) { logger.warn(message); }
 
-        public boolean leadsUnlock() { return lead().leads(); }
+        public boolean leadsUnlock() {
+            return UnlockMethodMemory.shared().leads(situation(), UnlockMethodMemory.Method.FOUR_DOOR);
+        }
 
-        public void setLeadsUnlock(boolean leads) { lead().set(leads); }
+        public void worked() { UnlockMethodMemory.shared().worked(situation(), UnlockMethodMemory.Method.FOUR_DOOR); }
+
+        public boolean missed() {
+            return UnlockMethodMemory.shared().missed(situation(), UnlockMethodMemory.Method.FOUR_DOOR);
+        }
+
+        /** Read once per unlock, so what it teaches is stored under the situation it started in. */
+        private String situation() {
+            if (situation == null) situation = UnlockMethodMemory.situation(collector);
+            return situation;
+        }
     }
 }

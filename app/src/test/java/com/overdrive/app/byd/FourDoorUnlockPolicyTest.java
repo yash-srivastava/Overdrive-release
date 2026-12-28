@@ -34,7 +34,9 @@ public class FourDoorUnlockPolicyTest {
         Runnable onWrite;
         Runnable onSleep;
         final List<Long> fourDoorWrites = new ArrayList<>();
-        final List<Boolean> leadChanges = new ArrayList<>();
+        /** True for each recorded unlock, false for each recorded miss. */
+        final List<Boolean> recorded = new ArrayList<>();
+        int misses;
 
         public boolean aborted() { return false; }
         public boolean enabled() { return enabled; }
@@ -68,9 +70,16 @@ public class FourDoorUnlockPolicyTest {
         public void warn(String message) {}
         public boolean leadsUnlock() { return leads; }
 
-        public void setLeadsUnlock(boolean value) {
-            leads = value;
-            leadChanges.add(value);
+        public void worked() {
+            leads = true;
+            misses = 0;
+            recorded.add(true);
+        }
+
+        public boolean missed() {
+            recorded.add(false);
+            if (++misses == UnlockMethodMemory.MISSES_TO_FORGET) leads = false;
+            return !leads;
         }
     }
 
@@ -128,7 +137,7 @@ public class FourDoorUnlockPolicyTest {
 
         assertEquals(1, regular.calls);
         assertTrue(car.fourDoorWrites.isEmpty());
-        assertTrue(car.leadChanges.isEmpty());
+        assertTrue(car.recorded.isEmpty());
     }
 
     @Test
@@ -137,7 +146,7 @@ public class FourDoorUnlockPolicyTest {
         FourDoorUnlockPolicy policy = new FourDoorUnlockPolicy();
 
         assertTrue(policy.unlock(car, true, 1, new RegularUnlock(car, false)));
-        assertEquals(Collections.singletonList(true), car.leadChanges);
+        assertEquals(Collections.singletonList(true), car.recorded);
 
         car.door = LOCK;
         car.unlockAt = Long.MAX_VALUE;
@@ -157,11 +166,11 @@ public class FourDoorUnlockPolicyTest {
         assertTrue(new FourDoorUnlockPolicy().unlock(car, true, 1, new RegularUnlock(car, false)));
 
         assertEquals(1, car.fourDoorWrites.size());
-        assertTrue(car.leadChanges.isEmpty());
+        assertTrue(car.recorded.isEmpty());
     }
 
     @Test
-    public void aLeadThatLeavesTheDoorLockedFallsBackToTheRegularUnlockAndIsForgotten() {
+    public void aLeadThatLeavesTheDoorLockedFallsBackToTheRegularUnlockAndIsKept() {
         Car car = new Car();
         car.leads = true;
         car.fourDoorWorks = false;
@@ -171,7 +180,8 @@ public class FourDoorUnlockPolicyTest {
 
         assertEquals("the regular unlock ran when the 4 s lead window ended", 14_000L, regular.calledAt);
         assertEquals("no second four-door write once the regular unlock worked", 1, car.fourDoorWrites.size());
-        assertEquals(Collections.singletonList(false), car.leadChanges);
+        assertEquals(Collections.singletonList(false), car.recorded);
+        assertTrue("one miss does not forget it", car.leads);
     }
 
     @Test
@@ -186,11 +196,11 @@ public class FourDoorUnlockPolicyTest {
 
         assertEquals(1, regular.calls);
         assertEquals(2, car.fourDoorWrites.size());
-        assertEquals("dropped, then learned again", Arrays.asList(false, true), car.leadChanges);
+        assertEquals("missed, then worked", Arrays.asList(false, true), car.recorded);
     }
 
     @Test
-    public void aCarThatStoppedTakingTheFourDoorWriteReportsFailureAndDropsTheLead() {
+    public void aCarThatStoppedTakingTheFourDoorWriteReportsFailureAndDropsTheLeadOnTheSecondMiss() {
         Car car = new Car();
         car.leads = true;
         car.fourDoorWorks = false;
@@ -200,7 +210,11 @@ public class FourDoorUnlockPolicyTest {
 
         assertEquals(1, regular.calls);
         assertEquals(2, car.fourDoorWrites.size());
-        assertEquals(Collections.singletonList(false), car.leadChanges);
+        assertEquals(Collections.singletonList(false), car.recorded);
+        assertTrue(car.leads);
+
+        assertFalse(new FourDoorUnlockPolicy().unlock(car, true, 1, regular));
+        assertFalse(car.leads);
     }
 
     @Test
@@ -213,7 +227,7 @@ public class FourDoorUnlockPolicyTest {
         assertTrue(new FourDoorUnlockPolicy().unlock(car, true, 1, regular));
 
         assertEquals(0, regular.calls);
-        assertTrue(car.leadChanges.isEmpty());
+        assertTrue(car.recorded.isEmpty());
     }
 
     @Test
@@ -229,7 +243,7 @@ public class FourDoorUnlockPolicyTest {
         assertTrue(new FourDoorUnlockPolicy().unlock(car, true, 1, regular));
 
         assertEquals("an older unlock never re-asserts itself over a newer lock", 0, regular.calls);
-        assertTrue(car.leadChanges.isEmpty());
+        assertTrue(car.recorded.isEmpty());
     }
 
     @Test
@@ -268,6 +282,6 @@ public class FourDoorUnlockPolicyTest {
 
         assertEquals(1, regular.calls);
         assertTrue(car.fourDoorWrites.isEmpty());
-        assertEquals(Arrays.asList(), car.leadChanges);
+        assertEquals(Arrays.asList(), car.recorded);
     }
 }
