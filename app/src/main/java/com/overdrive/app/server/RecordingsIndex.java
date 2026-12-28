@@ -2562,6 +2562,23 @@ public final class RecordingsIndex {
         });
     }
 
+    /** A clip moved to another drive has another id: its watched mark goes along. Call it once the new row is in. */
+    public synchronized void copyWatched(File from, File to) {
+        String fromId = RecordingIdentity.fromPath(from.getAbsolutePath()).recordingId;
+        long size = RemovableStorageFs.length(to);
+        Long mtime = withRetry("copyWatched", (Long) null, () -> {
+            try (PreparedStatement ps = connection.prepareStatement(
+                    "SELECT mp4_mtime FROM recordings_watched WHERE recording_id = ? AND size_bytes = ?")) {
+                ps.setString(1, fromId);
+                ps.setLong(2, size);
+                try (ResultSet rs = ps.executeQuery()) {
+                    return rs.next() ? (Long) rs.getLong(1) : null;
+                }
+            }
+        });
+        if (mtime != null) markWatched(RecordingIdentity.fromPath(to.getAbsolutePath()).recordingId, size, mtime);
+    }
+
     public synchronized int queryCount(Filter f) {
         f = effective(f);
         StringBuilder where = new StringBuilder();

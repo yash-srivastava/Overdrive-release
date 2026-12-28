@@ -607,26 +607,28 @@ public class PaneMapTest {
     public void autoMirrorsOnlyARunningSecureAppPaneDrawingIntoItsOutput() {
         String auto = PaneSecureMirror.MODE_AUTO;
         // a secure window in a running app pane: mirrored
-        assertTrue(PaneSecureMirror.wanted(auto, 29, true, true, false, false, false, false, false));
+        assertTrue(PaneSecureMirror.wanted(auto, 29, true, true, false, false, false, false, false, false));
         // no secure window: as before
-        assertFalse(PaneSecureMirror.wanted(auto, 29, false, true, false, false, false, false, false));
+        assertFalse(PaneSecureMirror.wanted(auto, 29, false, true, false, false, false, false, false, false));
         // not running, a projection receiver, parked, standing in, a probe watching: never
-        assertFalse(PaneSecureMirror.wanted(auto, 29, true, false, false, false, false, false, false));
-        assertFalse(PaneSecureMirror.wanted(auto, 29, true, true, true, false, false, false, false));
-        assertFalse(PaneSecureMirror.wanted(auto, 29, true, true, false, true, false, false, false));
-        assertFalse(PaneSecureMirror.wanted(auto, 29, true, true, false, false, true, false, false));
-        assertFalse(PaneSecureMirror.wanted(auto, 29, true, true, false, false, false, true, false));
+        assertFalse(PaneSecureMirror.wanted(auto, 29, true, false, false, false, false, false, false, false));
+        assertFalse(PaneSecureMirror.wanted(auto, 29, true, true, true, false, false, false, false, false));
+        assertFalse(PaneSecureMirror.wanted(auto, 29, true, true, false, true, false, false, false, false));
+        assertFalse(PaneSecureMirror.wanted(auto, 29, true, true, false, false, true, false, false, false));
+        assertFalse(PaneSecureMirror.wanted(auto, 29, true, true, false, false, false, true, false, false));
         // failed before for this app (or Android refused): the full-screen offer instead
-        assertFalse(PaneSecureMirror.wanted(auto, 29, true, true, false, false, false, false, true));
+        assertFalse(PaneSecureMirror.wanted(auto, 29, true, true, false, false, false, false, true, false));
         // Android 12
-        assertFalse(PaneSecureMirror.wanted(auto, 31, true, true, false, false, false, false, false));
+        assertFalse(PaneSecureMirror.wanted(auto, 31, true, true, false, false, false, false, false, false));
+        // panecopy: never where panes are copied into their layers: the mirror draws straight into one
+        assertFalse(PaneSecureMirror.wanted(auto, 29, true, true, false, false, false, false, false, true));
     }
 
     @Test
     public void alwaysMirrorsEveryRunningAppPaneAndOffNone() {
-        assertTrue(PaneSecureMirror.wanted(PaneSecureMirror.MODE_ALWAYS, 30, false, true, false, false, false, false, false));
-        assertFalse(PaneSecureMirror.wanted(PaneSecureMirror.MODE_ALWAYS, 30, false, true, false, true, false, false, false));
-        assertFalse(PaneSecureMirror.wanted(PaneSecureMirror.MODE_OFF, 30, true, true, false, false, false, false, false));
+        assertTrue(PaneSecureMirror.wanted(PaneSecureMirror.MODE_ALWAYS, 30, false, true, false, false, false, false, false, false));
+        assertFalse(PaneSecureMirror.wanted(PaneSecureMirror.MODE_ALWAYS, 30, false, true, false, true, false, false, false, false));
+        assertFalse(PaneSecureMirror.wanted(PaneSecureMirror.MODE_OFF, 30, true, true, false, false, false, false, false, false));
     }
 
     @Test

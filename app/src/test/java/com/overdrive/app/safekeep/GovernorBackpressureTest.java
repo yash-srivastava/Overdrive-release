@@ -11,6 +11,10 @@ import org.json.JSONObject;
 import org.junit.Test;
 
 import java.lang.reflect.Constructor;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 
 public class GovernorBackpressureTest {
 
@@ -50,6 +54,53 @@ public class GovernorBackpressureTest {
         assertNull(governor.backpressure(cfg, s, 1, 23_000));
         s.eventActive = true;
         assertEquals("event_recording", governor.backpressure(cfg, s, 1, 24_000));
+    }
+
+    @Test
+    public void eventOnlyHoldClearsWhenAStartIsAbortedOrAnEventEndsEarly() {
+        Governor governor = new Governor();
+        UploadSignals.Snap s = activeEvent();
+        s.writing = false;
+        assertEquals("event_recording", governor.recorderBackpressure(s, 2, true, 1_000));
+        s.eventActive = false;
+        assertNull(governor.recorderBackpressure(s, 2, true, 2_000));
+        s.eventActive = true;
+        s.writing = true;
+        assertEquals("event_recording", governor.recorderBackpressure(s, 2, false, 3_000));
+        s.eventActive = false;
+        s.writing = false;
+        s.recorderTransition = true;
+        assertEquals("recorder_busy", governor.recorderBackpressure(s, 2, true, 4_000));
+        s.recorderTransition = false;
+        assertEquals("recorder_busy", governor.recorderBackpressure(s, 2, true, 13_999));
+        assertNull(governor.recorderBackpressure(s, 2, true, 14_000));
+    }
+
+    @Test
+    public void recorderSnapshotUsesRecordingLifecycleNotMotionCandidates() throws Exception {
+        // Source contract: the GPU engine requires device services to construct.
+        String signals = readSource("safekeep/UploadSignals.java");
+        String sentry = readSource("surveillance/SurveillanceEngineGpu.java");
+        assertTrue(signals.contains("s.eventActive = sentry != null && sentry.isRecordingOrStarting();"));
+        assertFalse(signals.contains("sentry.hasActiveMotion()"));
+        assertTrue(sentry.contains("volatile boolean recordingStartInFlight"));
+        assertTrue(sentry.contains("boolean isRecordingOrStarting() {\n"
+                + "        return recordingStartInFlight || recording;"));
+        // Quiet-tier motion tracking remains independent of SafeKeep.
+        assertTrue(sentry.contains("boolean hasActiveMotion() {\n"
+                + "        return firstMotionTime != 0 || recording;"));
+    }
+
+    private static String readSource(String relativePath) throws Exception {
+        Path dir = Paths.get(System.getProperty("user.dir")).toAbsolutePath();
+        while (dir != null) {
+            Path file = dir.resolve("app/src/main/java/com/overdrive/app").resolve(relativePath);
+            if (Files.isRegularFile(file)) {
+                return new String(Files.readAllBytes(file), StandardCharsets.UTF_8);
+            }
+            dir = dir.getParent();
+        }
+        throw new AssertionError("Missing source: " + relativePath);
     }
 
     @Test

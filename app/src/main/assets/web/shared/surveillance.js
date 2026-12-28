@@ -1037,6 +1037,7 @@ BYD.surveillance = {
         ["parkingStorageCapMb", 300, "parkingStorageCapMb", "parking"],
         ["screenDeterrentImage", false, "screenDeterrentUploadBtn", "screen"],
         ["survGeocodingEnabled", false, "survGeocodingEnabled", null],
+        ["survGeocodingEmbedLocation", false, "survGeocodingEmbedLocation", null],
         ["survGeocodingOnline", false, "survGeocodingOnline", "geocoding"],
         ["geocodingCustomUrl", "", "survGeocodingCustomUrl", "geocoding"],
         ["surveillanceQualityCustom", false, "survQualityBtns", null],
@@ -1079,6 +1080,7 @@ BYD.surveillance = {
         const geo = this._geocodingState;
         if (geo) {
             v.survGeocodingEnabled = (geo.surveillance || {}).enabled;
+            v.survGeocodingEmbedLocation = (geo.surveillance || {}).embedLocation;
             v.survGeocodingOnline = (geo.surveillance || {}).allowOnline;
             v.geocodingCustomUrl = (geo.advanced || {}).customNominatimBase;
         }
@@ -5271,9 +5273,11 @@ BYD.surveillance = {
             const surCfg = data.surveillance || {};
             const advCfg = data.advanced || {};
             const swEnabled = document.getElementById('survGeocodingEnabled');
+            const swEmbedLocation = document.getElementById('survGeocodingEmbedLocation');
             const swOnline = document.getElementById('survGeocodingOnline');
             const inputUrl = document.getElementById('survGeocodingCustomUrl');
             if (swEnabled) swEnabled.checked = !!surCfg.enabled;
+            if (swEmbedLocation) swEmbedLocation.checked = !!surCfg.embedLocation;
             if (swOnline) {
                 swOnline.checked = !!surCfg.allowOnline;
                 swOnline.disabled = !surCfg.enabled;
@@ -5319,9 +5323,11 @@ BYD.surveillance = {
 
     _setGeocodingBusy(busy) {
         const enabled = document.getElementById('survGeocodingEnabled');
+        const embedLocation = document.getElementById('survGeocodingEmbedLocation');
         const online = document.getElementById('survGeocodingOnline');
         const input = document.getElementById('survGeocodingCustomUrl');
         if (enabled) enabled.disabled = busy;
+        if (embedLocation) embedLocation.disabled = busy;
         const featureEnabled = !!(enabled && enabled.checked);
         if (online) online.disabled = busy || !featureEnabled;
         if (input) input.disabled = busy || !featureEnabled;
@@ -5345,6 +5351,26 @@ BYD.surveillance = {
                 }
             } else {
                 sw.checked = !enabled;
+                if (BYD.utils && BYD.utils.toast) {
+                    BYD.utils.toast(BYD.i18n.t('surveillance.geocoding_update_failed'), 'error');
+                }
+            }
+        } finally {
+            this._setGeocodingBusy(false);
+        }
+    },
+
+    async toggleGeocodingEmbedLocation() {
+        const sw = document.getElementById('survGeocodingEmbedLocation');
+        if (!sw || !this._hydrated || sw.disabled) return;
+        const embedLocation = sw.checked;
+        this._setGeocodingBusy(true);
+        try {
+            const result = await this._postGeocoding({ surveillance: { embedLocation } });
+            if (result && result.surveillance) {
+                sw.checked = !!result.surveillance.embedLocation;
+            } else {
+                sw.checked = !embedLocation;
                 if (BYD.utils && BYD.utils.toast) {
                     BYD.utils.toast(BYD.i18n.t('surveillance.geocoding_update_failed'), 'error');
                 }

@@ -47,6 +47,9 @@ public class WebSettingsToggleReliabilityContractTest {
         assertTrue(recording.contains("_layoutWriteVersion"));
         assertTrue(recording.contains("_audioWriteVersion"));
         assertTrue(recording.contains("_geocodingWriteVersion"));
+        assertTrue(recording.contains("toggleGeocodingEmbedLocation()"));
+        assertTrue(read("app/src/main/assets/web/local/recording.html").contains(
+                "id=\"geocodingEmbedLocation\" onchange=\"RecSettings.toggleGeocodingEmbedLocation()\""));
         assertTrue(recording.contains("data.success !== true"));
 
         String roadSense = read("app/src/main/assets/web/shared/road-sense.js");
@@ -68,6 +71,7 @@ public class WebSettingsToggleReliabilityContractTest {
         assertTrue(trips.contains("data.success !== true"));
 
         String surveillance = read("app/src/main/assets/web/shared/surveillance.js");
+        String surveillanceHtml = read("app/src/main/assets/web/local/surveillance.html");
         assertOrdered(surveillance);
         assertTrue(surveillance.contains("_writeJson(url, body)"));
         assertTrue(surveillance.contains("_enqueueWrite(() => this._applySettingsNow())"));
@@ -86,6 +90,9 @@ public class WebSettingsToggleReliabilityContractTest {
         assertTrue(notifications.contains(
                 "id=\"v2TelegramNotices\" disabled onchange=\"SurvSettings.updateTelegramTiers()\""));
         assertTrue(surveillance.contains("_geocodingWriteVersion"));
+        assertTrue(surveillance.contains("toggleGeocodingEmbedLocation()"));
+        assertTrue(surveillanceHtml.contains(
+                "id=\"survGeocodingEmbedLocation\" onchange=\"SurvSettings.toggleGeocodingEmbedLocation()\""));
         assertTrue(surveillance.contains("_layoutWriteVersion"));
         assertTrue(surveillance.contains("_telemetryWriteVersion"));
     }

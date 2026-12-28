@@ -72,6 +72,14 @@ internal object PuckArt {
         return bmp
     }
 
+    /** od-puck-faint: the puck at half strength, for a place that is worked out and not measured. */
+    fun faint(puck: Bitmap): Bitmap {
+        val bmp = Bitmap.createBitmap(puck.width, puck.height, Bitmap.Config.ARGB_8888)
+        bmp.density = puck.density
+        Canvas(bmp).drawBitmap(puck, 0f, 0f, Paint().apply { alpha = 128 })
+        return bmp
+    }
+
     /** od-puck-shadow (shadow-image): the ground pool, layer opacity baked in; the indicator's tilt displacement drops it. */
     fun shadow(t: GlassTheme, k: Float, dpi: Int): Bitmap {
         val bmp = ArtKit.begin(SHADOW_SIZE, SHADOW_SIZE, k, dpi)
