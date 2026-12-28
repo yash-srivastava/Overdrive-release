@@ -44,7 +44,7 @@ function fixture() {
         posts: () => requests.filter(r => r.options.method === 'POST').map(r => JSON.parse(r.options.body)),
         state: () => get('raSimpleState').textContent,
         async respond(url, data) {
-            const request = requests.filter(r => r.url === '/api/remote-access/' + url && !r.done).pop();
+            const request = requests.filter(r => r.url === (url[0] === '/' ? url : '/api/remote-access/' + url) && !r.done).pop();
             request.done = true;
             request.resolve({ ok: true, status: 200, json: () => Promise.resolve(data) });
             await settle();
@@ -182,6 +182,52 @@ async function keepBluetoothOn() {
     same(f.posts(), [{ keepBluetoothOn: true }]);
 }
 
+// DiLink 5 stops with the car unless parked keep-alive is on. Turning it on arms the car: fresh read, warnings, one write.
+async function keepAwake() {
+    const off = { blockedBy: 'di5_keep_alive_off' }, sentry = '/api/surveillance/config';
+    let f = await loaded({}, off);
+    assert.strictEqual(f.get('raSimpleFixBtn').hidden, false);
+    f.answer = false;
+    await f.press('raSimpleFixBtn', status({}, off));
+    for (const words of ['12V battery', 'Sentry', 'people or pets', 'battery dies']) assert.ok(f.asked[0].body.includes(words), words);
+    assert.strictEqual(f.posts().length, 0, 'Cancel sends nothing');
+
+    f.answer = true;
+    await f.press('raSimpleFixBtn', status({}, off));
+    same(f.posts(), [{ di5ParkedKeepAlive: true, applyCurrentAccState: true }]);
+    await f.respond(sentry, { success: true });
+    await f.respond('status', status());
+    assert.strictEqual(f.state(), 'On. Unlocks and locks your parked car.');
+
+    // Practice only: nothing to arm, but the battery is still said.
+    f = await loaded({ dryRun: true }, off);
+    f.answer = false;
+    await f.press('raSimpleFixBtn', status({ dryRun: true }, off));
+    assert.ok(/12V battery/.test(f.asked[0].body) && !/people or pets/.test(f.asked[0].body), f.asked[0].body);
+
+    // Turned on from another screen meanwhile: nothing to ask.
+    f = await loaded({}, off);
+    await f.press('raSimpleFixBtn', status());
+    assert.strictEqual(f.asked.length + f.posts().length, 0);
+
+    // Refused, or accepted without effect: say so and keep the button.
+    for (const [reply, words] of [[{ success: false, error: 'No room' }, 'No room'], [{ success: true }, 'Could not save. Try again.']]) {
+        f = await loaded({}, off);
+        await f.press('raSimpleFixBtn', status({}, off));
+        await f.respond(sentry, reply);
+        await f.respond('status', status({}, off));
+        assert.strictEqual(f.get('raError').textContent, words);
+        assert.strictEqual(f.get('raSimpleFixBtn').hidden || f.get('raSimpleFixBtn').disabled, false);
+    }
+
+    // Saved, but the car no longer answers: claim nothing.
+    f = await loaded({}, off);
+    await f.press('raSimpleFixBtn', status({}, off));
+    await f.respond(sentry, { success: true });
+    await f.respond('status', { success: false, error: 'link lost' });
+    assert.strictEqual(f.state(), "Can't reach the car.");
+}
+
 // The shell looks for the row's name, so it needs the row and not its switch.
 async function changedRowsAreTagged() {
     const f = await loaded({ cloudFallback: false, notifyPush: true });
@@ -297,7 +343,8 @@ async function cannotAct() {
     for (const [reason, line] of [
         ['service_mode', 'Paused by Service Mode. Your car will not lock or unlock.'],
         ['low_battery', 'Paused: the battery is low. Your car will not lock or unlock.'],
-        ['car_on_only', 'Not working: Sentry is set to run only while the car is on.']
+        ['car_on_only', 'Not working: Sentry is set to run only while the car is on.'],
+        ['di5_keep_alive_off', 'Not working: your car will not lock or unlock once it is off.']
     ]) assert.strictEqual((await loaded({}, { blockedBy: reason })).state(), line);
     assert.ok(/^Practice only/.test((await loaded({ dryRun: true })).state()));
     assert.strictEqual((await loaded({ keepBluetoothOn: false })).state(), "Your phone won't work yet.");
@@ -334,7 +381,7 @@ async function lastCommand() {
 }
 
 (async () => {
-    for (const test of [beforeFirstStatus, ownKeysOnly, dialogs, keepBluetoothOn, changedRowsAreTagged, offlineReason, graceStartsAgain, changedElsewhere, backAfterAnOutage,
+    for (const test of [beforeFirstStatus, ownKeysOnly, dialogs, keepBluetoothOn, keepAwake, changedRowsAreTagged, offlineReason, graceStartsAgain, changedElsewhere, backAfterAnOutage,
         phonesKeepTheirCalibration, refusedByTheCar, unsavedEditsAreKept, cannotAct, keyLockedInside, lastCommand]) await test();
     console.log('remote access simple harness: ok');
 })().catch(e => { console.error(e); process.exit(1); });
