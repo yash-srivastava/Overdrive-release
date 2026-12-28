@@ -199,9 +199,9 @@ final class RemoteKeySequence {
                 return Write.PRIMER_NO_LONGER_NEEDED;
             }
             // MCU readiness gate: once per sequence, immediately before the first frame actually
-            // written, for door/power codes only. A disabled rail / missing auto service never
-            // reaches here (frame was null), so a wake is never triggered for them.
-            if (!gate.done && gatesReadiness(code)) {
+            // written. A disabled rail / missing auto service never reaches here (frame was
+            // null), so a wake is never triggered for them.
+            if (!gate.done) {
                 gate.done = true;
                 awaitControllerReady(port, code);
             }
@@ -272,14 +272,9 @@ final class RemoteKeySequence {
         return code == LOCK || code == UNLOCK || code == POWER_ON || code == POWER_OFF;
     }
 
-    private static boolean gatesReadiness(int code) {
-        // Door and power frames only. Horn/flash (FIND_CAR, FLASH_LIGHTS) never wake the MCU.
-        return code == LOCK || code == UNLOCK || code == POWER_ON || code == POWER_OFF;
-    }
-
     /**
-     * MCU readiness gate. The body controller drops door/power frames the HAL accepts while the
-     * MCU is asleep, so a sleeping MCU is woken and briefly polled before the first frame. The
+     * MCU readiness gate. The body controller drops frames the HAL accepts while the MCU is
+     * asleep, as it mostly is in a parked car, so it is woken and briefly polled first. The
      * gate always fails open: an unavailable status, a refused wake, or a timeout all proceed —
      * the existing cloud fallback is the backstop. Only a cancelled/revoked lease or an interrupt
      * stops the write, via {@link LocalActuationAbort} (no frame is written).

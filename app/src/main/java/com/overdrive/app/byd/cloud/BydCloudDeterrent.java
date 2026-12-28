@@ -190,13 +190,11 @@ public final class BydCloudDeterrent {
         try {
             VehicleCommandRouter.VehicleCommand command;
             switch (action) {
-                // A local remote-key write only confirms buffer acceptance, not that the
-                // vehicle flashed. Deterrents must use BYD Cloud's terminal result.
                 case "flash_lights":
-                    command = new VehicleCommandRouter.FlashLightsCommand(true);
+                    command = new VehicleCommandRouter.FlashLightsCommand();
                     break;
                 case "find_car":
-                    command = new VehicleCommandRouter.FindCarCommand(true);
+                    command = new VehicleCommandRouter.FindCarCommand();
                     break;
                 default:
                     logger.warn("Unknown deterrent action: " + action);

@@ -41,10 +41,8 @@ public class CloudCommandConfirmationContractTest {
     public void deterrentUsesRouterInsteadOfDirectCloudCalls() throws Exception {
         String source = readSource("byd/cloud/BydCloudDeterrent.java");
         assertTrue(source.contains("VehicleCommandRouter.getInstance().execute(command)"));
-        assertTrue(source.contains("new VehicleCommandRouter.FindCarCommand(true)"));
-        assertTrue(source.contains("new VehicleCommandRouter.FlashLightsCommand(true)"));
-        assertFalse(source.contains("new VehicleCommandRouter.FindCarCommand()"));
-        assertFalse(source.contains("new VehicleCommandRouter.FlashLightsCommand()"));
+        assertTrue(source.contains("new VehicleCommandRouter.FindCarCommand()"));
+        assertTrue(source.contains("new VehicleCommandRouter.FlashLightsCommand()"));
         int execute = source.indexOf(
                 "CommandResult result = VehicleCommandRouter.getInstance().execute(command);");
         int mark = source.indexOf("EventTimelineCollector.recordDeterrentFired(", execute);

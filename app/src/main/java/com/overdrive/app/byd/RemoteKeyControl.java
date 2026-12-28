@@ -140,7 +140,7 @@ public final class RemoteKeyControl {
 
     /**
      * MCU readiness gate kill switch: {@code vehicle.remoteKeyMcuReadyGateDisabled = true} skips
-     * the status read / wake / wait before door and power frames. Default (absent or malformed)
+     * the status read / wake / wait before a command. Default (absent or malformed)
      * is gate ON. Read like {@link #isEnabled()} so the two switches can never disagree about how
      * config failures are treated.
      */
