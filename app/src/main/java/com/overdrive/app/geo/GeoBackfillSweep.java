@@ -9,6 +9,7 @@ import org.json.JSONObject;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.function.BiPredicate;
 import java.util.function.Function;
@@ -91,6 +92,7 @@ public final class GeoBackfillSweep {
             try { dirs.addAll(sm.getAllSurveillanceDirs()); } catch (Throwable ignored) {}
             try { dirs.addAll(sm.getAllRecordingsDirs()); } catch (Throwable ignored) {}
             try { dirs.addAll(sm.getAllProximityDirs()); } catch (Throwable ignored) {}
+            dirs = uniqueDirectories(dirs);
 
             GeocodingResolver resolver = GeocodingResolver.getInstance();
 
@@ -119,6 +121,10 @@ public final class GeoBackfillSweep {
             logger.warn("Geo backfill sweep error: " + t.getMessage());
         }
         return merged;
+    }
+
+    static List<File> uniqueDirectories(List<File> directories) {
+        return new ArrayList<>(new LinkedHashSet<>(directories));
     }
 
     // Inject reads and resolutions so the work budget can be tested without disk/network I/O.
