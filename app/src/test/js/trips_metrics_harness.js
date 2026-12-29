@@ -13,7 +13,9 @@ const ctx = {
     beginPath() {}, arc(...args) { this.arcArgs = args; },
     stroke() { strokes.push([this.lineWidth, this.strokeStyle, this.arcArgs]); }
 };
-node('scoreCircleCanvas').getContext = node('rangeCircleCanvas').getContext = () => ctx;
+for (const id of ['scoreCircleCanvas', 'rangeCircleCanvas', 'costCircleCanvas', 'costCircleCanvasActive']) {
+    node(id).getContext = () => ctx;
+}
 const tiers = ['poor', 'average', 'good', 'excellent'];
 const pills = tiers.map(tier => {
     const classes = new Set(['t-' + tier]);
@@ -23,7 +25,7 @@ const pending = [];
 const sandbox = {
     window: { devicePixelRatio: 2 }, AbortController, console,
     document: { getElementById: node, querySelectorAll: () => pills },
-    BYD: { i18n: { t: k => k }, units: { distVal: x => x, per100Val: x => x, effVal: x => x,
+    BYD: { i18n: { t: (k, args) => args ? args.kwh : k }, units: { perDistLabel: () => '/km', distVal: x => x, per100Val: x => x, effVal: x => x,
         num: (v, d) => v.toFixed(d), money: (v, sym, d) => sym + v.toFixed(d) } },
     fetch: (url, options) => new Promise(resolve => pending.push({ url, options, resolve }))
 };
@@ -53,6 +55,18 @@ assert.strictEqual(text('Consumption'), '25.0%');
 assert.strictEqual(text('Efficiency2'), '--');
 page._applySummaryPayload({ period: { ...period, totalDistanceKm: 0.5 } });
 assert.strictEqual(text('Consumption'), '--');
+// a daemon that says which distance has an energy figure: the average covers only that
+page._applySummaryPayload({ period: { ...period, consumptionKm: 60, consumptionKwh: 9 } });
+assert.deepStrictEqual(['Energy', 'Consumption', 'Efficiency2'].map(text), ['20.0', '15.0', '6.7']);
+// the cost-per-distance card divides the same two figures, not the loaded trips
+assert.deepStrictEqual([node('costPerKmValue').textContent, node('costFormulaCapsule').textContent],
+    ['$0.07', '0.150']);
+// none known, or the battery ended fuller: no average, and no battery-% stand-in
+for (const known of [{ consumptionKm: 0, consumptionKwh: 0 }, { consumptionKm: 60, consumptionKwh: -1 }]) {
+    page._applySummaryPayload({ period: { ...period, ...known } });
+    assert.deepStrictEqual(['Consumption', 'Efficiency2'].map(text), ['--', '--']);
+    assert.strictEqual(node('costPerKmValue').textContent, '--');
+}
 page._periodTotals = null;
 page.trips = [];
 page.updatePeriodSummary();

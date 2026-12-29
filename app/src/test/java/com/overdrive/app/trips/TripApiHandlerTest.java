@@ -9,7 +9,10 @@ import org.junit.rules.TemporaryFolder;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.zip.GZIPOutputStream;
 
@@ -188,6 +191,49 @@ public class TripApiHandlerTest {
         // the first 100 m: no rate per km yet
         trip.distanceKm = 0.05;
         assertEquals(0, TripApiHandler.currentTripJson(trip).getJSONObject("trip").getDouble("costPerKm"), 0);
+    }
+
+    @Test
+    public void periodAveragesCoverOnlyDistanceWhoseEnergyIsKnown() throws Exception {
+        TripRecord normal = tripOf(20, 50, 47);
+        TripRecord recovered = tripOf(15, 0, 0);
+        TripRecord downhill = tripOf(10, 30, 31);
+        TripRecord engine = tripOf(30, 10, 9.5);
+        engine.isPhev = true;
+        engine.fuelPctStart = 60;
+        engine.fuelPctEnd = 55;
+        TripRecord metered = tripOf(10, 0, 0);   // no kWh pair, only the car's consumption counter
+        metered.elecConStart = 0;
+        metered.elecConEnd = 1.5;
+        TrackingManager manager = new TrackingManager();
+        manager.database = new TrackingDatabase();
+        manager.database.period = Arrays.asList(normal, recovered, downhill, engine, metered);
+
+        JSONObject period = new TripApiHandler(manager)
+                .handleRequest("/api/trips/summary", "GET", new HashMap<>(), null).getJSONObject("period");
+
+        assertEquals(85, period.getDouble("totalDistanceKm"), 0.001);
+        assertEquals(5, period.getDouble("totalEnergyKwh"), 0.001);
+        assertEquals(40, period.getDouble("consumptionKm"), 0.001);
+        assertEquals(3.5, period.getDouble("consumptionKwh"), 0.001);   // 4.5 drawn, 1 regained
+        assertEquals(70, period.getDouble("fuelKm"), 0.001);          // all but the recovered trip
+        assertFalse(normal.toSummaryJson().getBoolean("engineRan"));
+        assertTrue(engine.toSummaryJson().getBoolean("engineRan"));
+        assertFalse(TripApiHandler.currentTripJson(normal).getJSONObject("trip").getBoolean("engineRan"));
+
+        // a hybrid whose engine use was never read: no flag at all
+        engine.fuelPctStart = engine.fuelPctEnd = -1;
+        engine.litresUsed = 0;
+        assertFalse(engine.toJson().has("engineRan"));
+        assertFalse(TripApiHandler.currentTripJson(engine).getJSONObject("trip").has("engineRan"));
+    }
+
+    private static TripRecord tripOf(double km, double kwhStart, double kwhEnd) {
+        TripRecord trip = new TripRecord();
+        trip.distanceKm = km;
+        trip.kwhStart = kwhStart;
+        trip.kwhEnd = kwhEnd;
+        return trip;
     }
 
     private static void assertStatus(TripApiHandler handler, String uri, String method, int status)
@@ -417,8 +463,19 @@ public class TripApiHandlerTest {
 
     private static final class TrackingDatabase extends TripDatabase {
         TripRecord trip;
+        List<TripRecord> period;
         int tripReads;
         long lastId;
+
+        @Override
+        public synchronized List<WeeklyRollup> getRecentWeeklyRollups(int weeks) {
+            return new ArrayList<>();
+        }
+
+        @Override
+        public synchronized List<TripRecord> getTripsBetweenWithoutMoments(long from, long to, int limit) {
+            return period;
+        }
 
         @Override
         public synchronized TripRecord getTrip(long id) {

@@ -335,6 +335,7 @@ public class TripRecord {
             json.put("fuelCost", fuelCost);
             json.put("electricCost", electricCost);
             json.put("iceSeconds", iceSeconds());
+            json.put("engineRan", engineRan());   // left out when unknown
             if (includeDetails) {
                 json.put("microMomentsJson", microMomentsJson != null ? microMomentsJson : "");
                 json.put("telemetryFilePath", telemetryFilePath != null ? telemetryFilePath : "");

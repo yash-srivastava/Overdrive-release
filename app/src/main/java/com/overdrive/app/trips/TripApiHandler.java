@@ -620,6 +620,7 @@ public class TripApiHandler {
         double distance = 0, energy = 0, cost = 0, socDelta = 0, litres = 0, fuelCost = 0;
         long duration = 0, scoreSum = 0;
         int scored = 0;
+        double consumptionKwh = 0, consumptionKm = 0, fuelKm = 0;
         boolean anyPhev = false;
         for (TripRecord t : trips) {
             enrichTripEnergy(t);
@@ -643,6 +644,18 @@ public class TripApiHandler {
             if (t.isPhev) anyPhev = true;
             litres += t.litresUsed;
             fuelCost += t.fuelCost;
+
+            // Averages take only distance whose energy is known (a recovered or partial trip has none), and
+            // engine kilometres would read as free electric driving. Without a kWh reading a flat SoC counts as
+            // zero, since the drops are estimated: taking only those would read too high.
+            boolean known = (t.kwhStart > 0 && t.kwhEnd > 0) || t.hasMeteredEnergy()
+                    || (nominalKwh > 0 && t.socStart > 0 && t.socStart == t.socEnd);
+            boolean electric = known && Boolean.FALSE.equals(t.engineRan());
+            if (electric) {
+                consumptionKwh += t.getSignedEnergyKwh();
+                consumptionKm += t.distanceKm;
+            }
+            if (electric || t.litresUsed > 0.05) fuelKm += t.distanceKm;
         }
 
         JSONObject period = new JSONObject();
@@ -652,6 +665,9 @@ public class TripApiHandler {
         period.put("scoredTrips", scored);
         if (scored > 0) period.put("avgScore", scoreSum / scored);
         period.put("totalEnergyKwh", energy);
+        period.put("consumptionKwh", consumptionKwh);
+        period.put("consumptionKm", consumptionKm);
+        period.put("fuelKm", fuelKm);
         period.put("totalSocDelta", socDelta);
         period.put("totalCost", cost);
         period.put("totalLitres", litres);
@@ -1498,6 +1514,7 @@ public class TripApiHandler {
         live.put("electricityRate", roundTo(trip.electricityRate, 4));
         live.put("fuelPricePerL", roundTo(trip.fuelPricePerL, 3));
         live.put("isPhev", trip.isPhev);
+        live.put("engineRan", trip.engineRan());   // left out when unknown
         live.put("socStart", roundTo(trip.socStart, 1));
         live.put("socNow", roundTo(trip.socEnd, 1));
         response.put("trip", live);
