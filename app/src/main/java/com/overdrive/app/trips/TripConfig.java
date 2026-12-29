@@ -72,16 +72,7 @@ public class TripConfig {
         try {
             JSONObject section = UnifiedConfigManager.loadConfig().optJSONObject(SECTION);
             if (section != null) {
-                // An explicitly persisted value always wins (including false —
-                // a user who turned this off must stay off). Only an ABSENT key
-                // falls back to the new default.
-                enabled = section.optBoolean("enabled", DEFAULT_ENABLED);
-                setElectricityRate(section.optDouble("electricityRate", 0));
-                currency = section.optString("currency", "");
-                distanceUnit = section.optString("distanceUnit", "km");
-                tankCapacityL = section.optDouble("tankCapacityL", 0);
-                fuelPricePerL = section.optDouble("fuelPricePerL", 0);
-                fuelUnit = section.optString("fuelUnit", "L");
+                apply(section);
                 logger.info("Config loaded: enabled=" + enabled + " rate=" + electricityRate + " " + currency
                         + " unit=" + distanceUnit + " tankL=" + tankCapacityL + " fuelPrice=" + fuelPricePerL
                         + " fuelUnit=" + fuelUnit);
@@ -95,6 +86,37 @@ public class TripConfig {
             enabled = false;
             return false;
         }
+    }
+
+    /**
+     * Re-read before a change. loadConfig() answers defaults when the read fails, which a
+     * save would write over the real values; here a failed read changes nothing.
+     *
+     * @return false if the store could not be read; an absent section is not a failure
+     */
+    public boolean reload() {
+        try {
+            JSONObject section = UnifiedConfigManager.readDurableConfigStrict().optJSONObject(SECTION);
+            if (section != null) apply(section);
+            return true;
+        } catch (Exception e) {
+            logger.error("Config reload error: " + e.getMessage());
+            return false;
+        }
+    }
+
+    /** Take a stored section, or an earlier toJson() to undo an unsaved change. */
+    void apply(JSONObject section) {
+        // An explicitly persisted value always wins (including false —
+        // a user who turned this off must stay off). Only an ABSENT key
+        // falls back to the new default.
+        enabled = section.optBoolean("enabled", DEFAULT_ENABLED);
+        setElectricityRate(section.optDouble("electricityRate", 0));
+        currency = section.optString("currency", "");
+        distanceUnit = section.optString("distanceUnit", "km");
+        tankCapacityL = section.optDouble("tankCapacityL", 0);
+        fuelPricePerL = section.optDouble("fuelPricePerL", 0);
+        fuelUnit = section.optString("fuelUnit", "L");
     }
 
     /**
