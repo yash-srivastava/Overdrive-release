@@ -459,6 +459,23 @@ public class TripApiHandlerTest {
     }
 
     @Test
+    public void aFirstPriceStoresTheCurrencyTheDriverSaw() throws Exception {
+        TrackingManager manager = new TrackingManager();
+        TripApiHandler handler = new TripApiHandler(manager);
+        manager.config.setCurrency("");
+        manager.config.stored = manager.config.toJson();
+
+        assertTrue(post(handler, "{\"distanceUnit\":\"mi\"}").getBoolean("success"));
+        assertEquals("no price, no currency", "", manager.config.stored.getString("currency"));
+        assertTrue(post(handler, "{\"electricityRate\":0.2}").getBoolean("success"));
+        assertEquals("$", manager.config.stored.getString("currency"));
+
+        manager.config.stored.put("currency", "EUR");   // picked on Charging meanwhile
+        assertTrue(post(handler, "{\"electricityRate\":0.3}").getBoolean("success"));
+        assertEquals("EUR", manager.config.stored.getString("currency"));
+    }
+
+    @Test
     public void unreadableStoreOrFailedSaveChangesNothing() throws Exception {
         for (boolean readFails : new boolean[]{true, false}) {
             TrackingManager manager = new TrackingManager();
