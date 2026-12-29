@@ -168,12 +168,20 @@ public class LogUploaderRedactionTest {
     public void masksGpsPairsAndNamedCoordinateFields() {
         String raw = "GpsMonitor: GPS: -12.345678, 45.6789 (speed=0.0m/s, fixAge=unknown)\n"
                 + "GPS: Sending location - lat=+12.34 lng=-4.56e-2\n"
+                + "GpsMonitor: Loaded GPS from primary cache: 12.345678, -98.765432\n"
+                + "GpsMonitor: Initialized (IPC mode) - cached: 12.345678, -98.765432 (loadedFromCache=true)\n"
+                + "CacheStats: cached: 12.345678, -98.765432\n"
                 + "{\"latitude\":\"12.5\",\"longitude\":-0.25,\"latency\":12.5}\n"
                 + "GPS: Auto-starting GPS tracking\n";
-        assertEquals("GpsMonitor: GPS: [REDACTED_COORDINATE] (speed=0.0m/s, fixAge=unknown)\n"
+        String expected = "GpsMonitor: GPS: [REDACTED_COORDINATE] (speed=0.0m/s, fixAge=unknown)\n"
                 + "GPS: Sending location - lat=[REDACTED_COORDINATE] lng=[REDACTED_COORDINATE]\n"
+                + "GpsMonitor: Loaded GPS from primary cache: [REDACTED_COORDINATE]\n"
+                + "GpsMonitor: Initialized (IPC mode) - cached: [REDACTED_COORDINATE] (loadedFromCache=true)\n"
+                + "CacheStats: cached: 12.345678, -98.765432\n"
                 + "{\"latitude\":\"[REDACTED_COORDINATE]\",\"longitude\":[REDACTED_COORDINATE],\"latency\":12.5}\n"
-                + "GPS: Auto-starting GPS tracking\n", LogUploader.redact(raw));
+                + "GPS: Auto-starting GPS tracking\n";
+        assertEquals(expected, LogUploader.redact(raw));
+        assertEquals(expected, LogUploader.redact(expected));
     }
 
     @Test
