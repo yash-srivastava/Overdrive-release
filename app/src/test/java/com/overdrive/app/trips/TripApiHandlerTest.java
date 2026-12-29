@@ -122,6 +122,19 @@ public class TripApiHandlerTest {
         assertEquals(1, points.length());
         assertEquals(47.5, points.getJSONArray(0).getDouble(0), 0);
         assertEquals(8.5, points.getJSONArray(0).getDouble(1), 0);
+
+        StringBuilder drive = new StringBuilder();
+        for (int i = 0; i < 1000; i++) drive.append("{\"t\":").append(i).append(",\"la\":").append(47 + i / 1000.0).append(",\"lo\":8.5}\n");
+        File longer = temp.newFile("43.jsonl.gz");
+        try (GZIPOutputStream gzip = new GZIPOutputStream(Files.newOutputStream(longer.toPath()))) {
+            gzip.write(drive.toString().getBytes(StandardCharsets.UTF_8));
+        }
+        trip.telemetryFilePath = longer.getPath();
+        assertEquals(1000, handler.handleRequest(path + "/gps", "GET", null, null).getJSONArray("gps").length());
+        JSONArray thinned = handler.handleRequest(path + "/gps?points=300", "GET", null, null).getJSONArray("gps");
+        assertEquals("every 4th fix and the last one", 251, thinned.length());
+        assertEquals(47, thinned.getJSONArray(0).getDouble(0), 0);
+        assertEquals(47.999, thinned.getJSONArray(250).getDouble(0), 1e-9);
     }
 
     @Test
@@ -226,6 +239,49 @@ public class TripApiHandlerTest {
         engine.litresUsed = 0;
         assertFalse(engine.toJson().has("engineRan"));
         assertFalse(TripApiHandler.currentTripJson(engine).getJSONObject("trip").has("engineRan"));
+    }
+
+    @Test
+    public void periodSaysWhichTripsItsCostCovers() throws Exception {
+        TripRecord krone = tripOf(20, 50, 47);
+        krone.electricityRate = 2;
+        krone.electricCost = krone.tripCost = 6;
+        krone.currency = "kr";
+        TripRecord downhill = tripOf(10, 30, 31);   // drew nothing: priced, at zero
+        downhill.electricityRate = 2;
+        TripRecord unpriced = tripOf(15, 0, 0);
+        TrackingManager manager = new TrackingManager();
+        manager.database = new TrackingDatabase();
+        manager.database.period = Arrays.asList(krone, downhill, unpriced);
+        TripApiHandler handler = new TripApiHandler(manager);
+
+        JSONObject period = handler.handleRequest("/api/trips/summary", "GET", new HashMap<>(), null).getJSONObject("period");
+        assertEquals(2, period.getInt("pricedTrips"));
+        assertFalse(period.getBoolean("mixedCurrencies"));
+        assertEquals("kr", period.getString("costCurrency"));
+        assertEquals(0, period.getInt("partlyPricedTrips"));
+
+        TripRecord engine = tripOf(20, 50, 47);   // the engine ran, its litres were not measured
+        engine.isPhev = true;
+        engine.iceSecondsAtomic.set(600);
+        engine.electricityRate = 2;
+        engine.electricCost = engine.tripCost = 6;
+        engine.currency = "kr";
+        manager.database.period = Arrays.asList(krone, engine);
+        period = handler.handleRequest("/api/trips/summary", "GET", new HashMap<>(), null).getJSONObject("period");
+        assertEquals(1, period.getInt("partlyPricedTrips"));
+        assertEquals(2, period.getInt("pricedTrips"));
+
+        TripRecord dollars = tripOf(20, 50, 47);   // no currency stored: the one in the settings
+        dollars.electricityRate = 2;
+        dollars.electricCost = dollars.tripCost = 6;
+        manager.database.period = Arrays.asList(krone, dollars);
+        period = handler.handleRequest("/api/trips/summary", "GET", new HashMap<>(), null).getJSONObject("period");
+        assertTrue(period.getBoolean("mixedCurrencies"));
+        assertFalse(period.has("costCurrency"));
+        manager.database.period = Arrays.asList(dollars);
+        period = handler.handleRequest("/api/trips/summary", "GET", new HashMap<>(), null).getJSONObject("period");
+        assertEquals("USD", period.getString("costCurrency"));
     }
 
     private static TripRecord tripOf(double km, double kwhStart, double kwhEnd) {
