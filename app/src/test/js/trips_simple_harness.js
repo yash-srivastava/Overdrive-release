@@ -55,7 +55,8 @@ assert.ok(state.asked.includes('/api/trips/1/gps?points=400'));
 assert.deepStrictEqual(plain(p.simpleCost(trip())), ['€0.85', 'cost']);
 assert.strictEqual(plain(p.simpleCost(trip({ engineRan: true, isPhev: true })))[1], 'cost_no_petrol');
 assert.strictEqual(plain(p.simpleCost(trip({ engineRan: true, isPhev: true, fuelCost: 0.85, electricCost: 0 })))[1], 'cost_no_electricity');
-assert.strictEqual(plain(p.simpleCost(trip({ tripCost: 0 })))[0], '€0.85', "recorded before a rate: today's rate");
+assert.strictEqual(plain(p.simpleCost(trip({ engineRan: undefined, isPhev: true })))[1], 'cost_partial', 'engine use unknown: petrol may be missing');
+assert.strictEqual(plain(p.simpleCost(trip({ tripCost: 0, currency: '$' })))[0], '€0.85', "recorded before a rate: today's rate, in today's currency");
 assert.strictEqual(p.simpleCost(trip({ tripCost: 0, engineRan: true, isPhev: true })), null, 'electricity alone is not the cost of a petrol trip');
 // ---- period
 const totals = o => { p._periodTotals = Object.assign({ tripCount: 10, totalDistanceKm: 121, totalEnergyKwh: 20.9, totalCost: 5.2, totalLitres: 0, anyPhev: false, consumptionKm: 100, consumptionKwh: 17, fuelKm: 0, pricedTrips: 10 }, o); p.renderSimple(); return els.tsTotals.innerHTML; };
@@ -68,6 +69,7 @@ assert.ok(totals({ totalLitres: 5, totalFuelCost: 5.2, anyPhev: true }).includes
 assert.ok(totals({ totalLitres: 5, totalFuelCost: 3, anyPhev: true }).includes('<span>cost</span>'));
 assert.ok(totals({ partlyPricedTrips: 2, anyPhev: true }).includes('cost_no_petrol'), 'the engine ran but its litres were not measured');
 assert.ok(totals({ totalLitres: 5, totalFuelCost: 3, partlyPricedTrips: 2, anyPhev: true }).includes('cost_partial'));
+assert.ok(totals({ pricedTrips: 9, totalLitres: 5, anyPhev: true }).includes('cost_partial'), 'petrol and one trip missing');
 assert.ok(totals({ costCurrency: 'kr' }).includes('kr5.20'), 'old trips in another currency keep it');
 assert.ok(!totals({ mixedCurrencies: true }).includes('€'), 'two currencies have no sum');
 p.electricityRate = 0;

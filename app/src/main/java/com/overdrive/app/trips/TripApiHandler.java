@@ -673,8 +673,8 @@ public class TripApiHandler {
             // A trip that drew nothing is priced too: it cost zero.
             if (t.tripCost > 0 || (electric && t.electricityRate > 0)) pricedTrips++;
             if (t.tripCost > 0) {
-                // A hybrid's cost can lack its petrol (no price, or litres not measured) or its electricity.
-                boolean noPetrol = t.fuelCost <= 0 && Boolean.TRUE.equals(t.engineRan());
+                // A hybrid's cost can lack its petrol (no price, litres not measured, engine use unknown) or its electricity.
+                boolean noPetrol = t.fuelCost <= 0 && !Boolean.FALSE.equals(t.engineRan());
                 if (noPetrol || (t.fuelCost > 0 && t.electricCost <= 0 && e > 0)) partlyPricedTrips++;
                 currencies.add(t.currency != null && !t.currency.isEmpty() ? t.currency
                         : config != null ? config.getCurrency() : "");

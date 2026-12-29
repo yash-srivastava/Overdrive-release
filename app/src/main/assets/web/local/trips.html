@@ -2066,6 +2066,8 @@
             --trip-sticky-top: var(--page-header-h, 0px);
             --trip-sticky-detail-top: var(--page-header-h, 0px);
         }
+        /* Car: the buttons of an open trip start below the tap area of "Back to classic". */
+        html[data-od-ui][data-android-embed="1"] .detail-header { padding-top: 16px; }
         /* The period chips stop with the trips: under them now come the driving stats and the settings. */
         html[data-od-ui] #tripListView > #tripFilters.trips-period-sticky { position: static; }
         html[data-od-ui] #tripEnableFromEmpty { display: none !important; } /* #tsNote has this button */
@@ -2301,7 +2303,7 @@
                     <div class="rec-new" data-tab="trips">
                         <div class="card rec-fix" id="tsNote" role="status"><span id="tsNoteText"></span><button type="button" class="btn btn-primary" id="tsNoteBtn"></button></div>
                         <div class="card ts-last" id="tsLast">
-                            <div class="ts-map" id="tsMap" aria-hidden="true"></div>
+                            <div class="ts-map" id="tsMap" aria-hidden="true" data-screenshot-private></div>
                             <div class="ts-last-text">
                                 <!-- Real button: keyboard / screen-reader way into the trip; its click bubbles to the card. -->
                                 <button type="button" class="ts-open"><span><small id="tsLastWhen"></small><b id="tsLastTitle"></b></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
@@ -2400,7 +2402,7 @@
                     </div>
 
                     <!-- Trip settings (Settings tab). Storage moved to storage.html. -->
-                    <div class="card ts-settings" data-tab="storage">
+                    <div class="card ts-settings ts-off" data-tab="storage">
                         <div class="card-header">
                             <div class="card-title">
                                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/></svg>

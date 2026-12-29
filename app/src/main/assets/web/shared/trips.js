@@ -721,7 +721,11 @@ const TRIPS = {
                 this._liveTripShown = false;
                 this._tripJustEnded = true;   // until the list is read again
                 // the finished row is written a moment after the trip ends
-                setTimeout(() => this._reloadTripsAfterRepricing(), 8000);
+                setTimeout(() => {
+                    this._reloadTripsAfterRepricing();
+                    this.loadRange();
+                    this.loadDna();
+                }, 8000);
             }
             return;
         }
@@ -749,7 +753,7 @@ const TRIPS = {
             ? BYD.units.num(BYD.units.per100Val(trip.whPerKm / 10), 1) : '--');
         this.setEl('liveTripAverageLabel', BYD.units.consumptionLabel());
         const battery = document.getElementById('liveTripBattery');
-        if (battery) battery.innerHTML = trip.socStart > 0 && trip.socNow > 0 ? this.simpleBattery(trip.socStart, trip.socNow) : '--';
+        if (battery && this.simpleBattery) battery.innerHTML = trip.socStart > 0 && trip.socNow > 0 ? this.simpleBattery(trip.socStart, trip.socNow) : '--';
         const fuelTile = document.getElementById('liveTripFuelTile');
         if (fuelTile) fuelTile.style.display = trip.isPhev ? '' : 'none';
         if (trip.isPhev) {

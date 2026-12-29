@@ -279,6 +279,9 @@ public class TripApiHandlerTest {
         period = handler.handleRequest("/api/trips/summary", "GET", new HashMap<>(), null).getJSONObject("period");
         assertTrue(period.getBoolean("mixedCurrencies"));
         assertFalse(period.has("costCurrency"));
+        manager.database.period = Arrays.asList(dollars);
+        period = handler.handleRequest("/api/trips/summary", "GET", new HashMap<>(), null).getJSONObject("period");
+        assertEquals("USD", period.getString("costCurrency"));
     }
 
     private static TripRecord tripOf(double km, double kwhStart, double kwhEnd) {

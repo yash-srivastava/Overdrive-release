@@ -23,17 +23,20 @@ Object.assign(TRIPS, {
 
     _simpleInit() {
         this._nameAdvancedTile();
+        // The car app has its texts before the menu script has made the switch.
+        document.addEventListener('app-shell:ready', () => this._nameAdvancedTile());
         window.addEventListener('od:ui-mode', () => {
+            // The radar sizes itself from its box, hidden until now; the tabs show it in a listener of their own.
+            requestAnimationFrame(() => {
+                const radar = document.getElementById('radarChart');
+                if (!radar || !this.radarScoresCache) return;
+                radar.style.width = radar.style.height = '';
+                this.renderRadar(radar, this.radarScoresCache);
+            });
             if (!this._simpleOn()) return;
             // Simple only offers 7 and 30 days: a window picked in Advanced would show without its name.
             if (document.documentElement.getAttribute('data-od-ui') === 'simple' && this._hydrated
                     && (this.rangeFromMs != null || (this.currentDays !== 7 && this.currentDays !== 30))) this.filterByDays(7);
-            // The radar sizes itself from its box, hidden until now.
-            const radar = document.getElementById('radarChart');
-            if (radar && this.radarScoresCache) {
-                radar.style.width = radar.style.height = '';
-                this.renderRadar(radar, this.radarScoresCache);
-            }
             this._drawSimple();
         });
         if (BYD.i18n.onChange) BYD.i18n.onChange(() => this._drawSimple());
@@ -43,7 +46,7 @@ Object.assign(TRIPS, {
     /** This page shows information, not options: the app-wide switch says what it brings here, and that it is app-wide. */
     _nameAdvancedTile() {
         const input = document.getElementById('odAdvHere');
-        const name = input && input.closest('label').querySelector('[data-i18n]');
+        const name = input && input.closest('label').querySelector('[data-i18n="ui_mode.show_advanced"]');
         if (!name) return;
         name.removeAttribute('data-i18n');
         name.innerHTML = '<span data-i18n="trip.simple.charts">' + this.esc(BYD.i18n.t('trip.simple.charts')) + '</span>'
@@ -56,6 +59,7 @@ Object.assign(TRIPS, {
         if (!this._simpleOn() || !document.getElementById('tsLast')) return;
         // Not read from the car: its switches and rate would show made-up values.
         document.querySelector('.ts-settings').classList.toggle('ts-off', !this._configLoaded);
+        document.getElementById('tripsEnabled').setAttribute('aria-label', this._ts('record'));
         document.getElementById('tsPeriod').classList.toggle('ts-off', !!this._listFailed && !this.trips.length);
         this._simpleNote();
         this._simpleLast();
@@ -118,17 +122,17 @@ Object.assign(TRIPS, {
         return this._simpleVolume(litres);
     },
 
-    /** The cost as [text, label key]; the label says when one of a hybrid's two parts is missing. Null when unknown. */
+    /** The cost as [text, label key]; the label says when one of a hybrid's two parts is or may be missing. Null when unknown. */
     simpleCost(t) {
-        const cur = t.currency || this.currency || '$', engine = this._simpleEngine(t);
+        const engine = this._simpleEngine(t);
         if (t.tripCost > 0) {
-            const key = engine === true && !(t.fuelCost > 0) ? 'cost_no_petrol'
-                : t.fuelCost > 0 && !(t.electricCost > 0) && t.energyUsedKwh > 0 ? 'cost_no_electricity' : 'cost';
-            return [BYD.units.money(t.tripCost, cur, 2), key];
+            const key = t.fuelCost > 0 ? (!(t.electricCost > 0) && t.energyUsedKwh > 0 ? 'cost_no_electricity' : 'cost')
+                : engine === true ? 'cost_no_petrol' : engine === null ? 'cost_partial' : 'cost';
+            return [BYD.units.money(t.tripCost, t.currency || this.currency || '$', 2), key];
         }
         // Recorded before a rate was set: today's rate, as in the classic list.
         if (engine === false && t.energyUsedKwh > 0 && this.electricityRate > 0) {
-            return [BYD.units.money(t.energyUsedKwh * this.electricityRate, cur, 2), 'cost'];
+            return [BYD.units.money(t.energyUsedKwh * this.electricityRate, this.currency || '$', 2), 'cost'];
         }
         return null;
     },
@@ -203,7 +207,11 @@ Object.assign(TRIPS, {
     /** The route of the last trip: read once per trip, not on every draw. */
     async _simpleMap(t) {
         const box = document.getElementById('tsMap');
-        if (this._simpleMapId === t.id) return;
+        if (this._simpleMapId === t.id) {
+            // Drawn or fitted while its card was hidden, it has no size yet.
+            if (this._simpleLeaflet && !this._simpleLeaflet.getSize().x) this._simpleFit();
+            return;
+        }
         this._simpleMapId = t.id;
         if (this._simpleLeaflet) { this._simpleLeaflet.remove(); this._simpleLeaflet = null; }
         box.classList.remove('is-shown');
@@ -275,7 +283,7 @@ Object.assign(TRIPS, {
             const missing = !fuel && (partial || p.totalLitres > 0.05) ? 'cost_no_petrol'
                 : kwh > 0 && cost - fuel < 0.005 ? 'cost_no_electricity' : partial ? 'cost_partial' : '';
             return this.simpleCell(this.esc(BYD.units.money(cost, p.costCurrency || this.currency || '$', 2)), '',
-                missing ? this._ts(missing) : some ? this._ts('cost_some', { priced: p.pricedTrips, total: p.tripCount }) : this._ts('cost'));
+                missing ? this._ts(some ? 'cost_partial' : missing) : some ? this._ts('cost_some', { priced: p.pricedTrips, total: p.tripCount }) : this._ts('cost'));
         }
         if (this.electricityRate > 0) {
             return kwh > 0 && !p.anyPhev ? this.simpleCell(this.esc(BYD.units.money(kwh * this.electricityRate, this.currency || '$', 2)), '', this._ts('cost')) : '';
@@ -318,7 +326,7 @@ Object.assign(TRIPS, {
         const small = (v) => v ? this._simplePart(v[0], v[1]) : '';
         this._simpleHtml('tsList', Object.keys(groups).map((day) => '<h3 class="day-header">' + this.esc(day) + '</h3><div class="card ts-day">'
             + groups[day].map((t) => {
-                const cost = this.simpleCost(t), used = [small(this._simpleRowEnergy(t)), small(this.simplePetrol(t))].filter(Boolean).join(' + ');
+                const cost = this.simpleCost(t), used = [small(this._simpleRowEnergy(t)), small(this.simplePetrol(t))].filter(Boolean).join(' · ');
                 return '<button type="button" class="ts-row" data-trip="' + this.esc(t.id) + '"><span class="ts-time">' + this.esc(BYD.clock.time(new Date(t.startTime), lang)) + '</span>'
                     + '<b class="ts-dist">' + this.esc(this._simpleDist(t.distanceKm || 0)) + '</b><span class="ts-dur">' + this.esc(this.formatDuration(t.durationSeconds)) + '</span>'
                     + '<span class="ts-used">' + used + '</span><b class="ts-cost">' + (cost ? this.esc(cost[0]) + (plus[cost[1]] ? ' <small>' + this.esc(plus[cost[1]]) + '</small>' : '') : '') + '</b>'
@@ -339,8 +347,8 @@ Object.assign(TRIPS, {
     _simpleDriving() {
         const dna = this.radarScoresCache, range = this._lastRangePayload && this._lastRangePayload.range;
         const score = dna && dna.overall > 0 ? BYD.units.num(dna.overall) + ' /100' : '';
-        // A hybrid's range is with its petrol: the car sends that sum when it knows both.
-        const km = range && range.predictedRangeKm > 0 ? BYD.units.dist(this._lastRangePayload.totalRangeKm || range.predictedRangeKm) : '';
+        // A hybrid's range is with its petrol: the car sends that sum when it knows both. During a drive it is out of date.
+        const km = range && range.predictedRangeKm > 0 && !this._liveTripShown && !this._tripJustEnded ? BYD.units.dist(this._lastRangePayload.totalRangeKm || range.predictedRangeKm) : '';
         this.setEl('tsScore', score);
         this.setEl('tsRange', km);
         // Without a learned petrol range, that sum is mostly the car's own figure.
