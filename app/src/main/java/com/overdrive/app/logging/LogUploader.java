@@ -337,7 +337,8 @@ public final class LogUploader {
                     + "|failed to (?:to )?refresh session ))[A-Za-z0-9._-]+(?=\")");
     private static final String COORDINATE = "[+-]?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?";
     private static final Pattern GPS_PAIR_REDACTOR = Pattern.compile(
-            "(?i)(\\bGPS:\\s*)" + COORDINATE + "\\s*,\\s*" + COORDINATE);
+            "(?i)((?:\\bGPS|\\bloaded\\s+GPS\\s+from\\s+[^:\\r\\n]+|\\bGpsMonitor:[^:\\r\\n]*?\\bcached)\\s*:\\s*)"
+                    + COORDINATE + "\\s*,\\s*" + COORDINATE);
     private static final Pattern GPS_FIELD_REDACTOR = Pattern.compile(
             "(?i)(\\b(?:lat(?:itude)?|lon(?:gitude)?|lng)\"?\\s*[:=]\\s*\"?)" + COORDINATE);
 
