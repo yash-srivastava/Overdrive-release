@@ -1394,6 +1394,7 @@ public class TripApiHandler {
     /** Display-only backfill for finished rows in both the Trips page and cluster. */
     public static void enrichTripEnergy(TripRecord trip, TripConfig config) {
         boolean costNeedsRecompute = false;
+        fillMissingRate(trip, config);
 
         // Electric leg back-fill: estimate energy from SoC delta when BMS
         // kWh wasn't available at the time. Only persists to in-memory record
@@ -1426,13 +1427,7 @@ public class TripApiHandler {
                     if (trip.distanceKm > 0) {
                         trip.energyPerKm = estimatedEnergy / trip.distanceKm;
                     }
-                    if (config != null && config.getElectricityRate() > 0) {
-                        // Only fill rate/currency snapshot when the trip has
-                        // none stored — preserves the rate at-time-of-trip
-                        // for already-priced trips (audit MEDIUM #4).
-                        if (trip.electricityRate <= 0) {
-                            trip.electricityRate = config.getElectricityRate();
-                        }
+                    if (config != null && config.getElectricityRate() > 0 && trip.electricityRate > 0) {
                         if (trip.currency == null || trip.currency.isEmpty()) {
                             trip.currency = config.getCurrency();
                         }
@@ -1489,6 +1484,19 @@ public class TripApiHandler {
                 trip.tripCost = recomputed;
             }
         }
+    }
+
+    /**
+     * A trip recorded before an electricity rate was set is priced at today's rate, in today's currency. A stored
+     * rate or electricity cost stays, and so does a petrol cost in another currency: one trip has one currency.
+     */
+    private static void fillMissingRate(TripRecord trip, TripConfig config) {
+        if (config == null || config.getElectricityRate() <= 0 || trip.electricityRate > 0) return;
+        if (trip.electricCost > 0 || trip.tripCost - trip.fuelCost > 0.005) return;
+        boolean ownCurrency = trip.currency != null && !trip.currency.isEmpty();
+        if (trip.fuelCost > 0 && ownCurrency && !trip.currency.equals(config.getCurrency())) return;
+        trip.electricityRate = config.getElectricityRate();
+        trip.currency = config.getCurrency();
     }
 
     // ==================== LIVE TRIP ====================

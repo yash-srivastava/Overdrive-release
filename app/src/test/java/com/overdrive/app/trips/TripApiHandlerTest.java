@@ -284,6 +284,37 @@ public class TripApiHandlerTest {
         assertEquals("USD", period.getString("costCurrency"));
     }
 
+    @Test
+    public void tripsRecordedBeforeARateWasSetCountInThePeriodsCost() throws Exception {
+        TripRecord early = tripOf(20, 50, 46);   // no rate yet, saved with the default currency
+        early.currency = "$";
+        TripRecord later = tripOf(20, 50, 47);
+        later.electricityRate = 2.5;
+        later.electricCost = later.tripCost = 7.5;
+        later.currency = "USD";
+        TripRecord restored = tripOf(20, 50, 47);   // only its cost is known: it stays
+        restored.tripCost = 4;
+        restored.currency = "USD";
+        TripRecord petrol = tripOf(20, 50, 47);   // petrol paid in another currency: no electricity added
+        petrol.isPhev = true;
+        petrol.litresUsed = 1;
+        petrol.fuelPricePerL = petrol.fuelCost = petrol.tripCost = 2;
+        petrol.currency = "CHF";
+        TrackingManager manager = new TrackingManager();
+        manager.database = new TrackingDatabase();
+        manager.database.period = Arrays.asList(later, early);
+        JSONObject period = new TripApiHandler(manager)
+                .handleRequest("/api/trips/summary", "GET", new HashMap<>(), null).getJSONObject("period");
+        assertEquals(17.5, period.getDouble("totalCost"), 1e-9);
+        assertEquals(2, period.getInt("pricedTrips"));
+        assertEquals("USD", period.getString("costCurrency"));
+        TripApiHandler.enrichTripEnergy(restored, manager.config);
+        assertEquals(4, restored.tripCost, 0);
+        TripApiHandler.enrichTripEnergy(petrol, manager.config);
+        assertEquals(2, petrol.tripCost, 0);
+        assertEquals("CHF", petrol.currency);
+    }
+
     private static TripRecord tripOf(double km, double kwhStart, double kwhEnd) {
         TripRecord trip = new TripRecord();
         trip.distanceKm = km;
