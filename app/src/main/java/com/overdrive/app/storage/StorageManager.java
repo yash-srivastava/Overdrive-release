@@ -11905,7 +11905,8 @@ public class StorageManager {
                 // event_*: timeline JSON, hero JPG, overlay SRT.
                 return new String[]{".json", ".jpg", ".srt"};
             case "proximity":
-                return new String[]{".json"};
+                // Proximity clips share the recording geo/SRT sidecars and hero preview.
+                return new String[]{".json", ".srt", ".jpg"};
             case "trips":
                 return new String[]{};
             default:
