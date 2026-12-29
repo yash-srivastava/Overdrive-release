@@ -295,9 +295,17 @@ public final class SafeKeep {
         return retention.isLocked(f);
     }
 
-    /** StorageManager's move to the card: this path is still to be uploaded, and a file that is gone never is. */
+    /** StorageManager's clip move to the card: only fresh retention pins hold a clip. */
     public static boolean isWaitingToUpload(File f) {
         return armed && retention.isPinned(f);
+    }
+
+    /** Trip telemetry rehome also protects open uploads when the engine or ledger is unavailable. */
+    public static boolean isTripTelemetryWaitingToUpload(File f) {
+        if (!armed || f == null) return false;
+        Engine e = engine;
+        return e == null || e.ledger.hasOpenRowForPath(f.getAbsolutePath())
+                || retention.isPinned(f);
     }
 
     /** Automation action entry (non-blocking). */

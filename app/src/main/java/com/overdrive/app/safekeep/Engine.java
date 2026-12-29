@@ -52,7 +52,7 @@ final class Engine {
     private static final long JANITOR_EVERY_MS = 24 * 3600_000L;
 
     final Retention retention;
-    final Ledger ledger = new Ledger();
+    final Ledger ledger;
     final UploadSignals signals = new UploadSignals();
     final Governor governor = new Governor();
     final Notifier notifier = new Notifier(this);
@@ -90,7 +90,12 @@ final class Engine {
     private boolean waitedInEvent;
 
     Engine(Retention retention) {
+        this(retention, new Ledger());
+    }
+
+    Engine(Retention retention, Ledger ledger) {
         this.retention = retention;
+        this.ledger = ledger;
     }
 
     // ── lifecycle ──────────────────────────────────────────────────────

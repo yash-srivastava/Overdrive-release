@@ -609,6 +609,9 @@ public class StorageManager {
     private static final long CLIP_REHOME_MAX_WAIT_MS = 3L * 24 * 60 * 60_000L;
     // A recording's location and subtitle files are written after the clip itself.
     private static final long CLIP_REHOME_SETTLE_MS = 2L * 60_000L;
+    private static final long TRIP_REHOME_SETTLE_MS = 2L * 60_000L;
+    private static final long TRIP_REHOME_EXTRA_RESERVE_BYTES = 100L * 1024 * 1024;
+    private static final int OLDER_TRIP_ATTEMPTS_PER_TICK = 4;
     private static final long SURV_REHOME_RETAIN_MS = 30L * 60_000L;
     private static final int SURV_REHOME_MAX_QUEUE = 128;
     // Older clips join a few at a time, so one that is saved meanwhile always finds room in the queue.
@@ -637,6 +640,8 @@ public class StorageManager {
     private final java.util.concurrent.ConcurrentHashMap<String, RetainedSurveillanceSource>
             retainedSurveillanceSources = new java.util.concurrent.ConcurrentHashMap<>();
     private long lastSurveillanceRetainedScanMs;
+    private long lastOlderTripScanMs;
+    private final java.util.Map<String, Long> olderTripsRetryAfterMs = new java.util.HashMap<>();
     private long lastOlderClipScanMs;
     private final Set<String> olderClipsTried = new HashSet<>();
     // Touched only on the single-threaded scheduled worker; rotate after failures.
@@ -7731,8 +7736,14 @@ public class StorageManager {
         if (com.overdrive.app.camera.DiLink100Platform.isByd100f()) return;
         if (surveillanceFallbackWorkerStarted.compareAndSet(false, true)) {
             try {
-                surveillanceFallbackWorker.scheduleWithFixedDelay(
-                        this::retrySurveillanceFallbacks, 5L, 20L, TimeUnit.SECONDS);
+                surveillanceFallbackWorker.scheduleWithFixedDelay(() -> {
+                    retrySurveillanceFallbacks();
+                    try {
+                        rehomeOlderInternalTrips(System.currentTimeMillis());
+                    } catch (Throwable t) {
+                        logWarn("SD trip rehome pass failed: " + t.getMessage());
+                    }
+                }, 5L, 20L, TimeUnit.SECONDS);
             } catch (java.util.concurrent.RejectedExecutionException e) {
                 surveillanceFallbackWorkerStarted.set(false);
             }
@@ -8354,6 +8365,215 @@ public class StorageManager {
             ResolvedDir r = resolveActive(recordingsStorageType,
                 internalProximityDir, sdCardProximityDir, usbProximityDir, "proximity");
             return r.dir;
+        }
+    }
+
+    static boolean isSettledTripTelemetryFile(String name, long modifiedAt, long now) {
+        return name != null && name.endsWith(".jsonl.gz")
+                && modifiedAt > 0L && now - modifiedAt >= TRIP_REHOME_SETTLE_MS;
+    }
+
+    static void sortTripTelemetryOldestFirst(File[] files) {
+        if (files != null) {
+            java.util.Arrays.sort(files, (left, right) -> Long.compare(
+                    RemovableStorageFs.lastModified(left), RemovableStorageFs.lastModified(right)));
+        }
+    }
+
+    static void preserveTripTelemetryMtime(File destination, long modifiedAt) {
+        if (destination == null || modifiedAt <= 0L) return;
+        try {
+            java.nio.file.Files.setLastModifiedTime(destination.toPath(),
+                    java.nio.file.attribute.FileTime.fromMillis(modifiedAt));
+        } catch (Exception e) {
+            logWarn("SD trip rehome could not preserve mtime for " + destination + ": "
+                    + e.getMessage());
+        }
+    }
+
+    /**
+     * Move settled finalized trip telemetry from the internal fallback to the
+     * configured SD trips directory. The database path is repointed only after
+     * a complete destination copy has been verified; the internal source is
+     * removed only after that DB update succeeds.
+     */
+    private void rehomeOlderInternalTrips(long now) {
+        long tick = android.os.SystemClock.elapsedRealtime();
+        if (tick - lastOlderTripScanMs < 60_000L) return;
+        lastOlderTripScanMs = tick;
+        if (tripsStorageType != StorageType.SD_CARD || !sdCardAvailable || sdCardPath == null
+                || internalTripsDir == null || sdCardTripsDir == null
+                || isWriteFaulted(StorageType.SD_CARD) || activeTripFilePath != null
+                || isAnyClipEncoderWriting()) return;
+
+        File[] files = listTripFilesBounded(internalTripsDir);
+        if (files == null || files.length == 0
+                || !Boolean.TRUE.equals(isMountWritableBounded(StorageType.SD_CARD))) return;
+        com.overdrive.app.trips.TripAnalyticsManager manager =
+                com.overdrive.app.daemon.CameraDaemon.getTripAnalyticsManager();
+        com.overdrive.app.trips.TripDatabase database = manager != null ? manager.getDatabase() : null;
+        if (database == null || database.isRecoveryInProgress()) return;
+
+        sortTripTelemetryOldestFirst(files);
+        int attempts = 0;
+        int moved = 0;
+        for (File source : files) {
+            if (attempts >= OLDER_TRIP_ATTEMPTS_PER_TICK) break;
+            if (!RemovableStorageFs.isFile(source)
+                    || !isSettledTripTelemetryFile(source.getName(),
+                            RemovableStorageFs.lastModified(source), now)
+                    || RemovableStorageFs.length(source) <= 0L
+                    || isSafeKeepProtectedTripSource(source)) continue;
+            Long retryAt = olderTripsRetryAfterMs.get(source.getAbsolutePath());
+            if (retryAt != null && now < retryAt) continue;
+            olderTripsRetryAfterMs.remove(source.getAbsolutePath());
+
+            attempts++;
+            File destination = new File(sdCardTripsDir, source.getName());
+            if (!database.canRepointTelemetryFilePath(
+                    source.getAbsolutePath(), destination.getAbsolutePath())) {
+                olderTripsRetryAfterMs.put(source.getAbsolutePath(), now + 10L * 60_000L);
+                continue;
+            }
+            long sourceLength = RemovableStorageFs.length(source);
+            long sourceModified = RemovableStorageFs.lastModified(source);
+            boolean publishedHere = false;
+            boolean databaseUpdated = false;
+            File temporary = null;
+            try {
+                if (destination.exists()) {
+                    if (!sameTripTelemetryBytes(source, destination)) {
+                        logWarn("SD trip rehome name collision; keeping internal: " + destination);
+                        continue;
+                    }
+                } else {
+                    long reserveBytes = physicalFreeEmergencyFloorBytes(getSdCardTotalSpace())
+                            + TRIP_REHOME_EXTRA_RESERVE_BYTES;
+                    if (getSdCardFreeSpace() < sourceLength + reserveBytes) continue;
+                    if (!RemovableStorageFs.isDirectory(sdCardTripsDir)
+                            && !RemovableStorageFs.mkdirs(sdCardTripsDir)) continue;
+                    // Potentially slow SD I/O is deliberately outside tripsCleanupLock.
+                    temporary = stageTripTelemetryFile(source, sdCardTripsDir);
+                    if (!destination.exists()) {
+                        java.nio.file.Files.move(temporary.toPath(), destination.toPath());
+                        temporary = null;
+                        publishedHere = true;
+                    }
+                    if (!sameTripTelemetryBytes(source, destination)) {
+                        logWarn("SD trip rehome verification failed; keeping " + source);
+                        continue;
+                    }
+                }
+                if (RemovableStorageFs.length(source) != sourceLength
+                        || RemovableStorageFs.lastModified(source) != sourceModified
+                        || !sameTripTelemetryBytes(source, destination)) {
+                    logWarn("SD trip rehome source changed before DB update; keeping " + source);
+                    continue;
+                }
+                preserveTripTelemetryMtime(destination, sourceModified);
+
+                synchronized (tripsCleanupLock) {
+                    if (tripsStorageType != StorageType.SD_CARD || !sdCardAvailable
+                            || isWriteFaulted(StorageType.SD_CARD) || activeTripFilePath != null
+                            || isProtectedTripFile(source) || isSafeKeepProtectedTripSource(source)
+                            || !RemovableStorageFs.isFile(source)
+                            || RemovableStorageFs.length(source) != sourceLength
+                            || !database.repointTelemetryFilePath(
+                                    source.getAbsolutePath(), destination.getAbsolutePath())) continue;
+                    databaseUpdated = true;
+                    if (RemovableStorageFs.delete(source)) {
+                        olderTripsRetryAfterMs.remove(source.getAbsolutePath());
+                        moved++;
+                        markStorageDirty();
+                        logInfo("SD trip rehome moved " + source.getName());
+                    } else {
+                        logWarn("SD trip rehome published but could not remove internal source: " + source);
+                    }
+                }
+            } catch (Throwable t) {
+                logWarn("SD trip rehome failed for " + source.getName()
+                        + "; internal source kept: " + t.getMessage());
+            } finally {
+                if (temporary != null && temporary.exists()) temporary.delete();
+                // A failed attempt must not leave a duplicate that masks later retries.
+                if (publishedHere && !databaseUpdated && RemovableStorageFs.isFile(source)) {
+                    RemovableStorageFs.delete(destination);
+                }
+                if (!databaseUpdated && RemovableStorageFs.isFile(source)) {
+                    olderTripsRetryAfterMs.put(source.getAbsolutePath(), now + 10L * 60_000L);
+                }
+            }
+        }
+        if (moved > 0) logInfo("SD trip rehome moved " + moved + " telemetry files");
+    }
+
+    private boolean isSafeKeepProtectedTripSource(File source) {
+        try {
+            return com.overdrive.app.safekeep.SafeKeep.isTripTelemetryWaitingToUpload(source)
+                    || com.overdrive.app.safekeep.SafeKeep.retainedAmong(
+                            java.util.Collections.singletonList(source), Long.MAX_VALUE)
+                            .contains(source.getAbsolutePath());
+        } catch (Throwable t) {
+            logWarn("SD trip rehome: SafeKeep state unavailable; keeping " + source + ": "
+                    + t.getMessage());
+            return true;
+        }
+    }
+
+    /** Trip staging uses the trips reaper's .jsonl.gz.tmp orphan-sweep suffix. */
+    static File stageTripTelemetryFile(File source, File destinationDir) throws java.io.IOException {
+        if (source == null || destinationDir == null || !source.isFile()
+                || source.length() <= 0L) {
+            throw new java.io.IOException("invalid trip telemetry source");
+        }
+        if (!RemovableStorageFs.isDirectory(destinationDir)
+                && !RemovableStorageFs.mkdirs(destinationDir)) {
+            throw new java.io.IOException("cannot create trips destination: " + destinationDir);
+        }
+        long length = source.length();
+        long modified = source.lastModified();
+        File temporary = java.nio.file.Files.createTempFile(
+                destinationDir.toPath(), ".trip-rehome-", ".jsonl.gz.tmp").toFile();
+        boolean complete = false;
+        try {
+            try (java.io.BufferedInputStream input =
+                         new java.io.BufferedInputStream(new java.io.FileInputStream(source));
+                 java.io.FileOutputStream output = new java.io.FileOutputStream(temporary)) {
+                byte[] buffer = new byte[64 * 1024];
+                int count;
+                while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+                output.getFD().sync();
+            }
+            if (!source.isFile() || source.length() != length
+                    || source.lastModified() != modified || temporary.length() != length
+                    || !sameTripTelemetryBytes(source, temporary)) {
+                throw new java.io.IOException("trip telemetry changed or staged bytes differ: " + source);
+            }
+            complete = true;
+            return temporary;
+        } finally {
+            if (!complete) temporary.delete();
+        }
+    }
+
+    static boolean sameTripTelemetryBytes(File first, File second) {
+        if (first == null || second == null || !first.isFile() || !second.isFile()
+                || first.length() != second.length()) return false;
+        try (java.io.BufferedInputStream left =
+                     new java.io.BufferedInputStream(new java.io.FileInputStream(first));
+             java.io.BufferedInputStream right =
+                     new java.io.BufferedInputStream(new java.io.FileInputStream(second))) {
+            byte[] a = new byte[32 * 1024];
+            byte[] b = new byte[32 * 1024];
+            while (true) {
+                int readA = left.read(a);
+                int readB = right.read(b);
+                if (readA != readB) return false;
+                if (readA < 0) return true;
+                for (int i = 0; i < readA; i++) if (a[i] != b[i]) return false;
+            }
+        } catch (java.io.IOException e) {
+            return false;
         }
     }
 

@@ -835,6 +835,99 @@ public class TripDatabase {
         return 0;
     }
 
+    /** Read-only gate used before copying a telemetry file to another volume. */
+    public synchronized boolean canRepointTelemetryFilePath(String sourcePath, String destinationPath) {
+        if (sourcePath == null || sourcePath.isEmpty()
+                || destinationPath == null || destinationPath.isEmpty()
+                || recoveryInProgress.get() || !ensureConnection()) return false;
+
+        try {
+            boolean foundSource = false;
+            try (PreparedStatement select = connection.prepareStatement(
+                    "SELECT end_time, telemetry_file_path FROM trips WHERE telemetry_file_path=?")) {
+                select.setString(1, sourcePath);
+                try (ResultSet rows = select.executeQuery()) {
+                    while (rows.next()) {
+                        foundSource = true;
+                        if (rows.getLong("end_time") <= 0L
+                                || isImportedPath(rows.getString("telemetry_file_path"))) return false;
+                    }
+                }
+            }
+            if (foundSource) return true;
+
+            try (PreparedStatement select = connection.prepareStatement(
+                    "SELECT end_time, telemetry_file_path FROM trips WHERE telemetry_file_path=?")) {
+                select.setString(1, destinationPath);
+                try (ResultSet rows = select.executeQuery()) {
+                    return rows.next() && rows.getLong("end_time") > 0L
+                            && !isImportedPath(rows.getString("telemetry_file_path"));
+                }
+            }
+        } catch (Exception e) {
+            logger.error("Failed to check trip telemetry " + sourcePath + " -> " + destinationPath, e);
+            return false;
+        }
+    }
+
+    /**
+     * Repoint a finalized trip row after its telemetry file has been copied
+     * and verified on another volume. The caller keeps the source until this
+     * succeeds, then removes it. A missing row is left in place for disk
+     * recovery; an open or imported row is not safe to rewrite.
+     */
+    public synchronized boolean repointTelemetryFilePath(String sourcePath, String destinationPath) {
+        if (sourcePath == null || sourcePath.isEmpty()
+                || destinationPath == null || destinationPath.isEmpty()
+                || recoveryInProgress.get() || !ensureConnection()) return false;
+
+        try {
+            // The filename is not an identity: recovery can assign a fresh row id
+            // while retaining the original telemetry filename. Match the stored
+            // path first so a reused numeric id can never redirect another trip.
+
+            try (PreparedStatement select = connection.prepareStatement(
+                    "SELECT end_time, telemetry_file_path FROM trips WHERE telemetry_file_path=?")) {
+                select.setString(1, sourcePath);
+                try (ResultSet rows = select.executeQuery()) {
+                    while (rows.next()) {
+                        if (rows.getLong("end_time") <= 0L
+                                || isImportedPath(rows.getString("telemetry_file_path"))) return false;
+                    }
+                }
+            }
+            try (PreparedStatement update = connection.prepareStatement(
+                    "UPDATE trips SET telemetry_file_path=? WHERE telemetry_file_path=? AND end_time>0")) {
+                update.setString(1, destinationPath);
+                update.setString(2, sourcePath);
+                int changed = update.executeUpdate();
+                if (changed > 0) {
+                    tripsWriteGen++;
+                    logger.info("Repointed trip telemetry path to " + destinationPath
+                            + " (" + changed + " row(s))");
+                    return true;
+                }
+            }
+            // A previous pass may have updated a non-ID-named legacy row
+            // before the process stopped prior to deleting the internal copy.
+            try (PreparedStatement select = connection.prepareStatement(
+                    "SELECT end_time, telemetry_file_path FROM trips WHERE telemetry_file_path=?")) {
+                select.setString(1, destinationPath);
+                try (ResultSet rows = select.executeQuery()) {
+                    if (rows.next()) {
+                        return rows.getLong("end_time") > 0L
+                                && !isImportedPath(rows.getString("telemetry_file_path"));
+                    }
+                }
+            }
+            return false;
+        } catch (Exception e) {
+            logger.error("Failed to repoint trip telemetry " + sourcePath + " -> " + destinationPath, e);
+            reconnect();
+            return false;
+        }
+    }
+
     /**
      * Reconcile DB rows against disk: delete any trip row whose
      * {@code telemetry_file_path} no longer exists on disk. Returns the number
@@ -1490,6 +1583,11 @@ public class TripDatabase {
 
     private final java.util.concurrent.atomic.AtomicBoolean recoveryInProgress =
             new java.util.concurrent.atomic.AtomicBoolean(false);
+
+    /** True while disk recovery owns the trip-file set. */
+    public boolean isRecoveryInProgress() {
+        return recoveryInProgress.get();
+    }
 
     private RecoveryResult recoverTripsFromDiskLocked(java.util.List<java.io.File> tripsDirs) {
 
