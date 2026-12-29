@@ -1426,7 +1426,8 @@
             padding: 6px 0 10px;
             background: var(--page);
         }
-        body.trip-detail-open .detail-header,
+        /* No page header there: the row sticks right under the tabs. */
+        :root[data-android-embed="1"] .detail-header,
         :root[data-app-shell="1"] .trip-detail.active .detail-header {
             top: var(--trip-sticky-detail-top);
         }
