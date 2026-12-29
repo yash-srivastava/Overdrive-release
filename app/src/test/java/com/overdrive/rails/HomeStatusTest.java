@@ -145,6 +145,25 @@ public class HomeStatusTest {
     }
 
     @Test
+    public void padChipCarriesLeftRightBits() {
+        HomeStatus s = HomeStatus.of(new int[] {HomeStatus.KIND_PAD}, new int[] {HomeStatus.TONE_LIVE},
+                new String[] {"PAD"}, null, com.overdrive.rails.bar.VoiceTalk.NONE,
+                new int[] {HomeStatus.PAD_LEFT | HomeStatus.PAD_RIGHT});
+        assertEquals(1, s.size());
+        assertEquals(HomeStatus.KIND_PAD, s.kind(0));
+        assertEquals(HomeStatus.PAD_LEFT | HomeStatus.PAD_RIGHT, s.padState(0));
+        assertEquals(HomeStatus.PAD_LEFT | HomeStatus.PAD_RIGHT, s.padStateOf(HomeStatus.KIND_PAD));
+        assertEquals(0, s.padStateOf(HomeStatus.KIND_REC));
+        // unknown bits and non-pad kinds read 0
+        HomeStatus t = HomeStatus.of(new int[] {HomeStatus.KIND_REC}, new int[] {HomeStatus.TONE_LIVE},
+                new String[] {"REC"}, null, com.overdrive.rails.bar.VoiceTalk.NONE, new int[] {7});
+        assertEquals(0, t.padState(0));
+        // absent padStates reads 0
+        assertEquals(0, HomeStatus.of(new int[] {HomeStatus.KIND_PAD}, new int[] {HomeStatus.TONE_OFF},
+                new String[] {"PAD"}).padState(0));
+    }
+
+    @Test
     public void chipsWithoutTheExtraHaveNone() {
         HomeStatus s = HomeStatus.of(new int[] {HomeStatus.KIND_REC}, new int[] {HomeStatus.TONE_LIVE},
                 new String[] {"REC"});

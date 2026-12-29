@@ -149,6 +149,9 @@ public class StatusOverlayService extends Service {
     private volatile boolean recordingWedged = false;
     private volatile boolean tripEnabled = false;
     private volatile boolean tripActive = false;
+    /** Raw wireless-pad states (1 = on); UNAVAILABLE when not reported. */
+    private volatile int wirelessLeftState = com.overdrive.app.byd.BydVehicleData.UNAVAILABLE;
+    private volatile int wirelessRightState = com.overdrive.app.byd.BydVehicleData.UNAVAILABLE;
     private volatile boolean daemonReachable = false;
     private volatile String currentGear = "P";
     /** ACC-off polls in a row: Trip Briefing's card goes on the second (one can be a misread). */
@@ -2276,6 +2279,16 @@ public class StatusOverlayService extends Service {
                 // Can't determine tripActive without daemon support — assume false
                 tripActive = false;
             }
+
+            JSONObject wirelessPads = status.optJSONObject("wirelessPads");
+            if (wirelessPads != null) {
+                wirelessLeftState = wirelessPads.has("left")
+                        ? wirelessPads.optInt("left", com.overdrive.app.byd.BydVehicleData.UNAVAILABLE)
+                        : com.overdrive.app.byd.BydVehicleData.UNAVAILABLE;
+                wirelessRightState = wirelessPads.has("right")
+                        ? wirelessPads.optInt("right", com.overdrive.app.byd.BydVehicleData.UNAVAILABLE)
+                        : com.overdrive.app.byd.BydVehicleData.UNAVAILABLE;
+            }
         } catch (Exception e) {
             Log.w(TAG, "Parse error: " + e.getMessage());
         }
@@ -2372,6 +2385,7 @@ public class StatusOverlayService extends Service {
         boolean cameraOverlayEnabled = true;
         boolean tripOverlayEnabled = true;
         boolean replayOverlayEnabled = true;
+        boolean wirelessOverlayEnabled = false;
         int iconOpacity = ICON_OPACITY_DEFAULT;
         int iconSizeDp = ICON_SIZE_DEFAULT_DP;
         int chipOpacity = CHIP_OPACITY_DEFAULT;
@@ -2385,6 +2399,7 @@ public class StatusOverlayService extends Service {
                 cameraOverlayEnabled = statusOverlayCfg.optBoolean("cameraVisible", true);
                 tripOverlayEnabled = statusOverlayCfg.optBoolean("tripVisible", true);
                 replayOverlayEnabled = statusOverlayCfg.optBoolean("replayVisible", true);
+                wirelessOverlayEnabled = statusOverlayCfg.optBoolean("wirelessVisible", false);
                 iconOpacity = clamp(statusOverlayCfg.optInt("iconOpacity", ICON_OPACITY_DEFAULT),
                         ICON_OPACITY_MIN, ICON_OPACITY_MAX);
                 iconSizeDp = clamp(statusOverlayCfg.optInt("iconSizeDp", ICON_SIZE_DEFAULT_DP),
@@ -2463,7 +2478,7 @@ public class StatusOverlayService extends Service {
             Log.d(TAG, "updateUI: nothing to show — removing overlay");
             removeOverlay();
             // OverDrive's home still shows its chips: the camera switch is the floating pill's (homeChips)
-            com.overdrive.rails.bar.HomeStatus chips = homeChips(tripOverlayEnabled, replayOverlayEnabled);
+            com.overdrive.rails.bar.HomeStatus chips = homeChips(tripOverlayEnabled, replayOverlayEnabled, wirelessOverlayEnabled);
             publishHomeStatus(chips);
             hadContentBefore = !chips.isEmpty();
             // If audio capture also isn't configured, nothing here needs the
@@ -2518,7 +2533,7 @@ public class StatusOverlayService extends Service {
             // the "fully remove rather than leave an empty shell" pattern used by
             // the both-segments-off branch just below.
             removeOverlay();
-            publishHomeStatus(homeChips(tripOverlayEnabled, replayOverlayEnabled));
+            publishHomeStatus(homeChips(tripOverlayEnabled, replayOverlayEnabled, wirelessOverlayEnabled));
             return;
         }
 
@@ -2528,7 +2543,7 @@ public class StatusOverlayService extends Service {
         // here with both flags off means a partial config state — be safe.)
         if (!cameraOverlayEnabled && !tripOverlayEnabled) {
             removeOverlay();
-            publishHomeStatus(homeChips(tripOverlayEnabled, replayOverlayEnabled));
+            publishHomeStatus(homeChips(tripOverlayEnabled, replayOverlayEnabled, wirelessOverlayEnabled));
             return;
         }
 
@@ -2547,7 +2562,7 @@ public class StatusOverlayService extends Service {
         // lv2-fixcore: OverDrive's home in front shows the segments as chips in its own header; the pill would sit on
         // its clock and cards. It comes back at its own position as soon as the home leaves the front (or dies there).
         // The same while the launcher's top band over apps shows them, until the band steps aside.
-        publishHomeStatus(homeChips(tripOverlayEnabled, replayOverlayEnabled));
+        publishHomeStatus(homeChips(tripOverlayEnabled, replayOverlayEnabled, wirelessOverlayEnabled));
         if (homeShowsChips()) {
             removeOverlay();
             return;
@@ -2685,7 +2700,7 @@ public class StatusOverlayService extends Service {
 
     /** The pill's segments from the poll's state (the same rules for the floating pill and the home's chips). */
     private StatusPillModel pillModel(boolean camera, boolean trip, boolean replay) {
-        return StatusPillModel.of(pillInput(camera, trip, replay));
+        return StatusPillModel.of(pillInput(camera, trip, replay, false));
     }
 
     /**
@@ -2694,12 +2709,12 @@ public class StatusOverlayService extends Service {
      * floating pill's, over other apps, and the REC chip is the way into the home's recording panel). None until the
      * home has been heard (a car without it gets nothing) or with the car off. Main thread.
      */
-    private com.overdrive.rails.bar.HomeStatus homeChips(boolean trip, boolean replay) {
+    private com.overdrive.rails.bar.HomeStatus homeChips(boolean trip, boolean replay, boolean wireless) {
         if (!HomeFront.heard() || !accOn || !daemonReachable) return com.overdrive.rails.bar.HomeStatus.NONE;
-        return StatusPillModel.home(pillInput(true, trip, replay)).homeStatus(homeLabels());
+        return StatusPillModel.home(pillInput(true, trip, replay, wireless)).homeStatus(homeLabels());
     }
 
-    private StatusPillModel.Input pillInput(boolean camera, boolean trip, boolean replay) {
+    private StatusPillModel.Input pillInput(boolean camera, boolean trip, boolean replay, boolean wireless) {
         StatusPillModel.Input in = new StatusPillModel.Input();
         in.cameraVisible = camera;
         in.tripVisible = trip;
@@ -2731,6 +2746,11 @@ public class StatusOverlayService extends Service {
         in.replay = computeReplayDisplay();
         in.tripEnabled = tripEnabled;
         in.tripActive = tripActive;
+        in.wirelessVisible = wireless;
+        in.wirelessLeftKnown = wirelessLeftState != com.overdrive.app.byd.BydVehicleData.UNAVAILABLE;
+        in.wirelessLeftOn = wirelessLeftState == 1;
+        in.wirelessRightKnown = wirelessRightState != com.overdrive.app.byd.BydVehicleData.UNAVAILABLE;
+        in.wirelessRightOn = wirelessRightState == 1;
         return in;
     }
 

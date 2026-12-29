@@ -1279,6 +1279,8 @@
     <string name="settings_overlay_trip_subtitle">Show the TRIP badge while trip detection is running.</string>
     <string name="settings_overlay_replay_title">Instant replay indicator</string>
     <string name="settings_overlay_replay_subtitle">Show the CLIP badge: green while a replay records, blue for 5s once saved, red when it fails. Appears only when a replay binding or automation exists.</string>
+    <string name="settings_overlay_wireless_title">Wireless charging pad indicator</string>
+    <string name="settings_overlay_wireless_subtitle">Show left/right wireless charging pad state in the launcher top bar. Off by default.</string>
     <string name="settings_overlay_roadsense_title">RoadSense overlay</string>
     <string name="settings_overlay_roadsense_subtitle">Show the floating RoadSense pill and hazard card while RoadSense is enabled.</string>
     <string name="settings_overlay_chip_opacity">Indicator transparency</string>
