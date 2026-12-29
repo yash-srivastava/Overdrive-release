@@ -621,6 +621,9 @@ public class TripApiHandler {
         long duration = 0, scoreSum = 0;
         int scored = 0;
         double consumptionKwh = 0, consumptionKm = 0, fuelKm = 0;
+        int pricedTrips = 0, partlyPricedTrips = 0;
+        java.util.Set<String> currencies = new java.util.LinkedHashSet<>();
+        TripConfig config = manager.getConfig();
         boolean anyPhev = false;
         for (TripRecord t : trips) {
             enrichTripEnergy(t);
@@ -656,6 +659,16 @@ public class TripApiHandler {
                 consumptionKm += t.distanceKm;
             }
             if (electric || t.litresUsed > 0.05) fuelKm += t.distanceKm;
+
+            // A trip that drew nothing is priced too: it cost zero.
+            if (t.tripCost > 0 || (electric && t.electricityRate > 0)) pricedTrips++;
+            if (t.tripCost > 0) {
+                // A hybrid's cost can lack its petrol (no price, or litres not measured) or its electricity.
+                boolean noPetrol = t.fuelCost <= 0 && Boolean.TRUE.equals(t.engineRan());
+                if (noPetrol || (t.fuelCost > 0 && t.electricCost <= 0 && e > 0)) partlyPricedTrips++;
+                currencies.add(t.currency != null && !t.currency.isEmpty() ? t.currency
+                        : config != null ? config.getCurrency() : "");
+            }
         }
 
         JSONObject period = new JSONObject();
@@ -670,6 +683,11 @@ public class TripApiHandler {
         period.put("fuelKm", fuelKm);
         period.put("totalSocDelta", socDelta);
         period.put("totalCost", cost);
+        period.put("pricedTrips", pricedTrips);
+        period.put("partlyPricedTrips", partlyPricedTrips);
+        // Amounts in two currencies have no sum; one that is not today's currency keeps its own name.
+        period.put("mixedCurrencies", currencies.size() > 1);
+        if (currencies.size() == 1) period.put("costCurrency", currencies.iterator().next());
         period.put("totalLitres", litres);
         period.put("totalFuelCost", fuelCost);
         period.put("anyPhev", anyPhev);

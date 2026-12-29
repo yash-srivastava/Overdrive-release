@@ -189,6 +189,9 @@ const TRIPS = {
 
     // ==================== INIT ====================
 
+    // trips-simple.js draws the new interface's blocks from the state below.
+    _drawSimple() {},
+
     _enqueueWrite(task) {
         const run = () => task();
         const next = this._writeQueue.then(run, run);
@@ -247,6 +250,8 @@ const TRIPS = {
                 self.renderRadar(radar, self.radarScoresCache);
             }
         });
+
+        if (this._simpleInit) this._simpleInit();
 
         // Before the reads below: a page with a handler is refreshed in place, never reloaded.
         if (!this._reconnectBound && window.BYD && BYD.offline && typeof BYD.offline.onReconnect === 'function') {
@@ -315,6 +320,7 @@ const TRIPS = {
         }
 
         this._hydrated = true;
+        this._drawSimple();
         if (BYD.utils && BYD.utils.unlockSettingsHydration) {
             BYD.utils.unlockSettingsHydration();
         }
@@ -332,6 +338,7 @@ const TRIPS = {
             });
             window.addEventListener('byd:clock-changed', function () {
                 if (self.trips && self.trips.length > 0) self.renderTripList(self.trips);
+                self._drawSimple();
             });
         }
         // A reconnect while the reads above were on their way: refresh now what came from the copy or failed.
@@ -586,8 +593,11 @@ const TRIPS = {
         this.tripsEnabled = checked;
         this._applyEnabledHint();
         el.disabled = true;
+        this._drawSimple();   // its button must not send a second change
         try {
             if (await this._postJson('/api/trips/config', { enabled: checked })) {
+                // Off since the car started, there was no trip to read: there is now.
+                if (checked && this._listFailed && document.documentElement.hasAttribute('data-od-ui')) this._refreshAfterReconnect();
                 return true;
             }
             this.tripsEnabled = previous;
@@ -597,6 +607,7 @@ const TRIPS = {
             return false;
         } finally {
             el.disabled = false;
+            this._drawSimple();
         }
     },
 
@@ -631,8 +642,6 @@ const TRIPS = {
         const fuelPriceInput = document.getElementById('fuelPriceInput');
         const rate = rateInput ? parseFloat(rateInput.value) || 0 : 0;
         const currency = currSelect ? currSelect.value : '$';
-        this.electricityRate = rate;
-        this.currency = currency;
 
         // Tank entry is in user's chosen unit; persist as litres so the
         // backend math stays SI. Gallon entry × 3.78541 = litres.
@@ -640,8 +649,6 @@ const TRIPS = {
         const fuelPriceRaw = fuelPriceInput ? parseFloat(fuelPriceInput.value) || 0 : 0;
         const tankCapacityL = this.fuelUnit === 'gal' ? tankRaw * this.LITRES_PER_GAL : tankRaw;
         const fuelPricePerL = this.fuelUnit === 'gal' ? fuelPriceRaw / this.LITRES_PER_GAL : fuelPriceRaw;
-        this.tankCapacityL = tankCapacityL;
-        this.fuelPricePerL = fuelPricePerL;
 
         const body = {
             electricityRate: rate,
@@ -652,6 +659,10 @@ const TRIPS = {
         };
         try {
             if (!await this._postJson('/api/trips/config', body)) return false;
+            // Only once saved: every cost on the page is worked out from these.
+            Object.assign(this, { electricityRate: rate, currency, tankCapacityL, fuelPricePerL });
+            // The car fills in missing costs with the new values: the new interface's totals need them read again.
+            if (document.documentElement.hasAttribute('data-od-ui')) this._reloadTripsAfterRepricing();
             this.updateCurrencyIcons();
             this.updatePeriodSummary();
             this.updateCostHero();
@@ -701,12 +712,14 @@ const TRIPS = {
 
     /** Fill the live card, or hide it when parked. When a trip ends the list reads again so it appears. */
     renderCurrentTrip(trip) {
+        if (!trip !== !this._liveTripShown) this._drawSimple();   // a trip started or ended
         const card = document.getElementById('liveTripCard');
         if (!card) return;
         if (!trip) {
             card.style.display = 'none';
             if (this._liveTripShown) {
                 this._liveTripShown = false;
+                this._tripJustEnded = true;   // until the list is read again
                 // the finished row is written a moment after the trip ends
                 setTimeout(() => this._reloadTripsAfterRepricing(), 8000);
             }
@@ -732,6 +745,11 @@ const TRIPS = {
         this.setEl('liveTripDistance', BYD.units.dist(trip.distanceKm || 0, 1));
         this.setEl('liveTripTime', trip.durationSeconds >= 60 ? this.formatDuration(trip.durationSeconds) : t('trip.live.just_started'));
         this.setEl('liveTripEnergy', trip.energyKwh > 0 ? BYD.units.num(Number(trip.energyKwh), 1) : '--');
+        this.setEl('liveTripAverage', trip.whPerKm > 0 && trip.distanceKm >= 5 && (trip.engineRan === false || !trip.isPhev && trip.engineRan == null)
+            ? BYD.units.num(BYD.units.per100Val(trip.whPerKm / 10), 1) : '--');
+        this.setEl('liveTripAverageLabel', BYD.units.consumptionLabel());
+        const battery = document.getElementById('liveTripBattery');
+        if (battery) battery.innerHTML = trip.socStart > 0 && trip.socNow > 0 ? this.simpleBattery(trip.socStart, trip.socNow) : '--';
         const fuelTile = document.getElementById('liveTripFuelTile');
         if (fuelTile) fuelTile.style.display = trip.isPhev ? '' : 'none';
         if (trip.isPhev) {
@@ -1767,6 +1785,7 @@ const TRIPS = {
         this._listLoadMoreInFlight = request.loadMore;
         // A page-1 read is on its way (the reconnect handler reloads a list that is pending or failed).
         if (!request.loadMore) this._listPending = true;
+        this._drawSimple();
 
         const btn = document.getElementById('loadMoreBtn');
         if (btn) btn.disabled = request.loadMore;
@@ -1782,6 +1801,7 @@ const TRIPS = {
     _finishListRequest(request) {
         if (!this._isCurrentListRequest(request)) return;
         if (!request.loadMore) this._listPending = false;
+        this._drawSimple();
         if (this._listAbortController === request.controller) {
             this._listAbortController = null;
         }
@@ -1915,6 +1935,7 @@ const TRIPS = {
         const copied = !!(request && request.copied);
         if (reset) {
             this._listFailed = false;
+            this._tripJustEnded = false;
             this._listCopied = copied || this._offlineShown();
         } else if (copied) {
             this._listCopied = true;
@@ -2408,6 +2429,7 @@ const TRIPS = {
     _applyDnaPayload(data) {
         if (!data || !data.dna) return;
         this.radarScoresCache = data.dna;
+        this._drawSimple();
         const canvas = document.getElementById('radarChart');
         if (canvas) this.renderRadar(canvas, data.dna);
         if (data.dna.overall !== undefined) this.renderScoreCircle(data.dna.overall);
@@ -2433,6 +2455,7 @@ const TRIPS = {
             controller: controller
         };
         this._activeSummaryKey = key;
+        this._drawSimple();
         this._summaryAbortController = controller;
         return request;
     },
@@ -2499,6 +2522,7 @@ const TRIPS = {
      */
     _applySummaryPayload(data, request) {
         if (request && !this._isCurrentSummaryRequest(request)) return false;
+        this._drawSimple();
         if (data && data.period && typeof data.period === 'object') {
             // Totals for exactly the listed window (daemon side, every page of trips).
             this._lastSummaryPayload = data;
@@ -2664,6 +2688,7 @@ const TRIPS = {
     },
 
     updateCostHero() {
+        this._drawSimple();   // rate, currency, unit or list changed
         const noRate = document.getElementById('costNoRate');
         const dataDiv = document.getElementById('costHeroData');
         if (!noRate || !dataDiv) return;
@@ -2820,6 +2845,7 @@ const TRIPS = {
             const content = document.getElementById('rangeHeroContent');
             if (!content) return;
             this._lastRangePayload = data || null;
+            this._drawSimple();
 
             if (data && data.range && data.range !== null) {
                 const r = data.range;
@@ -3792,6 +3818,7 @@ const TRIPS = {
         if (detail) detail.classList.remove('active');
         if (list) list.classList.remove('hidden');
         document.body.classList.remove('trip-detail-open');
+        if (this._simpleFit) this._simpleFit();
     },
 
     // ==================== TIMELINE SLIDER ====================

@@ -1,0 +1,184 @@
+'use strict';
+
+// Run with: node app/src/test/js/trips_simple_harness.js
+// The new interface's Trips page: an average only when it is true, a cost that says what it leaves out, nothing in classic.
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const web = p => fs.readFileSync(path.join(__dirname, '../../main/assets/web', p), 'utf8');
+const src = web('shared/trips.js') + '\n' + web('shared/trips-simple.js') + '\n;this.page = TRIPS;';
+const html = web('local/trips.html');
+const en = JSON.parse(web('i18n/en.json')).trip.simple;
+
+function el() {
+    const cls = {}, attr = {};
+    return { cls, attr, textContent: '', innerHTML: '', style: {}, disabled: false,
+        classList: { toggle(c, v) { cls[c] = !!v; }, add(c) { cls[c] = true; }, remove(c) { cls[c] = false; }, contains: c => !!cls[c] },
+        setAttribute(k, v) { attr[k] = v; }, querySelectorAll: () => [], querySelector: () => null, addEventListener() {}, scrolled: 0, scrollIntoView() { this.scrolled++; } };
+}
+
+function open(ui) {
+    const els = {}, state = { ui: ui === undefined ? 'simple' : ui, asked: [] };
+    const sandbox = {
+        console, Promise, AbortController, setTimeout: () => 0, clearTimeout() {}, addEventListener() {}, L: {}, location: { hash: '#storage' }, fetch: async u => { state.asked.push(u); throw new TypeError('offline'); },
+        document: { documentElement: { hasAttribute: () => !!state.ui, getAttribute: () => state.ui }, getElementById: id => (els[id] = els[id] || el()), querySelectorAll: () => [], querySelector: s => (els[s] = els[s] || el()) },
+        BYD: { i18n: { t: (k, v) => k.replace('trip.simple.', '') + (v ? ' ' + Object.values(v).join(' ') : ''), plural: (k, n) => k + ' ' + n, getLang: () => 'en' },
+            clock: { time: () => '10:00', options: o => o },
+            units: { mode: 'km', speedVal: v => v, speedLabel: () => 'km/h', distLabel: () => 'km', effVal: v => v, efficiencyLabel: () => 'km/kWh', num: (v, d) => Number(v).toFixed(d || 0), dist: (v, d) => v.toFixed(d || 0) + ' km', distVal: v => v, per100Val: v => v, consumptionLabel: () => 'kWh/100km', minuteSuffix: () => ' min', money: (v, s, d) => s + v.toFixed(d) } }
+    };
+    sandbox.window = sandbox;
+    vm.runInNewContext(src, sandbox, { filename: 'trips.js' });
+    const p = sandbox.page;
+    Object.assign(p, { currency: '€', electricityRate: 0.25, _configLoaded: true, _hydrated: true, tripsEnabled: true, trips: [], esc: String });
+    return { p, els, state };
+}
+
+const trip = o => Object.assign({ id: 1, startTime: Date.UTC(2026, 11, 28, 9), distanceKm: 20, durationSeconds: 1800, kwhStart: 50, kwhEnd: 46.6, signedEnergyKwh: 3.4, energyUsedKwh: 3.4,
+    socStart: 72, socEnd: 68, engineRan: false, isPhev: false, tripCost: 0.85, electricCost: 0.85, fuelCost: 0, litresUsed: 0, currency: '€' }, o);
+const plain = v => (v ? Array.from(v) : v);
+
+const { p, els, state } = open();
+// ---- consumption
+assert.deepStrictEqual(plain(p.simpleEnergy(trip())), ['17.0', 'kWh/100km', 'consumption']);
+assert.strictEqual(plain(p.simpleEnergy(trip({ distanceKm: 3 })))[2], 'electricity', 'too short for an average');
+assert.strictEqual(plain(p.simpleEnergy(trip({ engineRan: true, isPhev: true })))[2], 'electricity', 'the engine drove part of it');
+assert.strictEqual(plain(p.simpleEnergy(trip({ engineRan: undefined, isPhev: true })))[2], 'electricity', 'a hybrid on an older daemon: unknown');
+assert.strictEqual(plain(p.simpleEnergy(trip({ engineRan: undefined })))[2], 'consumption', 'an electric car on an older daemon');
+assert.deepStrictEqual(plain(p.simpleEnergy(trip({ signedEnergyKwh: -0.6, energyUsedKwh: 0 }))), ['0.6', 'kWh', 'recovered']);
+assert.strictEqual(plain(p.simpleEnergy(trip({ signedEnergyKwh: -0.6, engineRan: true, isPhev: true })))[2], 'gained');
+assert.strictEqual(p.simpleEnergy(trip({ kwhStart: 0, kwhEnd: 0, signedEnergyKwh: 0, energyUsedKwh: 0 })), null, 'not recorded is not zero');
+// ---- map: the server's list says nothing about the route file, so it is asked for
+p._simpleMap(trip());
+assert.ok(state.asked.includes('/api/trips/1/gps'));
+// ---- cost
+assert.deepStrictEqual(plain(p.simpleCost(trip())), ['€0.85', 'cost']);
+assert.strictEqual(plain(p.simpleCost(trip({ engineRan: true, isPhev: true })))[1], 'cost_no_petrol');
+assert.strictEqual(plain(p.simpleCost(trip({ engineRan: true, isPhev: true, fuelCost: 0.85, electricCost: 0 })))[1], 'cost_no_electricity');
+assert.strictEqual(plain(p.simpleCost(trip({ tripCost: 0 })))[0], '€0.85', "recorded before a rate: today's rate");
+assert.strictEqual(p.simpleCost(trip({ tripCost: 0, engineRan: true, isPhev: true })), null, 'electricity alone is not the cost of a petrol trip');
+// ---- period
+const totals = o => { p._periodTotals = Object.assign({ tripCount: 10, totalDistanceKm: 121, totalEnergyKwh: 20.9, totalCost: 5.2, totalLitres: 0, anyPhev: false, consumptionKm: 100, consumptionKwh: 17, fuelKm: 0, pricedTrips: 10 }, o); p.renderSimple(); return els.tsTotals.innerHTML; };
+assert.ok(totals().includes('17.0 <small>kWh/100km'), 'average over the known part only');
+assert.ok(!totals({ consumptionKm: undefined, consumptionKwh: undefined }).includes('kWh/100km'), 'older daemon: no average rather than a wrong one');
+assert.ok(totals({ anyPhev: true }).includes('average_electric'));
+assert.ok(totals({ pricedTrips: 9 }).includes('cost_some 9 10'));
+assert.ok(totals({ totalLitres: 5, anyPhev: true }).includes('cost_no_petrol'));
+assert.ok(totals({ totalLitres: 5, totalFuelCost: 5.2, anyPhev: true }).includes('cost_no_electricity'));
+assert.ok(totals({ totalLitres: 5, totalFuelCost: 3, anyPhev: true }).includes('<span>cost</span>'));
+assert.ok(totals({ partlyPricedTrips: 2, anyPhev: true }).includes('cost_no_petrol'), 'the engine ran but its litres were not measured');
+assert.ok(totals({ totalLitres: 5, totalFuelCost: 3, partlyPricedTrips: 2, anyPhev: true }).includes('cost_partial'));
+assert.ok(totals({ costCurrency: 'kr' }).includes('kr5.20'), 'old trips in another currency keep it');
+assert.ok(!totals({ mixedCurrencies: true }).includes('€'), 'two currencies have no sum');
+p.electricityRate = 0;
+assert.ok(totals({ totalCost: 0 }).includes('add_rate'));
+p._configLoaded = false;
+assert.ok(!totals({ totalCost: 0 }).includes('add_rate'), 'rate not read yet: do not say it is missing');
+assert.strictEqual(els['.ts-settings'].cls['ts-off'], true, 'settings not read are not shown');
+Object.assign(p, { _configLoaded: true, electricityRate: 0.25 });
+// ---- list and last trip
+p.trips = [trip({ id: 7 }), trip({ id: 6 })];
+p.renderSimple();
+assert.ok(els.tsLast.cls['is-shown'] && !els.tsList.innerHTML.includes('data-trip="7"') && els.tsList.innerHTML.includes('data-trip="6"'), 'the last trip is not repeated below');
+p.trips = [trip({ id: 7 }), trip({ id: 6, engineRan: true, isPhev: true })];
+p.renderSimple();
+assert.ok(els.tsList.innerHTML.includes('€0.85 <small>plus_petrol</small>'), 'a row says what its cost leaves out');
+p.trips = [trip({ id: 7 }), trip({ id: 6 })];
+p._liveTripShown = true;
+p.renderSimple();
+assert.ok(!els.tsLast.cls['is-shown'] && els.tsList.innerHTML.includes('data-trip="7"'), 'while driving the live card leads');
+p._liveTripShown = false;
+p._tripJustEnded = true;
+p.renderSimple();
+assert.ok(!els.tsLast.cls['is-shown'], 'the trip that just ended is not in the list yet: the one before it is not the last');
+p._tripJustEnded = false;
+p.rangeFromMs = 1;
+p.renderSimple();
+assert.ok(!els.tsLast.cls['is-shown'], 'the newest trip of a picked range is not the last trip');
+p.rangeFromMs = null;
+p.trips = [];
+p.renderSimple();
+assert.ok(els.tsList.innerHTML.includes('none') && !els.tsNote.cls['is-shown']);
+p._listFailed = true;
+p.renderSimple();
+assert.ok(els.tsNote.cls['is-shown'] && els.tsNoteText.textContent === 'load_failed' && !els.tsList.innerHTML.includes('none'), 'a failed read is not an empty period');
+p.tripsEnabled = false;
+p.renderSimple();
+assert.strictEqual(els.tsNoteText.textContent, 'off', 'off since the car started, the server has no trip to give: retrying would not help');
+p._listFailed = false;
+p.renderSimple();
+assert.strictEqual(els.tsNoteText.textContent, 'off');
+p._configLoaded = false;
+p.renderSimple();
+assert.ok(!els.tsNote.cls['is-shown'], 'unknown is not off');
+// ---- range: a hybrid's is with its petrol
+p._lastRangePayload = { range: { predictedRangeKm: 25 }, totalRangeKm: 625 };
+p.renderSimple();
+assert.strictEqual(els.tsRange.textContent, '625 km');
+assert.ok(els.tsRangeHint.cls['ts-off'], "the petrol part is the car's figure, not from the driver's trips");
+// ---- the live poll redraws only when a trip starts or ends; a redraw keeps what did not change
+let drawn = 0;
+p._drawSimple = () => { drawn++; };
+p.renderCurrentTrip(null);
+p.renderCurrentTrip(trip({ whPerKm: 160, socNow: 70 }));
+p.renderCurrentTrip(trip({ whPerKm: 161, socNow: 70 }));
+assert.strictEqual(drawn, 1);
+els.tsTotals.innerHTML = 'kept';
+p.renderSimple();
+assert.strictEqual(els.tsTotals.innerHTML, 'kept');
+// ---- saving
+(async () => {
+    const s = open(), sent = [];
+    const answer = v => { s.p._postJson = async (u, b) => { sent.push(b); return v; }; };
+    Object.assign(s.p, { _toastSaveFailed() {}, _configBlocked: () => false, fuelUnit: 'L' });
+    s.p._reloadTripsAfterRepricing = s.p.updateCurrencyIcons = s.p.updatePeriodSummary = s.p.updateCostHero = s.p.loadFuelFills = s.p.renderTripList = () => {};
+    s.p.renderSimple();
+    Object.assign(s.els, { rateInput: { value: '0.4' }, currencySelect: { value: '$' }, tankCapacityInput: { value: '' }, fuelPriceInput: { value: '' } });
+    answer(false);
+    assert.strictEqual(await s.p.saveCostConfig(), false);
+    assert.ok(s.p.electricityRate === 0.25 && s.p.currency === '€', 'a rate that was not saved prices nothing');
+    answer(true);
+    await s.p.saveCostConfig();
+    assert.ok(s.p.electricityRate === 0.4 && s.p.currency === '$');
+    s.p.tripsEnabled = false;
+    s.p.renderSimple();
+    s.els.tripsEnabled.checked = true;
+    let reply;
+    s.p._refreshAfterReconnect = () => { refreshed++; };
+    let refreshed = 0;
+    s.p._postJson = () => new Promise(r => { reply = r; });
+    const change = s.p.toggleEnabled();
+    await Promise.resolve();
+    assert.strictEqual(s.els.tsNoteBtn.disabled, true, 'no second change while the first is on its way');
+    reply(false);
+    await change;
+    await Promise.resolve();
+    assert.ok(s.p.tripsEnabled === false && s.els.tsNote.cls['is-shown'] && !s.els.tsNoteBtn.disabled);
+    s.els.tripsEnabled.checked = s.p._listFailed = true;
+    answer(true);
+    await s.p.toggleEnabled();
+    assert.strictEqual(refreshed, 1, 'turned on: the trips that could not be read are read');
+    // A link to the settings: scrolled to once, after they are read.
+    const l = open();
+    Object.assign(l.p, { _hydrated: false, _configLoaded: false });
+    l.p.renderSimple();
+    assert.strictEqual(l.els['.ts-settings'].scrolled, 0);
+    Object.assign(l.p, { _hydrated: true, _configLoaded: true });
+    l.p.renderSimple();
+    l.p.renderSimple();
+    assert.strictEqual(l.els['.ts-settings'].scrolled, 1);
+    console.log('trips simple: OK');
+})().catch(e => { console.error(e); process.exit(1); });
+// ---- classic
+const old = open(null);
+old.p.trips = [trip()];
+old.p._drawSimple();
+old.p.renderSimple();
+assert.ok(!old.p._simpleQueued && !old.els.tsLast, 'nothing runs in classic');
+// ---- every text and every element the code names exists
+const js = web('shared/trips-simple.js');
+const used = new Set([...js.matchAll(/_ts\('([a-z_]+)'/g), ...js.matchAll(/'(recovered|gained|consumption|electricity|cost\w*|average\w*|load_failed|off)'/g)].map(m => m[1]));
+[...js.matchAll(/trip\.simple\.([a-z_]+)/g), ...html.matchAll(/trip\.simple\.([a-z_]+)/g)].forEach(m => used.add(m[1]));
+used.forEach(k => assert.ok(en[k], 'en.json trip.simple.' + k));
+Object.keys(en).forEach(k => assert.ok(used.has(k), 'unused text trip.simple.' + k));
+[...js.matchAll(/(?:getElementById|setEl)\('(ts\w+)'(?! \+)/g)].forEach(m => assert.ok(html.includes('id="' + m[1] + '"') || m[1] === 'tsDays', m[1]));

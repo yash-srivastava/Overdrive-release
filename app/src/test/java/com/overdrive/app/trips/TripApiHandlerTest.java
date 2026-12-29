@@ -228,6 +228,46 @@ public class TripApiHandlerTest {
         assertFalse(TripApiHandler.currentTripJson(engine).getJSONObject("trip").has("engineRan"));
     }
 
+    @Test
+    public void periodSaysWhichTripsItsCostCovers() throws Exception {
+        TripRecord krone = tripOf(20, 50, 47);
+        krone.electricityRate = 2;
+        krone.electricCost = krone.tripCost = 6;
+        krone.currency = "kr";
+        TripRecord downhill = tripOf(10, 30, 31);   // drew nothing: priced, at zero
+        downhill.electricityRate = 2;
+        TripRecord unpriced = tripOf(15, 0, 0);
+        TrackingManager manager = new TrackingManager();
+        manager.database = new TrackingDatabase();
+        manager.database.period = Arrays.asList(krone, downhill, unpriced);
+        TripApiHandler handler = new TripApiHandler(manager);
+
+        JSONObject period = handler.handleRequest("/api/trips/summary", "GET", new HashMap<>(), null).getJSONObject("period");
+        assertEquals(2, period.getInt("pricedTrips"));
+        assertFalse(period.getBoolean("mixedCurrencies"));
+        assertEquals("kr", period.getString("costCurrency"));
+        assertEquals(0, period.getInt("partlyPricedTrips"));
+
+        TripRecord engine = tripOf(20, 50, 47);   // the engine ran, its litres were not measured
+        engine.isPhev = true;
+        engine.iceSecondsAtomic.set(600);
+        engine.electricityRate = 2;
+        engine.electricCost = engine.tripCost = 6;
+        engine.currency = "kr";
+        manager.database.period = Arrays.asList(krone, engine);
+        period = handler.handleRequest("/api/trips/summary", "GET", new HashMap<>(), null).getJSONObject("period");
+        assertEquals(1, period.getInt("partlyPricedTrips"));
+        assertEquals(2, period.getInt("pricedTrips"));
+
+        TripRecord dollars = tripOf(20, 50, 47);   // no currency stored: the one in the settings
+        dollars.electricityRate = 2;
+        dollars.electricCost = dollars.tripCost = 6;
+        manager.database.period = Arrays.asList(krone, dollars);
+        period = handler.handleRequest("/api/trips/summary", "GET", new HashMap<>(), null).getJSONObject("period");
+        assertTrue(period.getBoolean("mixedCurrencies"));
+        assertFalse(period.has("costCurrency"));
+    }
+
     private static TripRecord tripOf(double km, double kwhStart, double kwhEnd) {
         TripRecord trip = new TripRecord();
         trip.distanceKm = km;
