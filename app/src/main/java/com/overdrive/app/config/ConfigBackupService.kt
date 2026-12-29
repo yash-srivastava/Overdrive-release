@@ -101,6 +101,251 @@ object ConfigBackupService {
     @JvmStatic
     fun credentialSectionNames(): List<String> = CREDENTIAL_SECTIONS
 
+    // Support snapshots are fail-closed. Only these exact paths may survive;
+    // adding a config key elsewhere never makes it shareable by default.
+    private val SUPPORT_BOOLEAN_KEYS = setOf(
+        "surveillance.surveillanceEnabled", "surveillance.detectPerson",
+        "surveillance.detectCar", "surveillance.detectBike", "surveillance.detectAnimal",
+        "surveillance.keepUsbPowerOnAccOff", "surveillance.mobileDataKeepAlive",
+        "surveillance.parkedWifiRejoin", "surveillance.di5CloudKeepAlive",
+        "surveillance.di5CloudKeepAlivePollerEnabled", "surveillance.di5ParkedKeepAlive",
+        "surveillance.di5ParkedKeepAliveMcuHold", "surveillance.di5ParkedKeepAliveMcuPowerHold",
+        "surveillance.di5ParkedKeepAliveCameraHeartbeat", "surveillance.di5ParkedKeepAliveApHold",
+        "surveillance.di5ParkedKeepAliveApHoldPreflightPassed", "surveillance.screenDeterrentEnabled",
+        "camera.concurrentAvmProbeEnabled", "camera.oemDashcamManualOverride",
+        "proximityGuard.enabled", "blindspot.enabled", "telemetryOverlay.enabled",
+        "oemDashcam.enabled", "oemSurv.enabled", "tripAnalytics.enabled",
+        "remoteCommunication.voiceEnabled", "remoteCommunication.outputLevelOverrideEnabled",
+        "remoteCommunication.listenerEnabled", "remoteCommunication.messagesEnabled",
+        "remoteCommunication.emergencyDisabled", "roadSense.enabled", "roadSense.warnEnabled",
+        "roadSense.warnSeverityMinor", "roadSense.warnSeverityModerate",
+        "roadSense.warnSeveritySevere", "roadSense.calibrationMode", "roadSense.crowdUpload",
+        "roadSense.crowdDownload", "roadSense.rawRecord", "roadSense.overlayVisible",
+        "roadSense.cornerYawSpeedAdaptive", "safeKeep.enabled", "safeKeep.notify.needsAuth",
+        "safeKeep.notify.quota", "safeKeep.notify.mobileCap", "safeKeep.notify.evidenceSaved",
+    )
+
+    private val SUPPORT_NUMBER_KEYS = setOf(
+        "surveillance.minObjectSize", "surveillance.aiConfidence", "surveillance.flashImmunity",
+        "surveillance.preRecordSeconds", "surveillance.postRecordSeconds", "surveillance.blockSize",
+        "surveillance.requiredBlocks", "surveillance.sensitivity",
+        "surveillance.di5ParkedKeepAliveReassertSeconds", "surveillance.di5ParkedKeepAliveCutoffVoltage",
+        "surveillance.di5ParkedKeepAliveCutoffSamples", "surveillance.di5ParkedKeepAliveVoltageMaxAgeSeconds",
+        "surveillance.deterrentCooldownSeconds", "surveillance.screenDeterrentDurationSeconds",
+        "power.lowSocCutoffPercent", "recording.rectifyStrength", "recording.segmentDurationMinutes",
+        "camera.targetFps", "camera.concurrentAvmSupported",
+        "proximityGuard.preRecordSeconds", "proximityGuard.postRecordSeconds",
+        "blindspot.idleFps", "blindspot.activeFps", "blindspot.rearFov", "blindspot.sideFov",
+        "blindspot.yaw", "remoteCommunication.outputLevel", "roadSense.warnAudioVolume",
+        "roadSense.warnLeadSeconds", "roadSense.warnFloorMeters", "roadSense.warnConfidenceThreshold",
+        "roadSense.detectionSensitivity", "roadSense.uploadConfidenceThreshold",
+        "roadSense.cornerMinRadiusM", "roadSense.cornerYawFloorRps", "roadSense.cornerYawCeilRps",
+    )
+
+    private val SUPPORT_ENUM_VALUES = mapOf(
+        "surveillance.armMode" to setOf("lock", "power"),
+        "surveillance.accOffMode" to setOf("smart", "continuous"),
+        "surveillance.operatingMode" to setOf("onAndOff", "onOnly"),
+        "camera.cameraMode" to setOf("default", "dilink4", "dilink5", "camera2", "surfacetexture"),
+        "recording.recordingQuality" to setOf("ECONOMY", "STANDARD", "HIGH", "PREMIUM", "MAX"),
+        "recording.quality" to setOf("ECONOMY", "STANDARD", "HIGH", "PREMIUM", "MAX"),
+        "recording.codec" to setOf("H264", "H265"),
+        "streaming.quality" to setOf("ULTRA_LOW", "LOW", "MEDIUM", "HIGH", "ULTRA_HIGH", "SMOOTH", "MAX", "LQ", "HQ"),
+        "appearance.theme" to setOf("dark", "light", "auto"),
+        "logging.minLevel" to setOf("DEBUG", "INFO", "WARN", "ERROR"),
+        "proximityGuard.triggerLevel" to setOf("RED", "YELLOW_RED"),
+        "roadSense.warnMode" to setOf("visual", "audio", "both"),
+        "roadSense.warnAudioChannel" to setOf("navigation", "media", "voice", "alarm"),
+    )
+
+    private val SUPPORT_ALLOWED_PATHS: Set<String> = SUPPORT_BOOLEAN_KEYS + SUPPORT_NUMBER_KEYS + SUPPORT_ENUM_VALUES.keys
+    private val SUPPORT_RECORDED_KEY_NAMES: Set<String> = SUPPORT_ALLOWED_PATHS
+        .map { it.substringAfterLast('.') }.toSet() + setOf(
+            "installId", "installIdMintedMs", "calVehicleKey", "homeSsids", "bucket", "share",
+            "prefix", "domain", "region", "certSha256", "relinkId", "recipients", "destinations",
+            "limits", "encryption", "params", "vehicleName", "vehicleId", "notify", "webhooks", "routes",
+            "username", "password", "apiKey", "token", "url", "syncWorkerUrl", "deviceId",
+            "brokerUrl", "ssid", "latitude", "longitude", "endpoint", "baseUrl", "model",
+        )
+    private val SUPPORT_CONTAINER_PATHS: Set<String> = run {
+        val paths = HashSet<String>()
+        for (path in SUPPORT_ALLOWED_PATHS) {
+            val parts = path.split(".")
+            for (i in 1 until parts.size) paths.add(parts.take(i).joinToString("."))
+        }
+        paths
+    }
+    private const val SUPPORT_SECTION_BUDGET_BYTES = 16 * 1024
+    private const val SUPPORT_MAX_OMITTED_PATHS = 512
+    private const val SUPPORT_MAX_OMITTED_DEPTH = 8
+
+    private class SupportProjectionContext {
+        val omitted = java.util.TreeSet<String>()
+        var omittedOverflow = false
+
+        fun omit(path: String) {
+            if (omitted.size < SUPPORT_MAX_OMITTED_PATHS) omitted.add(path)
+            else omittedOverflow = true
+        }
+
+        fun omittedJson(): JSONArray = JSONArray().also { result ->
+            omitted.forEach { result.put(it) }
+            if (omittedOverflow) result.put("[additional omitted keys]")
+        }
+    }
+
+    private class SupportSectionBudget {
+        var usedBytes = 0
+    }
+
+    private data class SupportProjection(val settings: JSONObject, val omitted: JSONArray)
+
+    /**
+     * Project a durable config into the small, non-restorable support allowlist.
+     * Unknown sections, keys, arrays and free-form values are omitted. A newly
+     * added config key is therefore private until it is deliberately reviewed.
+     */
+    @JvmStatic
+    fun sanitizeSupportSettings(unified: JSONObject): JSONObject = projectSupportSettings(unified).settings
+
+    private fun projectSupportSettings(unified: JSONObject): SupportProjection {
+        val context = SupportProjectionContext()
+        val safe = projectSupportObject(unified, "", context, null)
+        return SupportProjection(safe, context.omittedJson())
+    }
+
+    private fun safeSupportPathSegment(key: String, parentPath: String): String =
+        if (parentPath.isEmpty()) {
+            if (key.isNotEmpty() && key.length <= 64 && key.all {
+                    it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '_' || it == '-'
+                }) key else "[section]"
+        } else if (key in SUPPORT_RECORDED_KEY_NAMES) key else "[other]"
+
+    private fun recordOmitted(
+        value: Any?,
+        path: String,
+        context: SupportProjectionContext,
+        depth: Int = 0,
+    ) {
+        if (context.omittedOverflow) return
+        if (depth >= SUPPORT_MAX_OMITTED_DEPTH) {
+            context.omit(path)
+            return
+        }
+        when (value) {
+            is JSONObject -> {
+                if (value.length() == 0) context.omit(path)
+                else {
+                    val keys = value.keys()
+                    while (keys.hasNext()) {
+                        val key = keys.next()
+                        val segment = safeSupportPathSegment(key, path)
+                        recordOmitted(value.opt(key), "$path.$segment", context, depth + 1)
+                    }
+                }
+            }
+            is JSONArray -> {
+                if (value.length() == 0) context.omit(path)
+                else for (i in 0 until value.length()) {
+                    val item = value.opt(i)
+                    if (item is JSONObject || item is JSONArray) recordOmitted(item, path, context, depth + 1)
+                    else context.omit(path)
+                }
+            }
+            else -> context.omit(path)
+        }
+    }
+
+    private fun putSupportValue(
+        target: JSONObject,
+        key: String,
+        value: Any,
+        path: String,
+        context: SupportProjectionContext,
+        budget: SupportSectionBudget,
+    ) {
+        val bytes = JSONObject().put(key, value).toString().toByteArray(StandardCharsets.UTF_8).size
+        if (budget.usedBytes + bytes > SUPPORT_SECTION_BUDGET_BYTES) {
+            context.omit(path)
+            return
+        }
+        target.put(key, value)
+        budget.usedBytes += bytes
+    }
+
+    private fun projectSupportObject(
+        source: JSONObject,
+        path: String,
+        context: SupportProjectionContext,
+        inheritedBudget: SupportSectionBudget?,
+    ): JSONObject {
+        val safe = JSONObject()
+        val keys = source.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            val segment = safeSupportPathSegment(key, path)
+            val childPath = if (path.isEmpty()) segment else "$path.$segment"
+            val value = source.opt(key)
+            val budget = inheritedBudget ?: SupportSectionBudget()
+            when {
+                childPath in SUPPORT_BOOLEAN_KEYS && value is Boolean ->
+                    putSupportValue(safe, key, value, childPath, context, budget)
+                childPath in SUPPORT_NUMBER_KEYS && value is Number &&
+                        !value.toDouble().isNaN() && !value.toDouble().isInfinite() ->
+                    putSupportValue(safe, key, value, childPath, context, budget)
+                childPath in SUPPORT_ENUM_VALUES && (value is String || value == JSONObject.NULL) -> {
+                    val raw = value as? String
+                    val allowed = SUPPORT_ENUM_VALUES.getValue(childPath)
+                    val projected = when {
+                        raw.isNullOrBlank() -> "<unset>"
+                        raw in allowed -> raw
+                        else -> "<set>"
+                    }
+                    putSupportValue(safe, key, projected, childPath, context, budget)
+                }
+                childPath in SUPPORT_CONTAINER_PATHS && value is JSONObject -> {
+                    val sectionBudget = if (path.isEmpty()) SupportSectionBudget() else budget
+                    val nested = projectSupportObject(value, childPath, context, sectionBudget)
+                    if (nested.length() > 0) safe.put(key, nested)
+                }
+                else -> recordOmitted(value, childPath, context)
+            }
+        }
+        return safe
+    }
+
+    /**
+     * Build a deliberately non-restorable settings snapshot for support logs.
+     * Only the durable read and defensive copy hold the config lock; projection
+     * and per-section size checks run after it has been released.
+     */
+    @JvmStatic
+    fun buildSupportSettingsSnapshot(appVersion: String, deviceModel: String, nowMs: Long): JSONObject {
+        val copy = UnifiedConfigManager.runUnderConfigLock {
+            JSONObject(UnifiedConfigManager.readDurableConfigStrict().toString())
+        }
+        return buildSupportSettingsSnapshot(appVersion, deviceModel, nowMs, copy)
+    }
+
+    internal fun buildSupportSettingsSnapshot(
+        appVersion: String,
+        deviceModel: String,
+        nowMs: Long,
+        unified: JSONObject,
+    ): JSONObject {
+        val projection = projectSupportSettings(unified)
+        return JSONObject()
+            .put("format", "overdrive-support-settings")
+            .put("version", 1)
+            .put("restorable", false)
+            .put("redacted", true)
+            .put("appVersion", appVersion.take(64))
+            .put("deviceModel", deviceModel.take(64))
+            .put("exportedAtMs", nowMs)
+            .put("settings", JSONObject().put("unified", projection.settings))
+            .put("omitted", projection.omitted)
+    }
+
     /**
      * Drop the two flags that arm arbitrary shell execution (`keymap.allowAdvanced`,
      * `automation.allowShell`) from a bundle's `unified` object.
