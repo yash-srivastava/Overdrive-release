@@ -584,6 +584,58 @@ Developers can still send pull requests on the language files: `app/src/main/ass
 The latest releases in full, then earlier highlights. APKs and per-release notes are on
 [GitHub Releases](https://github.com/yash-srivastava/Overdrive-release/releases).
 
+### v75.0: Stuck SD Cards That Come Back, 12 V Battery Protection, Camp Mode & 30+ Improvements
+
+#### 🚗 OverDrive Core
+
+- **Stuck SD card (DiLink 3)** — When the SD card stops responding, OverDrive now brings it back by itself once the car is parked, without a restart: the dark screen sleeps for about ten seconds, and that restarts the card reader. While you drive, it tells you so. If that doesn't work in your car, a new option on the Storage page restarts the head unit instead, once the car has been off for ten minutes and at most once a day. It is off by default, and Sentry and remote access are gone for about two minutes.
+- **12 V battery (DiLink 3 and 4)** — When the 12 V battery is nearly empty while parked, OverDrive now stops Sentry, tells you and lets the car sleep, so it can still start. Sentry is back after your next drive. It knows lithium batteries, which are nearly empty at a voltage where a lead one is still full. Setting "Low-battery cutoff" to Off switches this off too.
+- **Camp mode** — New card on Vehicle Control, under Charging, for cars with V2L. While you run things off the car, it switches off the lights, and if you like the screen or the climate. The lights and the screen come back when the car comes on or leaves Park. It can also keep V2L going past the car's five-hour timer, down to a battery level you set. Off by default.
+- **OverDrive Map in tunnels** — While you navigate, the map now goes on along your route when GPS is lost, at the car's own speed. Rough positions in and behind a tunnel no longer make it jump or ask for a new route. The position marker is paler meanwhile.
+- **Turns on the windshield (DiLink 5)** — OverDrive can show the next turn, its distance and the road name on the windshield HUD. Off by default; the switch is in Projection tools. Turns from Google Maps now show in any language, on the windshield and on the driver display, and also from Maps' automotive edition. For that, OverDrive needs notification access. On cars without Android's screen for it, such as the Sealion 7, the button in Projection tools now turns it on after asking you.
+- **Storage on one page (new interface)** — One line says where your videos go and how much is free, and a bar shows what fills the card. Below it: one choice for the place, one for the size and the switch for old BYD dashcam videos. OverDrive asks before anything can be deleted.
+- **Trips on one page (new interface)** — The last trip with its map, the totals of 7 or 30 days, and one line per trip with distance, time, consumption and cost. Each figure says when something is missing. A switch brings back the charts and driving stats.
+- **Trips: the trip under way** — While you drive, the Trips page shows the current trip: distance, time, energy and cost so far.
+- **Trips: fuel fills for hybrids** — Log what you filled up and what you paid, in Trips, Settings. Trips after a fill are costed at that price until the next one.
+- **Trips: right averages and costs** — The average, and the cost per km, now cover only the distance whose electricity use is known. Before, trips without an energy figure and hybrid trips with the engine on made it look too low. Trips recorded before you set an electricity rate now count in the period's cost too, and changing the distance unit no longer brings an old rate back.
+- **Walk-away lock on DiLink 5** — The car now also locks when it restarts its Bluetooth right after you switch it off, which used to make OverDrive forget the phone. If a disconnect only counts after weak signals, a short jump of the signal, or a phone that drops just before Away, no longer stops the lock. In the new interface, the Proximity page also says when your car can't lock or unlock because parked keep-alive is off, and offers to turn it on.
+- **Unlock (DiLink 3 and 4)** — OverDrive now watches the driver's door itself, so it says "unlocked" when the door really opened, even if BYD's answer never came. If only BYD's cloud could open the car twice in a row, the cloud goes first from then on. A Lock you tap in the meantime always wins.
+- **Flash and horn while parked** — Deterrents, and the flash and horn buttons, now wake the car first. A parked car often ignored them, although OverDrive reported success. The events timeline marks a deterrent only when it went through.
+- **Sentry screen warning** — If something else in the car keeps switching the screen off while the warning shows, OverDrive now lights it again at once. It used to take up to five seconds, so the warning only flashed.
+- **Dark centre screen** — On some Android 13 head units, such as the Atto 3 Evo's, the centre screen could stay dark at the first switch-on after a restart while parked. OverDrive now switches it off and on once while in P. You may see it go dark twice for half a second.
+- **Rejoin saved Wi-Fi while parked** — New option on the Sentry page for Android 11 and up: a parked car looks for your saved networks, so it gets back online. Off by default: some cars can't be unlocked from the app while they are on Wi-Fi.
+- **GPS position in the video file** — Saving the exact position inside the video is now its own switch, next to Place Tagging on the Recording and Sentry pages. Photo and map apps can show it, and so can anyone you send the video to. Your current choice stays; on a new install it is off.
+- **Older clips move to the SD card** — If you picked the SD card, clips that are still in internal storage now move there by themselves, a few at a time while nothing is being recorded. Only when the card has plenty of room, because a full card deletes its oldest clips first. And a card or USB drive that reads as empty for a moment no longer lowers the size limit you set.
+- **SafeKeep** — Uploads to a NAS (SMB) work again; they failed before they even reached it. Movement that didn't turn into a recording, such as a swaying tree, no longer pauses uploads.
+- **Hands-free voice: several things at once (Gemini)** — Say "turn on both seat heaters" and OverDrive does both. Up to four commands run in the order you said them. If you speak over it ("no, stop"), the ones that haven't started are dropped.
+- **Automations** — Triggers, conditions and actions now have a search button next to the list. A new action turns parked keep-alive on or off on DiLink 5, for example off when you park at home.
+- **Honest answers** — If the car ignores a change to blind spot, emergency braking, traffic signs, lane assist or brake feel, OverDrive now says it failed instead of reporting success. Seat Positions no longer says "Not in Park" when the car is parked but can't report its seat position.
+- **Projection: uninstalled apps** — If you uninstall the app that is on the driver display, the car's own display now comes back by itself, and OverDrive no longer tries to start that app when you switch the car on.
+- **Trips in a browser** — Back to Trips, Previous and Next stay in view while you scroll an opened trip. The tabs used to cover them.
+- **Smaller things** — Screenshot privacy mode also covers the trip maps and the safe zone map. A Service Mode visit can also pause OverDrive's rear-camera picture in reverse. With "Mark skipped clips watched at the end" on, playing the list to its end also marks the kinds of clips you skip. About shows the vehicle model you chose.
+
+##### 🏡 Home Assistant
+
+- **No more old values** — Sentry Armed now shows as unavailable while the car is offline, instead of staying on. Charging Progress is cleared when a charge ends, instead of staying at 99%.
+- **Why a charge ended** — The "Charging stopped" event now says why: finished, terminated, timed out, scheduled or a fault. An automation can tell a finished charge from one that was cut short.
+- **After a command** — If the car ignores or undoes a change you made from Home Assistant, the real setting is back within about a minute.
+
+#### 🏠 OverDrive Launcher
+
+- **Sound: Loudness** — A new slider next to Bass, Middle and Treble plays everything up to 6 dB louder, with any preset. How much of that you get depends on the car's amplifier, and OverDrive tells you when there is no more.
+- **Lights in the bar** — A new key for the bar opens Off, Auto, Position lamp, Dipped beam, Rear fog lamp and Daytime running light, like BYD's own panel. Hold any icon in the bar to open Bar & dock, then tap Lights under Shortcuts. Off only works while parked.
+- **Edit mode: Android Auto and CarPlay** — The app list for the home screen now offers both, and gives them a tile that is wide enough.
+
+##### 🎛️ Custom Layouts
+
+- **After a restart (DiLink 3)** — If the cluster isn't ready yet when the head unit starts, your dashboard now keeps trying for the first five minutes. It used to give up after a few seconds and stay on the car's own gauges.
+- **Right cluster size** — Until you pick a cluster size, OverDrive goes by the one the car reports and shows it. A size you pick now applies at once, not only after the cluster was opened and closed again. Placing the blind-spot card no longer saves a size nobody picked, which could make the car's own cluster too small.
+- **Auto theme** — Light and dark now change together with the head unit's day and night mode, once OverDrive has seen it switch. Around sunrise it used to turn light too early.
+
+#### 🙏 Thanks
+
+Thanks to [centavodev](https://github.com/centavodev) for the automation search and the Seat Positions fix, [shauneccles](https://github.com/shauneccles) for the Home Assistant and driver-assist work, [Obegg](https://github.com/Obegg) for the SafeKeep fix, the separate GPS switch, moving older clips to the SD card, marking skipped clips, the projection fix, the rear view pause in Service Mode, the idea behind the SD card repair and the vehicle model in About, [phantasma2983](https://github.com/phantasma2983) and [JSanchezFDZ](https://github.com/JSanchezFDZ) for the walk-away lock, [K02ncha1K0](https://github.com/K02ncha1K0) for the turns on the windshield and from Google Maps in any language, the notification access and SafeKeep over SMB, [paalkr](https://github.com/paalkr) for several voice commands in one sentence, [Kiroha](https://github.com/Kiroha) for the new Storage and Trips pages, the Proximity note and the Trips fixes, and with [andymnc](https://github.com/andymnc) for tracking down the stuck SD card, [Mackess1](https://github.com/Mackess1) for the keep-alive action and the unlock work, and [aotearoait](https://github.com/aotearoait) for camp mode, the fuel fills, the trip under way and the parked Wi-Fi option.
+
 ### v74.3: Alerts & Buttons for Home Assistant, Recordings Back on the Card & a Freeze Fix for DiLink 4
 
 #### 🚗 OverDrive Core
