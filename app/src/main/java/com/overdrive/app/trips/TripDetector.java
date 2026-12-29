@@ -50,6 +50,8 @@ public class TripDetector {
 
     // Time when gear first went to P (for accurate end time, excluding debounce)
     private volatile long parkStartTime = 0;
+    // Battery as the car stopped in P (0 = no reading): one plugged in during the debounce gains charge.
+    private volatile double parkSoc, parkKwh;
 
     // Debounce timer
     private final ScheduledExecutorService scheduler;
@@ -173,6 +175,8 @@ public class TripDetector {
                 // waking the daemon for the full debounce window.
                 stopIceSampler();
                 parkStartTime = System.currentTimeMillis();
+                parkSoc = readSoc();
+                parkKwh = readRemainKwh();
                 startParkDebounceTimer();
             } else {
                 VehicleTrace.trip(activeTrip, 3);
@@ -191,6 +195,7 @@ public class TripDetector {
             logger.info("Gear resumed to " + GearMonitor.gearToString(newGear) + " → cancelling debounce, back to ACTIVE");
             cancelParkDebounceTimer();
             parkStartTime = 0;
+            parkSoc = parkKwh = 0;
             state = State.ACTIVE;
             VehicleTrace.trip(activeTrip, 4);
             if (activeTrip != null && activeTrip.isPhev) {
@@ -384,25 +389,11 @@ public class TripDetector {
         activeTrip.endTime = (parkStartTime > 0) ? parkStartTime : now;
         activeTrip.durationSeconds = (int) ((activeTrip.endTime - activeTrip.startTime) / 1000);
 
-        // Read end SoC
-        try {
-            BatterySocData socData = VehicleDataMonitor.getInstance().getBatterySoc();
-            if (socData != null) {
-                activeTrip.socEnd = socData.socPercent;
-            }
-        } catch (Exception e) {
-            logger.error("Failed to read end SoC: " + e.getMessage());
-        }
-
-        // Read end kWh (remaining energy from BMS)
-        try {
-            double kwhRemaining = VehicleDataMonitor.getInstance().getBatteryRemainPowerKwh();
-            if (kwhRemaining > 0) {
-                activeTrip.kwhEnd = kwhRemaining;
-            }
-        } catch (Exception e) {
-            logger.error("Failed to read end kWh: " + e.getMessage());
-        }
+        // End SoC and remaining kWh: as the car stopped in P, else as they read now.
+        double socEnd = parkSoc > 0 ? parkSoc : readSoc();
+        if (socEnd > 0) activeTrip.socEnd = socEnd;
+        double kwhEnd = parkKwh > 0 ? parkKwh : readRemainKwh();
+        if (kwhEnd > 0) activeTrip.kwhEnd = kwhEnd;
 
         // End of the cumulative electricity counter. Strictly > 0 for the same
         // reason as the start read; the analytics cascade additionally requires
@@ -600,6 +591,7 @@ public class TripDetector {
         activeTrip = null;
         startOdometerKm = -1;
         parkStartTime = 0;
+        parkSoc = parkKwh = 0;
         state = State.IDLE;
 
         if (listener != null) {
@@ -619,6 +611,7 @@ public class TripDetector {
         activeTrip = null;
         startOdometerKm = -1;
         parkStartTime = 0;
+        parkSoc = parkKwh = 0;
         state = State.IDLE;
 
         if (listener != null && discardedTrip != null) {
@@ -627,6 +620,27 @@ public class TripDetector {
             } catch (Exception e) {
                 logger.error("Listener.onTripDiscarded failed: " + e.getMessage());
             }
+        }
+    }
+
+    /** SoC (%) now, 0 when there is no reading. */
+    private static double readSoc() {
+        try {
+            BatterySocData soc = VehicleDataMonitor.getInstance().getBatterySoc();
+            return soc != null ? soc.socPercent : 0;
+        } catch (Exception e) {
+            logger.error("Failed to read SoC: " + e.getMessage());
+            return 0;
+        }
+    }
+
+    /** Remaining kWh from the BMS now, 0 when there is no reading. */
+    private static double readRemainKwh() {
+        try {
+            return VehicleDataMonitor.getInstance().getBatteryRemainPowerKwh();
+        } catch (Exception e) {
+            logger.error("Failed to read kWh: " + e.getMessage());
+            return 0;
         }
     }
 
@@ -1104,6 +1118,16 @@ public class TripDetector {
     /** When the car stopped in P while the park debounce runs, else 0. */
     public long getParkStartTime() {
         return parkStartTime;
+    }
+
+    /** SoC when the car stopped in P while the park debounce runs, else 0. */
+    double getParkSoc() {
+        return parkSoc;
+    }
+
+    /** Remaining kWh when the car stopped in P while the park debounce runs, else 0. */
+    double getParkKwh() {
+        return parkKwh;
     }
 
     /**

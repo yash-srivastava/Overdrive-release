@@ -411,12 +411,13 @@ public class TripAnalyticsManager {
             com.overdrive.app.monitor.DrivingRangeData dr = live.isPhev ? vdm.getDrivingRange() : null;
             if (dr != null && dr.hasFuelPercent()) live.fuelPctEnd = dr.fuelPercent;
         } catch (Exception ignored) {}
-        // the charge the trip has taken so far: its start against the pack now
+        // the charge the trip has taken so far: its start against the pack now, or as it was parked
         live.socStart = active.socStart;
         try {
             com.overdrive.app.monitor.BatterySocData soc = com.overdrive.app.monitor.VehicleDataMonitor.getInstance().getBatterySoc();
             if (soc != null && soc.socPercent > 0) live.socEnd = soc.socPercent;
         } catch (Exception ignored) {}
+        if (d.getParkSoc() > 0) live.socEnd = d.getParkSoc();
         // Below 1 km a single counter/SoC step dominates the ratio.
         if (live.distanceKm >= 1.0) {
             try {
@@ -431,7 +432,7 @@ public class TripAnalyticsManager {
                     used = elecConNow - active.elecConStart;
                 } else {
                     live.kwhStart = active.kwhStart;
-                    live.kwhEnd = vdm.getBatteryRemainPowerKwh();
+                    live.kwhEnd = d.getParkKwh() > 0 ? d.getParkKwh() : vdm.getBatteryRemainPowerKwh();
                     used = live.getEnergyUsedKwh();
                 }
                 if (used > 0) live.energyPerKm = used / live.distanceKm;
