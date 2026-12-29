@@ -124,7 +124,7 @@ public class TripApiHandler {
                         return handleDeleteFuelFill(Long.parseLong(fill.group(1)));
                     }
                     Matcher matcher = TRIP_ID_PATTERN.matcher(path);
-                    if (matcher.matches()) return handleTripRoute(matcher, method);
+                    if (matcher.matches()) return handleTripRoute(matcher, method, params);
             }
 
             // No matching route
@@ -137,7 +137,7 @@ public class TripApiHandler {
     }
 
     /** Dispatch ID routes after checking the verb, database and trip record. */
-    private JSONObject handleTripRoute(Matcher matcher, String method) {
+    private JSONObject handleTripRoute(Matcher matcher, String method, Map<String, String> params) {
         String action = matcher.group(2);
         if (action != null && !("rescore".equals(action) ? "POST" : "GET").equals(method)) {
             return errorResponse("Not found", 404);
@@ -161,8 +161,8 @@ public class TripApiHandler {
             return "GET".equals(method) ? tripResponse(trip, "trip detail") : handleDeleteTrip(db, tripId, trip);
         }
         switch (action) {
-            case "telemetry": return handleTelemetry(trip, false);
-            case "gps": return handleTelemetry(trip, true);
+            case "telemetry": return handleTelemetry(trip, false, 0);
+            case "gps": return handleTelemetry(trip, true, getIntParam(params, "points", 0));
             case "similar": return handleGetSimilarTrips(db, tripId, trip);
             case "rescore": return handleRescoreTrip(db, tripId, trip);
             default: return errorResponse("Not found", 404);
@@ -488,8 +488,11 @@ public class TripApiHandler {
         return response;
     }
 
-    /** GET /api/trips/{id}/telemetry or /gps — full samples or a GPS-only trace. */
-    private JSONObject handleTelemetry(TripRecord trip, boolean gpsOnly) {
+    /**
+     * GET /api/trips/{id}/telemetry or /gps — full samples or a GPS-only trace. {@code maxPoints} thins the trace
+     * evenly to about that many (0 = all): an hour of driving holds 18,000 fixes, a small map needs a few hundred.
+     */
+    private JSONObject handleTelemetry(TripRecord trip, boolean gpsOnly, int maxPoints) {
         String filePath = trip.telemetryFilePath;
         if (filePath == null || filePath.isEmpty()) {
             return errorResponse(Messages.get("errors.trips_telemetry_unavailable"), 410);
@@ -501,7 +504,11 @@ public class TripApiHandler {
         }
 
         JSONArray data = new JSONArray();
-        for (TelemetrySample sample : TelemetryStore.readFromFile(telemetryFile)) {
+        List<TelemetrySample> samples = TelemetryStore.readFromFile(telemetryFile);
+        int step = maxPoints > 0 ? Math.max(1, (samples.size() + maxPoints - 1) / maxPoints) : 1;
+        int fixes = 0;
+        JSONArray skipped = null;
+        for (TelemetrySample sample : samples) {
             if (!gpsOnly) {
                 data.put(sample.toJson());
             } else if (TelemetrySample.hasGpsFix(sample.lat, sample.lon)) {
@@ -509,10 +516,13 @@ public class TripApiHandler {
                     JSONArray point = new JSONArray();
                     point.put(sample.lat);
                     point.put(sample.lon);
-                    data.put(point);
+                    boolean keep = fixes++ % step == 0;
+                    if (keep) data.put(point);
+                    skipped = keep ? null : point;
                 } catch (Exception ignored) {}
             }
         }
+        if (skipped != null) data.put(skipped);   // the trace ends where the trip ended
 
         JSONObject response = new JSONObject();
         try {

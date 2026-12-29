@@ -50,7 +50,7 @@ assert.strictEqual(plain(p.simpleEnergy(trip({ signedEnergyKwh: -0.6, engineRan:
 assert.strictEqual(p.simpleEnergy(trip({ kwhStart: 0, kwhEnd: 0, signedEnergyKwh: 0, energyUsedKwh: 0 })), null, 'not recorded is not zero');
 // ---- map: the server's list says nothing about the route file, so it is asked for
 p._simpleMap(trip());
-assert.ok(state.asked.includes('/api/trips/1/gps'));
+assert.ok(state.asked.includes('/api/trips/1/gps?points=400'));
 // ---- cost
 assert.deepStrictEqual(plain(p.simpleCost(trip())), ['€0.85', 'cost']);
 assert.strictEqual(plain(p.simpleCost(trip({ engineRan: true, isPhev: true })))[1], 'cost_no_petrol');

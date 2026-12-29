@@ -141,6 +141,11 @@ Object.assign(TRIPS, {
         return BYD.units.dist(km, BYD.units.distVal(km) < 10 ? 1 : 0);
     },
 
+    /** A figure in a line of several: in Arabic and Hebrew its number must not join the unit before it. */
+    _simplePart(value, unit) {
+        return '<bdi>' + this.esc(value) + (unit ? ' <small>' + this.esc(unit) + '</small>' : '') + '</bdi>';
+    },
+
     /** One figure: value (markup allowed), its unit, its name (escaped here). */
     simpleCell(value, unit, label) {
         return '<div class="ts-cell"><b>' + value + (unit ? ' <small>' + this.esc(unit) + '</small>' : '') + '</b><span>' + this.esc(label) + '</span></div>';
@@ -189,7 +194,7 @@ Object.assign(TRIPS, {
         if (!t) return;
         const start = new Date(t.startTime), lang = BYD.i18n.getLang();
         this.setEl('tsLastWhen', this._ts('last_trip', { when: start.toLocaleDateString(lang, { weekday: 'long', month: 'short', day: 'numeric' }) + ', ' + BYD.clock.time(start, lang) }));
-        this.setEl('tsLastTitle', this._simpleDist(t.distanceKm || 0) + ' · ' + this.formatDuration(t.durationSeconds));
+        this._simpleHtml('tsLastTitle', this._simplePart(this._simpleDist(t.distanceKm || 0)) + ' · ' + this._simplePart(this.formatDuration(t.durationSeconds)));
         this._simpleHtml('tsLastCells', this.simpleTripCells(t).join(''));
         card.onclick = () => this.showDetail(t.id);
         this._simpleMap(t);
@@ -205,24 +210,21 @@ Object.assign(TRIPS, {
         if (typeof L === 'undefined') return;
         let gps = null;
         try {
-            const data = await (await fetch('/api/trips/' + t.id + '/gps')).json();
+            const data = await (await fetch('/api/trips/' + t.id + '/gps?points=400')).json();
             gps = data && data.gps || [];   // refused: this trip has no route file, the figures stand alone
         } catch (e) { /* not answered: asked again on the next draw */ }
         if (this._simpleMapId !== t.id) return;
         if (!gps) { this._simpleMapId = null; return; }
         if (gps.length < 2) return;
-        // 5 fixes a second: a small map needs a few hundred.
-        const step = Math.ceil(gps.length / 400), end = gps[gps.length - 1];
-        const line = gps.filter((p, i) => i % step === 0).concat([end]);
         box.classList.add('is-shown');
         const map = this._simpleLeaflet = L.map(box, { zoomControl: false, attributionControl: false, dragging: false, touchZoom: false,
             scrollWheelZoom: false, doubleClickZoom: false, boxZoom: false, keyboard: false, tap: false });
-        this._simpleBounds = L.latLngBounds(line);
+        this._simpleBounds = L.latLngBounds(gps);
         this._simpleFit();
         BYD.theme.attachMapTiles(map);
         box.querySelectorAll('a').forEach((a) => { a.tabIndex = -1; });   // the card is the only target here
-        L.polyline(line, { color: '#5DDBB6', weight: 5, interactive: false }).addTo(map);
-        [[line[0], '#22C55E'], [end, '#EF4444']].forEach((m) => L.circleMarker(m[0],
+        L.polyline(gps, { color: '#5DDBB6', weight: 5, interactive: false }).addTo(map);
+        [[gps[0], '#22C55E'], [gps[gps.length - 1], '#EF4444']].forEach((m) => L.circleMarker(m[0],
             { radius: 8, color: '#fff', weight: 3, fillColor: m[1], fillOpacity: 1, interactive: false }).addTo(map));
     },
 
@@ -313,7 +315,7 @@ Object.assign(TRIPS, {
         }
         const groups = this._groupTripsByDay(rows), lang = BYD.i18n.getLang();
         const plus = { cost_no_petrol: this._ts('plus_petrol'), cost_no_electricity: this._ts('plus_electricity') };
-        const small = (v) => v ? this.esc(v[0]) + ' <small>' + this.esc(v[1]) + '</small>' : '';
+        const small = (v) => v ? this._simplePart(v[0], v[1]) : '';
         this._simpleHtml('tsList', Object.keys(groups).map((day) => '<h3 class="day-header">' + this.esc(day) + '</h3><div class="card ts-day">'
             + groups[day].map((t) => {
                 const cost = this.simpleCost(t), used = [small(this._simpleRowEnergy(t)), small(this.simplePetrol(t))].filter(Boolean).join(' + ');

@@ -122,6 +122,19 @@ public class TripApiHandlerTest {
         assertEquals(1, points.length());
         assertEquals(47.5, points.getJSONArray(0).getDouble(0), 0);
         assertEquals(8.5, points.getJSONArray(0).getDouble(1), 0);
+
+        StringBuilder drive = new StringBuilder();
+        for (int i = 0; i < 1000; i++) drive.append("{\"t\":").append(i).append(",\"la\":").append(47 + i / 1000.0).append(",\"lo\":8.5}\n");
+        File longer = temp.newFile("43.jsonl.gz");
+        try (GZIPOutputStream gzip = new GZIPOutputStream(Files.newOutputStream(longer.toPath()))) {
+            gzip.write(drive.toString().getBytes(StandardCharsets.UTF_8));
+        }
+        trip.telemetryFilePath = longer.getPath();
+        assertEquals(1000, handler.handleRequest(path + "/gps", "GET", null, null).getJSONArray("gps").length());
+        JSONArray thinned = handler.handleRequest(path + "/gps?points=300", "GET", null, null).getJSONArray("gps");
+        assertEquals("every 4th fix and the last one", 251, thinned.length());
+        assertEquals(47, thinned.getJSONArray(0).getDouble(0), 0);
+        assertEquals(47.999, thinned.getJSONArray(250).getDouble(0), 1e-9);
     }
 
     @Test
