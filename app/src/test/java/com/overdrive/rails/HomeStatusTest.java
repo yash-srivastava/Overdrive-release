@@ -161,6 +161,13 @@ public class HomeStatusTest {
         // absent padStates reads 0
         assertEquals(0, HomeStatus.of(new int[] {HomeStatus.KIND_PAD}, new int[] {HomeStatus.TONE_OFF},
                 new String[] {"PAD"}).padState(0));
+        // unknown pad bits mask to left/right only
+        assertEquals(HomeStatus.PAD_LEFT | HomeStatus.PAD_RIGHT,
+                HomeStatus.of(new int[] {HomeStatus.KIND_PAD}, new int[] {HomeStatus.TONE_LIVE},
+                        new String[] {"PAD"}, null, com.overdrive.rails.bar.VoiceTalk.NONE, new int[] {7}).padState(0));
+        // equality differs only on pad bits
+        assertNotEquals(s, HomeStatus.of(new int[] {HomeStatus.KIND_PAD}, new int[] {HomeStatus.TONE_LIVE},
+                new String[] {"PAD"}, null, com.overdrive.rails.bar.VoiceTalk.NONE, new int[] {HomeStatus.PAD_LEFT}));
     }
 
     @Test

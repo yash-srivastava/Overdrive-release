@@ -2288,6 +2288,8 @@ public class StatusOverlayService extends Service {
                 wirelessRightState = wirelessPads.has("right")
                         ? wirelessPads.optInt("right", com.overdrive.app.byd.BydVehicleData.UNAVAILABLE)
                         : com.overdrive.app.byd.BydVehicleData.UNAVAILABLE;
+            } else {
+                wirelessLeftState = wirelessRightState = com.overdrive.app.byd.BydVehicleData.UNAVAILABLE;
             }
         } catch (Exception e) {
             Log.w(TAG, "Parse error: " + e.getMessage());

@@ -268,6 +268,7 @@ public final class HomeStatus {
         for (int i = 0; i < kinds.length; i++) {
             if (i > 0) b.append(", ");
             b.append(kinds[i]).append(':').append(tones[i]).append(':').append(labels[i]);
+            if (padStates[i] != 0) b.append('!').append(padStates[i]);
             if (targets[i] != null) b.append('>').append(targets[i]);
         }
         if (voice != VoiceTalk.NONE) b.append(kinds.length > 0 ? ", " : "").append("voice:").append(VoiceTalk.name(voice));

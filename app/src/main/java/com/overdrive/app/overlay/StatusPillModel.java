@@ -272,7 +272,7 @@ public final class StatusPillModel {
         boolean tripShown = in.tripEnabled && in.tripVisible;
         int padStates = (in.wirelessLeftKnown && in.wirelessLeftOn ? HomeStatus.PAD_LEFT : 0)
                 | (in.wirelessRightKnown && in.wirelessRightOn ? HomeStatus.PAD_RIGHT : 0);
-        boolean padShown = in.wirelessVisible && (in.wirelessLeftKnown || in.wirelessRightKnown);
+        boolean padShown = in.wirelessVisible && padStates != 0;
         return new StatusPillModel(recShown, recIconActive, recLabel, recTone,
                 micShown, micIconActive, micOpen, micTone, micTarget,
                 clipShown, clipIcon, clipTone,

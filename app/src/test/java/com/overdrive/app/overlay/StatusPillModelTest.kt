@@ -346,9 +346,14 @@ class StatusPillModelTest {
     @Test
     fun wirelessPadChipIsOffByDefaultAndNeedsKnownState() {
         val hidden = StatusPillModel.home(input { wirelessLeftKnown = true; wirelessLeftOn = true }).homeStatus(labels)
-        assertFalse(hidden.size() > 0 && hidden.kind(0) == HomeStatus.KIND_PAD)
+        for (i in 0 until hidden.size()) assertTrue(hidden.kind(i) != HomeStatus.KIND_PAD)
         val unknown = StatusPillModel.home(input { wirelessVisible = true }).homeStatus(labels)
-        assertTrue(unknown.size() > 0 && unknown.kind(0) != HomeStatus.KIND_PAD)
+        for (i in 0 until unknown.size()) assertTrue(unknown.kind(i) != HomeStatus.KIND_PAD)
+        val off = StatusPillModel.home(input {
+            wirelessVisible = true; wirelessLeftKnown = true; wirelessLeftOn = false
+            wirelessRightKnown = true; wirelessRightOn = false
+        }).homeStatus(labels)
+        for (i in 0 until off.size()) assertTrue(off.kind(i) != HomeStatus.KIND_PAD)
         val both = StatusPillModel.home(input {
             wirelessVisible = true; wirelessLeftKnown = true; wirelessLeftOn = true
             wirelessRightKnown = true; wirelessRightOn = true
