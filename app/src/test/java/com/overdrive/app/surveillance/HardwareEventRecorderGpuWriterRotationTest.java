@@ -589,6 +589,43 @@ public class HardwareEventRecorderGpuWriterRotationTest {
     }
 
     @Test
+    public void aRemovedVolumeEndsOnlyARecordingOnItAndKeepsTheClipForRecovery() throws Exception {
+        HardwareEventRecorderGpu recorder = newRecorder(2);
+        java.io.File volume = java.nio.file.Files.createTempDirectory("herg-volume").toFile();
+        java.io.File clip = new java.io.File(volume, "cam_1.mp4");
+        java.io.File tmp = new java.io.File(volume, "cam_1.mp4.tmp");
+        assertTrue(tmp.createNewFile());
+        setField(recorder, "muxer", allocate(android.media.MediaMuxer.class));
+        setField(recorder, "muxerStarted", true);
+        setField(recorder, "tempFile", tmp);
+        setField(recorder, "outputPath", clip.getAbsolutePath());
+        setField(recorder, "recordingGeneration", 7L);
+        try {
+            setField(recorder, "isWritingToFile", false);
+            assertFalse("nothing is recording", recorder.abortIfRecordingOn(volume.getPath()));
+            setField(recorder, "isWritingToFile", true);
+            assertFalse("another volume", recorder.abortIfRecordingOn(volume.getPath() + "2"));
+            assertFalse(recorder.isWriterAborted());
+
+            assertTrue(recorder.abortIfRecordingOn(volume.getPath()));
+            assertTrue(recorder.isWriterAborted());
+            assertEquals("the owner is told about this recording", 7L, getField(recorder, "abortGenerationAtLatch"));
+            assertFalse("once", recorder.abortIfRecordingOn(volume.getPath()));
+
+            Method m = HardwareEventRecorderGpu.class.getDeclaredMethod("quarantineAbortedMuxer");
+            m.setAccessible(true);
+            m.invoke(recorder);
+            assertTrue("the muxer is released", getField(recorder, "muxer") == null);
+            assertTrue("the clip stays as it is, for recovery once the volume is back", tmp.exists());
+            assertFalse(new java.io.File(clip.getPath() + ".broken").exists());
+        } finally {
+            tmp.delete();
+            new java.io.File(clip.getPath() + ".broken").delete();
+            volume.delete();
+        }
+    }
+
+    @Test
     public void danglingAbortedMuxerQuarantinedBeforeSuccessorTrigger() throws Exception {
         // After a writer abort where the drainer cleared the flags first,
         // neither the owner's stop nor the abort listener's quarantine runs
