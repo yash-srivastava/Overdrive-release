@@ -21,7 +21,11 @@ function el() {
 function open(ui) {
     const els = {}, state = { ui: ui === undefined ? 'simple' : ui, asked: [] };
     const sandbox = {
-        console, Promise, AbortController, setTimeout: () => 0, clearTimeout() {}, addEventListener() {}, L: {}, location: { hash: '#storage' }, fetch: async u => { state.asked.push(u); throw new TypeError('offline'); },
+        console, Promise, AbortController, setTimeout: () => 0, clearTimeout() {}, addEventListener() {}, L: {}, location: { hash: '#storage' }, fetch: async u => {
+            state.asked.push(u);
+            if (state.car && u === '/api/trips/config') return { json: async () => ({ config: Object.assign({}, state.car) }) };
+            throw new TypeError('offline');
+        },
         document: { documentElement: { hasAttribute: () => !!state.ui, getAttribute: () => state.ui }, getElementById: id => (els[id] = els[id] || el()), querySelectorAll: () => [], querySelector: s => (els[s] = els[s] || el()) },
         BYD: { i18n: { t: (k, v) => k.replace('trip.simple.', '') + (v ? ' ' + Object.values(v).join(' ') : ''), plural: (k, n) => k + ' ' + n, getLang: () => 'en' },
             clock: { time: () => '10:00', options: o => o },
@@ -133,7 +137,7 @@ assert.strictEqual(els.tsTotals.innerHTML, 'kept');
     const s = open(), sent = [];
     const answer = v => { s.p._postJson = async (u, b) => { sent.push(b); return v; }; };
     Object.assign(s.p, { _toastSaveFailed() {}, _configBlocked: () => false, fuelUnit: 'L' });
-    s.p._reloadTripsAfterRepricing = s.p.updateCurrencyIcons = s.p.updatePeriodSummary = s.p.updateCostHero = s.p.loadFuelFills = s.p.renderTripList = () => {};
+    s.p._reloadTripsAfterRepricing = s.p.updateCurrencyIcons = s.p.updatePeriodSummary = s.p.updateCostHero = s.p.loadFuelFills = s.p.renderTripList = s.p.loadConfig = () => {};
     s.p.renderSimple();
     Object.assign(s.els, { rateInput: { value: '0.4' }, currencySelect: { value: '$' }, tankCapacityInput: { value: '' }, fuelPriceInput: { value: '' } });
     answer(false);
@@ -152,6 +156,10 @@ assert.strictEqual(els.tsTotals.innerHTML, 'kept');
     const change = s.p.toggleEnabled();
     await Promise.resolve();
     assert.strictEqual(s.els.tsNoteBtn.disabled, true, 'no second change while the first is on its way');
+    const tapped = s.p.tripsEnabled;
+    s.p.updateDistanceUnitButtons = () => {};
+    s.p._applyConfigPayload({ config: { enabled: !tapped } });
+    assert.strictEqual(s.p.tripsEnabled, tapped, 'an older read does not put the switch back');
     reply(false);
     await change;
     await Promise.resolve();
@@ -169,6 +177,49 @@ assert.strictEqual(els.tsTotals.innerHTML, 'kept');
     l.p.renderSimple();
     l.p.renderSimple();
     assert.strictEqual(l.els['.ts-settings'].scrolled, 1);
+    // ---- Apply sends only what the driver edited: the rest may have changed on Charging meanwhile
+    const e = open(), posts = [], L = e.p.LITRES_PER_GAL;
+    const car = e.state.car = { electricityRate: 0.25, currency: '€', tankCapacityL: 50, fuelPricePerL: 1.859, fuelUnit: 'gal' };
+    e.p.applyPhevVisibility = e.p.applyRateSourceNote = e.p.updateDistanceUnitButtons = e.p.renderFuelFills = e.p.showApplyNeeded =
+        e.p.updatePeriodSummary = e.p.updateCostHero = e.p.updateCurrencyIcons = e.p.loadFuelFills = e.p._reloadTripsAfterRepricing = () => {};
+    e.p._postJson = async (u, b) => { posts.push(JSON.stringify(b)); Object.assign(car, b); return true; };
+    const apply = async () => { posts.length = 0; assert.strictEqual(await e.p.saveCostConfig(), true); return posts.join(); };
+    await e.p.loadConfig();
+    const input = id => e.els[id];
+    assert.strictEqual(await apply(), '', 'gallons are shown rounded: an untouched field is not an edit');
+    Object.assign(car, { electricityRate: 0.4, currency: '$' });
+    input('tankCapacityInput').value = '14';
+    assert.strictEqual(await apply(), JSON.stringify({ tankCapacityL: 14 * L }));
+    assert.deepStrictEqual([e.p.electricityRate, e.p.currency, input('rateInput').value, input('currencySelect').value], [0.4, '$', '0.4', '$'], "then shows the car's state");
+    input('rateInput').value = '0.5';
+    assert.strictEqual(await apply(), '{"electricityRate":0.5}');
+    input('fuelPriceInput').value = '';
+    assert.strictEqual(await apply(), '{"fuelPricePerL":0}', 'emptied still clears');
+    car.electricityRate = 0;
+    await apply();
+    assert.strictEqual(input('rateInput').value, '', 'cleared elsewhere: the old rate does not stay in its field');
+    assert.strictEqual(await apply(), '', 'and is not written back');
+    e.p.setFuelUnit('L');
+    assert.strictEqual(await apply(), '{"fuelUnit":"L"}');
+    car.currency = '';
+    await e.p.loadConfig();
+    assert.strictEqual(await apply(), '', 'no currency yet, and nothing edited');
+    input('rateInput').value = '0.6';
+    assert.strictEqual(await apply(), '{"electricityRate":0.6}', 'a currency nobody picked is not written: Charging may have set one');
+    input('rateInput').value = '0.3';
+    e.p._postJson = async (u, b) => { Object.assign(car, b); input('tankCapacityInput').value = '70'; return true; };
+    await e.p.saveCostConfig();
+    assert.strictEqual(input('tankCapacityInput').value, '70', 'typed while saving: kept');
+    e.p._postJson = async (u, b) => { Object.assign(car, b); e.p.setFuelUnit('gal'); return true; };
+    await e.p.saveCostConfig();
+    assert.deepStrictEqual([e.p.fuelUnit, input('tankCapacityInput').value, car.tankCapacityL], ['L', '70.0', 70], 'a unit tapped while saving does not relabel litres');
+    e.p.setFuelUnit('gal');
+    assert.strictEqual(e.p.fuelUnit, 'gal', 'and works again after');
+    e.p.setFuelUnit('L');
+    input('tankCapacityInput').value = '60';
+    e.p._postJson = async () => null;
+    assert.strictEqual(await e.p.saveCostConfig(), false);
+    assert.strictEqual(input('tankCapacityInput').value, '60');
     console.log('trips simple: OK');
 })().catch(e => { console.error(e); process.exit(1); });
 // ---- classic
