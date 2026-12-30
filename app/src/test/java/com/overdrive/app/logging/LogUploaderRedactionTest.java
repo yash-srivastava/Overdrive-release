@@ -59,6 +59,16 @@ public class LogUploaderRedactionTest {
     }
 
     @Test
+    public void localLogExportDoesNotIncludeTheSupportSettingsSnapshot() throws Exception {
+        File log = tmp.newFile("camera.log");
+        Files.write(log.toPath(), "diagnostic line\n".getBytes(StandardCharsets.UTF_8));
+
+        String logOnly = LogUploader.readRedactedForSupport(log.getPath());
+        assertTrue(logOnly.contains("diagnostic line"));
+        assertFalse(logOnly.contains("support settings"));
+    }
+
+    @Test
     public void masksNetworkLocationsWithoutRemovingDiagnosticContext() {
         String raw = "[2026-12-14 21:22:01.406] wgproxy up, socks5 on 127.0.0.1:1080\n"
                 + "routes [192.0.2.0/24 2001:db8::/64]\n"
