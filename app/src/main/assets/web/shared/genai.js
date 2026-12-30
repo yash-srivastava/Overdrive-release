@@ -53,6 +53,12 @@
         openai_compatible: { text: [], realtime: [] }
     };
 
+    // The first name of each list is the default voice.
+    var REALTIME_VOICES = {
+        openai: ['marin', 'cedar', 'alloy', 'ash', 'ballad', 'coral', 'echo', 'sage', 'shimmer', 'verse'],
+        gemini: ['Kore', 'Zephyr', 'Puck', 'Charon', 'Fenrir', 'Leda', 'Orus', 'Aoede', 'Callirrhoe', 'Autonoe', 'Enceladus', 'Iapetus', 'Umbriel', 'Algieba', 'Despina', 'Erinome', 'Algenib', 'Rasalgethi', 'Laomedeia', 'Achernar', 'Alnilam', 'Schedar', 'Gacrux', 'Pulcherrima', 'Achird', 'Zubenelgenubi', 'Vindemiatrix', 'Sadachbia', 'Sadaltager', 'Sulafat']
+    };
+
     var GenAI = {
         status: null,
         messages: [],
@@ -169,6 +175,13 @@
             if (provider) provider.addEventListener('change', function () {
                 self.onProviderChanged(true);
             });
+            var searchProvider =
+                document.getElementById('genAiSearchProvider');
+            if (searchProvider) {
+                searchProvider.addEventListener('change', function () {
+                    self.onSearchProviderChanged();
+                });
+            }
             if (enabled) enabled.addEventListener('change', function () {
                 if (!this.checked) self.disableNow();
             });
@@ -344,7 +357,7 @@
             this.setValue('genAiHeaders', this.headersToText(s.customHeaders));
             this.setValue('genAiModel', s.model || '');
             this.setValue('genAiRealtimeModel', s.realtimeModel || '');
-            this.setValue('genAiMaxTokens', s.maxOutputTokens || 1200);
+            this.setValue('genAiMaxTokens', s.maxOutputTokens || 4096);
             this.setValue('genAiInsightSchedule', s.insightSchedule || 'off');
             this.setValue('genAiInsightMode', s.insightMode || 'overview');
             this.setValue(
@@ -367,6 +380,11 @@
             if (routines) {
                 routines.checked = !!s.routineLearningEnabled;
             }
+            var grounding =
+                document.getElementById('genAiGeminiTextGroundingEnabled');
+            if (grounding) {
+                grounding.checked = !!s.geminiTextGroundingEnabled;
+            }
             var key = document.getElementById('genAiApiKey');
             if (key) {
                 key.value = '';
@@ -376,8 +394,72 @@
             if (hint) hint.textContent = s.apiKeyConfigured
                 ? t('genai.key_protected')
                 : t('genai.key_encrypted');
+            this.populateVoiceConfig(s);
             this.onProviderChanged(false);
             this.updateScheduleFields();
+        },
+
+        populateVoiceConfig: function (s) {
+            this.setValue('genAiSttModel', s.sttModel || '');
+            this.setValue('genAiTtsModel', s.ttsModel || '');
+            this.setValue('genAiTtsVoice', s.ttsVoice || '');
+            this.setValue('genAiTtsInstructions', s.ttsInstructions || '');
+            this.setValue('genAiChatTemperature',
+                (s.chatTemperature === '' || s.chatTemperature == null)
+                    ? '' : String(s.chatTemperature));
+            this.setValue('genAiSttBaseUrl', s.sttBaseUrl || '');
+            this.setValue('genAiTtsBaseUrl', s.ttsBaseUrl || '');
+            this.applyVoiceKey('genAiSttApiKey', 'genAiSttKeyHint',
+                !!s.sttApiKeyConfigured);
+            this.applyVoiceKey('genAiTtsApiKey', 'genAiTtsKeyHint',
+                !!s.ttsApiKeyConfigured);
+            this.setValue('genAiSearchProvider', s.searchProvider || '');
+            this.setValue('genAiSearchBaseUrl', s.searchBaseUrl || '');
+            this.applyVoiceKey('genAiSearchApiKey', 'genAiSearchKeyHint',
+                !!s.searchApiKeyConfigured);
+            this.updateSearchFields();
+        },
+
+        // The key field is only useful with a keyed provider, and the URL field
+        // only with SearXNG, so both follow the select. A provider changed by
+        // hand starts with an empty key; a different provider's saved key is
+        // never reused.
+        updateSearchFields: function () {
+            var field = document.getElementById('genAiSearchKeyField');
+            var provider = this.value('genAiSearchProvider');
+            var urlField = document.getElementById('genAiSearchUrlField');
+            var keyed = provider === 'openai' || provider === 'gemini';
+            if (field) field.hidden = !keyed;
+            if (urlField) urlField.hidden = provider !== 'searxng';
+            return provider;
+        },
+
+        onSearchProviderChanged: function () {
+            var provider = this.updateSearchFields();
+            var key = document.getElementById('genAiSearchApiKey');
+            if (key) key.value = '';
+            var stored = (this.status && this.status.searchProvider) || '';
+            if (provider !== stored) {
+                var hint = document.getElementById('genAiSearchKeyHint');
+                if (hint) hint.textContent = t('genai.key_encrypted');
+            } else {
+                this.applyVoiceKey('genAiSearchApiKey', 'genAiSearchKeyHint',
+                    !!(this.status && this.status.searchApiKeyConfigured));
+            }
+        },
+
+        // The keys are never shown; the hint says whether one is stored, the
+        // way the main key's hint does.
+        applyVoiceKey: function (keyId, hintId, configured) {
+            var key = document.getElementById(keyId);
+            if (key) {
+                key.value = '';
+                key.placeholder = configured ? t('genai.key_saved') : ' ';
+            }
+            var hint = document.getElementById(hintId);
+            if (hint) hint.textContent = configured
+                ? t('genai.key_protected')
+                : t('genai.key_encrypted');
         },
 
         renderStatus: function () {
@@ -523,6 +605,18 @@
                 realtime.style.display =
                     (provider === 'openai' || provider === 'gemini') ? '' : 'none';
             }
+            var voiceSection = document.getElementById('genAiVoiceSection');
+            if (voiceSection) {
+                voiceSection.hidden = provider !== 'openai_compatible';
+            }
+            var groundingRow =
+                document.getElementById('genAiGeminiGroundingRow');
+            if (groundingRow) {
+                groundingRow.style.display =
+                    provider === 'gemini' ? '' : 'none';
+            }
+            this.fillVoiceSelect(provider, allowDefault
+                ? '' : (this.status && this.status.realtimeVoice) || '');
             var modelHint = document.getElementById('genAiModelHint');
             if (modelHint) {
                 modelHint.textContent = presets.text.length
@@ -575,6 +669,31 @@
             }
             this.applyModelPreset(
                 selectId, inputId, customFieldId, false);
+        },
+
+        fillVoiceSelect: function (provider, selected) {
+            var select = document.getElementById('genAiRealtimeVoice');
+            var field = document.getElementById('genAiRealtimeVoiceField');
+            var list = REALTIME_VOICES[provider] || [];
+            if (field) field.style.display = list.length ? '' : 'none';
+            if (!select) return;
+            while (select.firstChild) {
+                select.removeChild(select.firstChild);
+            }
+            if (list.length) {
+                var none = document.createElement('option');
+                none.value = '';
+                none.textContent = t('genai.realtime_voice_default',
+                    { voice: list[0] });
+                select.appendChild(none);
+            }
+            for (var i = 0; i < list.length; i++) {
+                var option = document.createElement('option');
+                option.value = list[i];
+                option.textContent = list[i];
+                select.appendChild(option);
+            }
+            select.value = list.indexOf(selected) >= 0 ? selected : '';
         },
 
         applyModelPreset: function (
@@ -634,11 +753,43 @@
                 baseUrl: this.value('genAiBaseUrl'),
                 model: this.value('genAiModel'),
                 realtimeModel: this.value('genAiRealtimeModel'),
-                maxOutputTokens: parseInt(this.value('genAiMaxTokens'), 10) || 1200,
+                realtimeVoice: this.value('genAiRealtimeVoice'),
+                maxOutputTokens: parseInt(this.value('genAiMaxTokens'), 10) || 4096,
+                geminiTextGroundingEnabled:
+                    !!document.getElementById(
+                        'genAiGeminiTextGroundingEnabled').checked,
                 customHeaders: headers
             };
             var key = this.value('genAiApiKey').trim();
             if (key) payload.apiKey = key;
+            // Voice settings are only offered for openai_compatible. Omit them
+            // when the section is hidden so a save from another provider keeps
+            // the stored values instead of clearing them.
+            var voiceSection = document.getElementById('genAiVoiceSection');
+            if (voiceSection && !voiceSection.hidden) {
+                payload.sttModel = this.value('genAiSttModel');
+                payload.sttBaseUrl = this.value('genAiSttBaseUrl');
+                payload.ttsModel = this.value('genAiTtsModel');
+                payload.ttsVoice = this.value('genAiTtsVoice');
+                payload.ttsInstructions = this.value('genAiTtsInstructions');
+                payload.chatTemperature = this.value('genAiChatTemperature').trim();
+                payload.ttsBaseUrl = this.value('genAiTtsBaseUrl');
+                var sttKey = this.value('genAiSttApiKey').trim();
+                if (sttKey) payload.sttApiKey = sttKey;
+                var ttsKey = this.value('genAiTtsApiKey').trim();
+                if (ttsKey) payload.ttsApiKey = ttsKey;
+                payload.searchProvider = this.value('genAiSearchProvider');
+                // Sent only while its field shows: a hidden bad address must
+                // not block the save. The server keeps the saved one.
+                if (payload.searchProvider === 'searxng') {
+                    payload.searchBaseUrl = this.value('genAiSearchBaseUrl');
+                }
+                var searchKey = this.value('genAiSearchApiKey').trim();
+                if (searchKey && (payload.searchProvider === 'openai'
+                        || payload.searchProvider === 'gemini')) {
+                    payload.searchApiKey = searchKey;
+                }
+            }
             return payload;
         },
 
@@ -1998,6 +2149,7 @@
                     response.communityResults || null;
                 reply.actionProposal =
                     response.actionProposal || null;
+                reply.grounding = response.grounding || null;
                 reply.usage = response.usage || null;
             }
             this.selectedMode = response.needsInput
@@ -2172,6 +2324,10 @@
                     message.contextRequest));
             }
             if (!pending && role === 'assistant'
+                    && message && message.grounding) {
+                bubble.appendChild(this.groundingCard(message.grounding));
+            }
+            if (!pending && role === 'assistant'
                     && message && message.usage) {
                 var usageText = this.usageLabel(message.usage);
                 if (usageText) {
@@ -2183,6 +2339,51 @@
             }
             row.appendChild(bubble);
             host.appendChild(row);
+        },
+
+        groundingCard: function (grounding) {
+            var card = document.createElement('div');
+            card.className = 'ai-grounding';
+            var citations = grounding.citations || [];
+            if (citations.length) {
+                var sources = document.createElement('div');
+                sources.className = 'ai-grounding-sources';
+                for (var i = 0; i < citations.length; i++) {
+                    var citation = citations[i] || {};
+                    var url = String(citation.url || '');
+                    if (!/^https?:\/\//.test(url)) continue;
+                    var link = document.createElement('a');
+                    link.href = url;
+                    link.target = '_blank';
+                    link.rel = 'noopener noreferrer';
+                    link.textContent = citation.title || url;
+                    sources.appendChild(link);
+                }
+                if (sources.firstChild) card.appendChild(sources);
+            }
+            // Google requires its Search Suggestions shown unmodified with the
+            // grounded answer. A scriptless sandboxed frame embeds that HTML
+            // exactly as received without letting it run in this page.
+            var suggestions = grounding.searchSuggestions || [];
+            for (var j = 0; j < suggestions.length; j++) {
+                var frame = document.createElement('iframe');
+                frame.className = 'ai-search-suggestions';
+                frame.title = t('genai.search_suggestions');
+                frame.setAttribute('sandbox',
+                    'allow-same-origin allow-popups '
+                    + 'allow-popups-to-escape-sandbox');
+                frame.srcdoc = String(suggestions[j] || '');
+                frame.onload = function () {
+                    try {
+                        var doc = this.contentDocument;
+                        var height = doc && doc.documentElement
+                            ? doc.documentElement.scrollHeight : 0;
+                        if (height > 0) this.style.height = height + 'px';
+                    } catch (error) {}
+                };
+                card.appendChild(frame);
+            }
+            return card;
         },
 
         renderRichText: function (container, value) {

@@ -71,6 +71,17 @@ public class RemoteAccessCloudFallbackAssetTest {
     }
 
     @Test
+    public void byd100fKeepsTheSwitchLiveBecauseTheDashboardButtonsUseIt() throws IOException {
+        String script = readRepositoryFile(SCRIPT);
+        int start = script.indexOf("function applyActionsLock() {");
+        int end = script.indexOf("\n    }\n", start);
+        assertTrue(start > 0 && end > start);
+        String lock = script.substring(start, end);
+        assertFalse("not forced off or disabled", lock.contains("raCloudFallback"));
+        assertTrue(lock.contains("['raUnlockOnArrival', 'raLockOnDeparture', 'raKeyFobLockEnabled', 'raPhonePriority',"));
+    }
+
+    @Test
     public void englishCatalogCarriesTheSwitchTextsVerbatim() throws Exception {
         JSONObject en = new JSONObject(readRepositoryFile(EN));
         JSONObject remoteAccess = en.getJSONObject("remote_access");

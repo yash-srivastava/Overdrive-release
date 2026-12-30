@@ -43,6 +43,13 @@ public class CloudCommandConfirmationContractTest {
         assertTrue(source.contains("VehicleCommandRouter.getInstance().execute(command)"));
         assertTrue(source.contains("new VehicleCommandRouter.FindCarCommand()"));
         assertTrue(source.contains("new VehicleCommandRouter.FlashLightsCommand()"));
+        int execute = source.indexOf(
+                "CommandResult result = VehicleCommandRouter.getInstance().execute(command);");
+        int mark = source.indexOf("EventTimelineCollector.recordDeterrentFired(", execute);
+        assertTrue(execute >= 0);
+        assertTrue(mark > execute);
+        assertTrue(source.substring(execute, mark)
+                .contains("result.outcome == VehicleCommandRouter.Outcome.SUCCESS"));
         assertFalse(source.contains(".findCar("));
         assertFalse(source.contains(".flashLights("));
     }

@@ -10,8 +10,8 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="theme-color" content="#00876C">
-    <script src="../shared/theme.js?v=14"></script>
-    <script src="../shared/app-shell.js?v=38"></script>
+    <script src="../shared/theme.js?v=15"></script>
+    <script src="../shared/app-shell.js?v=43"></script>
     <!--
       Bottom-tab manifest for Trips. Tabs apply to the LIST VIEW only;
       the DETAIL VIEW (#tripDetailView) is a sequential drill-in and
@@ -29,10 +29,11 @@
             { id: 'storage', label: 'Settings', i18n: 'common.settings', svg: '<path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4"/>' }
         ];
     </script>
-    <script src="../shared/app-tabs.js?v=5"></script>
+    <script src="../shared/app-tabs.js?v=6"></script>
     <link rel="stylesheet" href="../shared/styles.css?v=39">
     <link rel="stylesheet" href="../shared/revamp.css?v=4">
     <link rel="stylesheet" href="../shared/leaflet.css" />
+    <link rel="stylesheet" href="../shared/one-page.css?v=1">
     <style>
         /* ===== OLD WEBVIEW COMPAT (Chrome <88, Android 7.x) ===== */
         /* No flex gap on Chrome 58: spacing on this page uses margins on
@@ -50,6 +51,22 @@
         }
         .settings-card .setting-row:first-child { padding-top: 0; }
         .settings-card .setting-row:last-child { border-bottom: none; padding-bottom: 0; }
+        /* Fuel fills: the form wraps under its label, the list runs the full width below.
+           Spacing is margins throughout: the car WebViews (Chrome 58 to 70) have no flex gap.
+           .trip-inline-ctl already sets the 8px between the form's fields. */
+        .trip-fill-row { flex-wrap: wrap; }
+        .trip-fill-ctl { flex-wrap: wrap; }
+        .trip-fill-ctl > * { margin-top: 4px; margin-bottom: 4px; }
+        .trip-fill-full { display: inline-flex; align-items: center; color: var(--text-secondary); }
+        .trip-fill-full input { margin: 0 6px 0 0; }
+        [dir="rtl"] .trip-fill-full input { margin: 0 0 0 6px; }
+        .trip-fill-list { list-style: none; margin: 8px 0 0; padding: 0; width: 100%; }
+        .trip-fill-list li { display: flex; align-items: center; justify-content: space-between;
+            padding: 8px 0; border-top: 1px solid var(--border-subtle); color: var(--text-secondary); }
+        .trip-fill-list li > * + * { margin-left: 12px; }
+        [dir="rtl"] .trip-fill-list li > * + * { margin-left: 0; margin-right: 12px; }
+        .trip-fill-list li:first-child { border-top: none; }
+        .trip-fill-list .trip-fill-main { color: var(--text-primary); }
 
         .storage-usage-bar {
             height: 6px;
@@ -629,6 +646,9 @@
            same tile as the charging stats). The group title stays for screen
            readers only; column-reverse keeps the value-then-label DOM order. */
         .summary-card { position: relative; margin-bottom: 24px; }
+        /* Export row above the period tiles, same look as the charging page. */
+        .trip-summary-actions { margin: 0 0 12px; }
+        .trip-summary-actions .trip-export-btn { min-height: 44px; background: var(--well); color: var(--on-surface); }
         .summary-card > .card-title {
             position: absolute;
             width: 1px;
@@ -684,6 +704,45 @@
             .summary-stat { padding: 12px 14px; }
             .summary-stat-value { font-size: 20px; }
         }
+
+        /* Live trip: the trip under way and its cost so far, on the period tiles.
+           Spacing is plain margins: the car WebViews (Chrome 58 to 70) have neither flex gap
+           nor logical margins. */
+        .live-trip-head {
+            display: flex;
+            align-items: center;
+            margin-bottom: 10px;
+            font-size: 16px;
+            font-weight: 600;
+            color: var(--on-surface);
+        }
+        .live-trip-dot {
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            background: var(--success);
+            margin-right: 8px;
+            flex: 0 0 auto;
+            animation: live-trip-pulse 2s ease-in-out infinite;
+        }
+        [dir="rtl"] .live-trip-dot { margin-right: 0; margin-left: 8px; }
+        /* stopped in P with the trip about to end: a still, grey dot */
+        .live-trip-card.is-parked .live-trip-dot { background: var(--on-surface-variant); animation: none; }
+        .live-trip-since {
+            margin-left: auto;
+            padding-left: 8px;
+            font-size: var(--fs-caption);
+            font-weight: 500;
+            color: var(--on-surface-variant);
+        }
+        [dir="rtl"] .live-trip-since { margin-left: 0; margin-right: auto; padding-left: 0; padding-right: 8px; }
+        .live-trip-split {
+            margin: 8px 0 0;
+            font-size: var(--fs-caption);
+            color: var(--on-surface-variant);
+        }
+        @keyframes live-trip-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+        @media (prefers-reduced-motion: reduce) { .live-trip-dot { animation: none; } }
 
         /* ===== PERIOD FILTER (mock .toolbar): day seg + Custom date chip, wrapping
            row (negative-margin toolbar, no flex gap), the From → To row below. ===== */
@@ -1006,8 +1065,9 @@
         }
 
         /* Touch scrolling — allow horizontal scrub on charts, vertical scroll on page */
-        #tripMap,
-        .leaflet-container {
+        /* Car only: phones get pan-x pan-y from Leaflet once one-finger drag is off (theme.js). */
+        html[data-android-embed="1"] #tripMap,
+        html[data-android-embed="1"] .leaflet-container {
             touch-action: manipulation !important;
         }
         .chart-canvas-wrap canvas {
@@ -1015,7 +1075,7 @@
             cursor: crosshair;
         }
         #timelineSlider {
-            touch-action: pan-x !important;
+            touch-action: pan-y;
         }
         /* Cost hint on hover */
         #costNoRate:hover .cost-hint { opacity: 1 !important; }
@@ -1366,7 +1426,8 @@
             padding: 6px 0 10px;
             background: var(--page);
         }
-        body.trip-detail-open .detail-header,
+        /* No page header there: the row sticks right under the tabs. */
+        :root[data-android-embed="1"] .detail-header,
         :root[data-app-shell="1"] .trip-detail.active .detail-header {
             top: var(--trip-sticky-detail-top);
         }
@@ -1991,6 +2052,124 @@
             .trip-inline-ctl:not(.trip-rate-ctl) { flex-wrap: nowrap; }
             .trip-inline-ctl:not(.trip-rate-ctl) > .trip-num-input { flex: 1 1 auto; width: auto; }
             .trip-inline-ctl:not(.trip-rate-ctl) > .btn-group { flex: 0 0 auto; width: auto; }
+            /* The fill form has more fields than fit on one row. */
+            .trip-inline-ctl.trip-fill-ctl { flex-wrap: wrap; margin-left: -8px; }
+            .trip-inline-ctl.trip-fill-ctl > * { margin-left: 8px; }
+            [dir="rtl"] .trip-inline-ctl.trip-fill-ctl { margin-left: 0; margin-right: -8px; }
+            [dir="rtl"] .trip-inline-ctl.trip-fill-ctl > * { margin-left: 0; margin-right: 8px; }
+        }
+
+        /* New interface (#1944): shared/one-page.css, trips-simple.js. The list view stacks: the stats of the
+           classic Stats tab come after the trips, the settings last. */
+        /* Sticky rows: no tab strip above them, but the "New interface" strip (counted in --page-header-h). */
+        :root[data-od-ui] body.trips-page.trips-page {
+            --tabs-h: 0px;
+            --trip-sticky-top: var(--page-header-h, 0px);
+            --trip-sticky-detail-top: var(--page-header-h, 0px);
+        }
+        /* Car: the buttons of an open trip start below the tap area of "Back to classic". */
+        html[data-od-ui][data-android-embed="1"] .detail-header { padding-top: 16px; }
+        /* The period chips stop with the trips: under them now come the driving stats and the settings. */
+        html[data-od-ui] #tripListView > #tripFilters.trips-period-sticky { position: static; }
+        html[data-od-ui] #tripEnableFromEmpty { display: none !important; } /* #tsNote has this button */
+        html[data-od-ui] .trip-list-view:not(.hidden) { display: flex; flex-direction: column; }
+        html[data-od-ui] .trip-list-view > * { flex: none; }
+        html[data-od-ui] #heroRow, html[data-od-ui] #heroRow + .top-row { order: 1; }
+        html[data-od-ui] #tsDriving, html[data-od-ui] .ts-settings, html[data-od-ui] .trip-list-view > .r-link-card,
+        html[data-od-ui] .trip-list-view > [data-od-advanced-slot] { order: 2; }
+        html[data-od-ui] .trip-list-view > .card.card { margin: 0 0 12px; }
+        html[data-od-ui] #liveTripCard { margin-bottom: 12px; }
+        html[data-od-ui] #heroRow { margin-top: 12px; }
+        #liveTripBattery { font-size: 18px; white-space: nowrap; }
+        .trip-list-view .od-adv-tile > span:not(.toggle-switch) { padding: 8px 0; }
+        html[data-od-ui="advanced"] .ts-simple, .ts-new { display: none; }
+        html[data-od-ui] .summary-stat.ts-new { display: flex; }
+        html[data-od-ui] span.rec-new { display: inline; }
+        html[data-od-ui="simple"] .ts-settings .setting-name + .setting-desc { display: none; }
+        html[data-od-ui] .ts-settings.ts-off, .rec-new .ts-off, .rec-new.ts-off, #tsNote:not(.is-shown), #tsLast:not(.is-shown), #tsMap:not(.is-shown) { display: none !important; }
+        #tsNote { margin: 0 0 12px; }
+        .ts-last { display: flex; align-items: stretch; padding: 0; overflow: hidden; cursor: pointer; }
+        .ts-map { position: relative; z-index: 0; flex: 1 1 50%; min-height: 228px; background: var(--well); pointer-events: none; }
+        .ts-map .leaflet-control { pointer-events: none; }
+        html[data-od-ui][data-android-embed="1"] .ts-cell .btn, html[data-od-ui][data-android-embed="1"] #tsNote > button { min-height: 56px; }
+        .ts-last-text { flex: 1 1 50%; min-width: 0; padding: 16px 20px; }
+        .ts-open { display: flex; align-items: center; width: 100%; min-height: 56px; padding: 0; border: 0; background: none; color: var(--on-surface); text-align: start; cursor: pointer; }
+        .ts-open > span { flex: 1 1 auto; min-width: 0; }
+        .ts-open small, .ts-hint { display: block; font-size: var(--fs-label); font-weight: 400; line-height: 1.35; color: var(--on-surface-variant); }
+        .ts-open b { display: block; margin-top: 2px; font-size: 28px; font-weight: 700; line-height: 1.2; }
+        .ts-open > svg, .ts-row > svg { flex: none; width: 22px; height: 22px; margin-left: 12px; color: var(--on-surface-variant); }
+        .ts-cells { display: flex; flex-wrap: wrap; margin: 0 -8px; }
+        .ts-cell { box-sizing: border-box; flex: 1 1 0; min-width: 0; padding: 8px; }
+        .ts-last .ts-cell { flex: 0 0 50%; }
+        .ts-cell b { display: block; font-size: 20px; line-height: 1.25; color: var(--on-surface); font-variant-numeric: tabular-nums; }
+        .ts-cell small, .ts-row small { font-size: var(--fs-label); font-weight: 600; color: var(--on-surface-variant); white-space: nowrap; }
+        .ts-cell span:not(.rtl-flip-arrow) { display: block; font-size: var(--fs-label); line-height: 1.35; color: var(--on-surface-variant); }
+        .ts-period { display: flex; align-items: center; padding: 8px 20px 8px 8px; }
+        .ts-period > .filter-tabs { flex: none; }
+        .ts-period > .ts-cells { flex: 1 1 auto; margin: 0 0 0 16px; }
+        .ts-day.card { margin: 0 0 12px; padding: 0; overflow: hidden; }
+        .ts-row { display: flex; align-items: center; width: 100%; min-height: 60px; padding: 0 20px; border: 0; background: none; color: var(--on-surface); font: inherit; font-size: var(--fs-body); text-align: start; cursor: pointer; }
+        .ts-row + .ts-row { box-shadow: inset 0 1px 0 var(--hairline); }
+        /* The car's WebView draws the focus ring after a tap; :focus-visible (which it does not know) keeps it for keyboards. */
+        .ts-row:focus, .ts-open:focus { outline: none; }
+        .ts-row:focus-visible, .ts-open:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+        .ts-time { flex: 0 0 116px; color: var(--on-surface-variant); }
+        .ts-dist { flex: 0 0 120px; font-size: 18px; }
+        .ts-dur { flex: 0 0 120px; color: var(--on-surface-variant); }
+        .ts-used { flex: 1 1 0; min-width: 0; }
+        .ts-cost { flex: none; margin-left: 12px; font-size: 18px; }
+        .ts-empty { margin: 24px 4px; color: var(--on-surface-variant); font-size: var(--fs-body); }
+        .ts-head { margin: 12px 4px 10px; color: var(--on-surface-variant); font-size: var(--fs-body); font-weight: 600; }
+        .ts-figure { color: var(--on-surface); font-size: 18px; font-weight: 600; white-space: nowrap; }
+        [dir="rtl"] .ts-open > svg, [dir="rtl"] .ts-row > svg { margin-left: 0; margin-right: 12px; transform: scaleX(-1); }
+        [dir="rtl"] .ts-period { padding: 8px 8px 8px 20px; }
+        [dir="rtl"] .ts-period > .ts-cells { margin: 0 16px 0 0; }
+        [dir="rtl"] .ts-cost { margin-left: 0; margin-right: 12px; }
+        /* One trip: the figures and the map; "More details" opens the rest under them. */
+        html[data-od-ui="simple"] #tripDetail:not(.ts-more-open) > *:not(.detail-header):not(#detailSummary):not(.map-card):not(#tsMore):not(#detailDeleteBtn),
+        html[data-od-ui="simple"] #tripDetail:not(.ts-more-open) #detailExportBtn, html[data-od-ui="simple"] #tripDetail:not(.ts-more-open) #costBreakdown,
+        html[data-od-ui="simple"] #tripDetail:not(.ts-more-open) .map-speed-legend, html[data-od-ui="simple"] #tripDetail:not(.ts-more-open) #tsFacts,
+        html[data-od-ui="simple"] #detailGradientPill, html[data-od-ui="simple"] #tripWatchDriveLink, html[data-od-ui="simple"] #tripDetail > .map-card > .card-title { display: none !important; }
+        .ts-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+        .ts-stats small { font-size: var(--fs-label); font-weight: 600; color: var(--on-surface-variant); white-space: nowrap; }
+        /* By id: one-page.css spaces the blocks of a .rec-new. */
+        #tsUsual { margin: 10px 0 0; }
+        #tsStats { margin: 14px 0 0; }
+        #tsMoreBtn { margin: 0; }
+        .ts-line { font-size: var(--fs-body); font-weight: 600; color: var(--on-surface-variant); }
+        .ts-line.is-better { color: var(--success); }
+        #tsMore.card { margin: 0 0 var(--card-gap); padding: 4px 20px; }
+        #tsMoreBtn > span > span { display: block; font-size: var(--fs-body); font-weight: 600; }
+        .ts-open > svg { transition: transform .15s; }
+        .ts-more-open #tsMoreBtn > svg { transform: rotate(180deg); }
+        #tsFacts { margin: 0 -8px; padding-bottom: 12px; }
+        #tsFacts .ts-cell { flex: 0 0 25%; }
+        @media (max-width: 768px) {
+            .ts-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+            #tsFacts .ts-cell { flex-basis: 50%; }
+            .ts-stats small { font-size: 11px; }
+            /* Arrows alone, so the row stays on one line; the names stay for screen readers. */
+            html[data-od-ui="simple"] .detail-pager-btn > span, html[data-od-ui="simple"] #detailExportBtn > span { font-size: 0; }
+            html[data-od-ui="simple"] #detailExportBtn { min-width: 48px; padding: 0; justify-content: center; }
+            html[data-od-ui="simple"] .detail-pager-btn { min-width: 48px; justify-content: center; }
+            .ts-last, .ts-period { display: block; }
+            .ts-map { min-height: 0; height: 180px; }
+            .ts-period, [dir="rtl"] .ts-period { padding: 12px; }
+            .ts-period > .ts-cells, [dir="rtl"] .ts-period > .ts-cells { margin: 8px 0 0; }
+            .ts-period .ts-cell { flex: 0 0 50%; }
+            .ts-cell b { font-size: 18px; }
+            .ts-cell small, .ts-row small { font-size: 12px; }
+            /* Two lines: distance and duration, then what the trip used. */
+            .ts-row { flex-wrap: wrap; min-height: 72px; padding: 10px 44px 10px 16px; position: relative; }
+            .ts-row > svg, [dir="rtl"] .ts-row > svg { position: absolute; right: 14px; top: 50%; margin: -11px 0 0; }
+            .ts-time { flex-basis: 84px; font-size: 14px; }
+            .ts-dist { flex: 0 1 auto; }
+            .ts-dur { flex: 1 1 0; margin-left: 8px; font-size: 14px; }
+            .ts-used { order: 1; flex: 1 0 100%; padding-left: 84px; }
+            [dir="rtl"] .ts-row { padding: 10px 16px 10px 44px; }
+            [dir="rtl"] .ts-row > svg { right: auto; left: 14px; }
+            [dir="rtl"] .ts-dur { margin-left: 0; margin-right: 8px; }
+            [dir="rtl"] .ts-used { padding-left: 0; padding-right: 84px; }
         }
     </style>
 </head>
@@ -2019,12 +2198,12 @@
                 </div>
             </header>
 
-            <div class="page-body">
+            <div class="page-body" data-ot-flat-simple="always">
                 <!-- ========== TRIP LIST VIEW ========== -->
                 <div class="trip-list-view" id="tripListView">
 
                     <!-- Hero: Driver Score + Range -->
-                    <div class="hero-row" data-tab="stats" id="heroRow">
+                    <div class="hero-row" data-tab="stats" id="heroRow" data-advanced>
                         <div class="score-hero-card" id="scoreHeroCard">
                             <div class="card-title" style="margin-bottom:16px;align-self:flex-start;">
                                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
@@ -2109,7 +2288,7 @@
                     </div>
 
                     <!-- Top Row: Radar + Summary -->
-                    <div class="top-row" data-tab="stats">
+                    <div class="top-row" data-tab="stats" data-advanced>
                         <div class="radar-card">
                             <div class="card-title">
                                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polygon points="12 2 22 8.5 19 20 5 20 2 8.5"/></svg>
@@ -2127,8 +2306,49 @@
                         </div>
                     </div>
 
+                    <!-- The trip under way: trips.js reads /api/trips/current every 5 s while the page shows. -->
+                    <section class="summary-card live-trip-card" data-tab="trips" id="liveTripCard" style="display:none;" aria-labelledby="liveTripTitle">
+                        <div class="live-trip-head">
+                            <span class="live-trip-dot" aria-hidden="true"></span>
+                            <span id="liveTripTitle" data-i18n="trip.live.title">Driving now</span>
+                            <span class="live-trip-since" id="liveTripSince"></span>
+                        </div>
+                        <div class="summary-grid" role="group" aria-labelledby="liveTripTitle">
+                            <div class="summary-stat"><div class="summary-stat-value" id="liveTripCost">--</div><div class="summary-stat-label" data-i18n="trip.live.cost">Cost so far</div></div>
+                            <div class="summary-stat"><div class="summary-stat-value" id="liveTripDistance">--</div><div class="summary-stat-label" data-i18n="trip.live.distance">Distance</div></div>
+                            <div class="summary-stat"><div class="summary-stat-value" id="liveTripTime">--</div><div class="summary-stat-label" data-i18n="trip.live.time">Time</div></div>
+                            <div class="summary-stat"><div class="summary-stat-value" id="liveTripEnergy">--</div><div class="summary-stat-label" data-i18n="trip.summary.kwh">kWh</div></div>
+                            <div class="summary-stat ts-new"><div class="summary-stat-value" id="liveTripAverage">--</div><div class="summary-stat-label" id="liveTripAverageLabel">kWh/100km</div></div>
+                            <div class="summary-stat ts-new"><div class="summary-stat-value" id="liveTripBattery">--</div><div class="summary-stat-label" data-i18n="trip.simple.battery">Battery</div></div>
+                            <div class="summary-stat" id="liveTripFuelTile" style="display:none;"><div class="summary-stat-value" id="liveTripFuel">--</div><div class="summary-stat-label" data-i18n="trip.summary.litres">Petrol</div></div>
+                            <div class="summary-stat" data-advanced><div class="summary-stat-value" id="liveTripPerDist">--</div><div class="summary-stat-label" id="liveTripPerDistLabel">Per km</div></div>
+                        </div>
+                        <p class="live-trip-split" id="liveTripSplit" style="display:none;"></p>
+                    </section>
+
+                    <!-- New interface (#1944), trips-simple.js renderSimple(). In Advanced only the note and the last trip show. -->
+                    <div class="rec-new" data-tab="trips">
+                        <div class="card rec-fix" id="tsNote" role="status"><span id="tsNoteText"></span><button type="button" class="btn btn-primary" id="tsNoteBtn"></button></div>
+                        <div class="card ts-last" id="tsLast">
+                            <div class="ts-map" id="tsMap" aria-hidden="true" data-screenshot-private></div>
+                            <div class="ts-last-text">
+                                <!-- Real button: keyboard / screen-reader way into the trip; its click bubbles to the card. -->
+                                <button type="button" class="ts-open"><span><small id="tsLastWhen"></small><b id="tsLastTitle"></b></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
+                                <div class="ts-cells" id="tsLastCells"></div>
+                            </div>
+                        </div>
+                        <div class="card ts-period ts-simple" id="tsPeriod">
+                            <div class="filter-tabs">
+                                <button type="button" class="filter-tab active" data-days="7" id="tsDays7" onclick="TRIPS.simplePeriod(7)" data-i18n="trip.filter.days_7">7 Days</button>
+                                <button type="button" class="filter-tab" data-days="30" id="tsDays30" onclick="TRIPS.simplePeriod(30)" data-i18n="trip.filter.days_30">30 Days</button>
+                            </div>
+                            <div class="ts-cells" id="tsTotals"></div>
+                        </div>
+                        <div class="ts-simple" id="tsList"><div class="skeleton skeleton-card"></div><div class="skeleton skeleton-card"></div></div>
+                    </div>
+
                     <!-- Period filters (sticky); custom range sits below, outside the sticky shell. -->
-                    <div class="trips-top-bar trips-period-sticky" data-tab="trips" id="tripFilters">
+                    <div class="trips-top-bar trips-period-sticky" data-tab="trips" id="tripFilters" data-advanced>
                         <!-- trips.js finds the buttons with #tripFilters .filter-tab. -->
                         <div class="trip-period-row">
                             <div class="filter-tabs">
@@ -2142,7 +2362,7 @@
                         <!-- Custom date range (hidden until "Custom" is tapped). Each
                              field opens the shared calendar popup — mirrors the
                              charging-page date picker look & feel. -->
-                        <div class="trip-range-row" data-tab="trips" id="tripRangeRow">
+                        <div class="trip-range-row" data-tab="trips" id="tripRangeRow" data-advanced>
                             <div class="trip-range-dates">
                                 <button class="calendar-toggle" id="tripFromToggle" onclick="TRIPS.openCalendar('from')">
                                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
@@ -2159,10 +2379,13 @@
 
                     <!-- Weekly Summary — lives on the Trips tab now (was on Stats);
                          it summarises the visible trip list, so it belongs alongside it. -->
-                    <div class="summary-card" data-tab="trips">
+                    <div class="summary-card" data-tab="trips" data-advanced>
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
                             <span id="tripSummaryTitle" data-i18n="trip.period_summary">Period Summary</span>
+                        </div>
+                        <div class="trip-summary-actions">
+                            <button type="button" class="filter-tab trip-export-btn" onclick="TRIPS.exportCsv()" data-i18n="trip.export_csv">Export CSV</button>
                         </div>
                         <div class="summary-grid" id="weeklySummary" role="group" aria-labelledby="tripSummaryTitle">
                             <div class="summary-stat"><div class="summary-stat-value" id="summaryTrips">--</div><div class="summary-stat-label" data-i18n="trip.summary.trips">Trips</div></div>
@@ -2178,7 +2401,7 @@
                     </div>
 
                     <!-- Trip List -->
-                    <div data-tab="trips" id="tripList">
+                    <div data-tab="trips" id="tripList" data-advanced>
                         <div id="tripListSkeleton">
                             <div class="skeleton skeleton-card"></div>
                             <div class="skeleton skeleton-card"></div>
@@ -2187,7 +2410,7 @@
                     </div>
 
                     <!-- Empty State -->
-                    <div class="empty-state" data-tab="trips" id="tripEmptyState" style="display:none;">
+                    <div class="empty-state" data-tab="trips" id="tripEmptyState" data-advanced style="display:none;">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/></svg>
                         <div class="empty-title" data-i18n="trip.no_trips_yet">No trips recorded yet</div>
                         <div class="empty-text" data-i18n="trip.no_trips_hint">Enable trip analytics and start driving to see your trips here</div>
@@ -2197,18 +2420,26 @@
 
                     <button class="load-more-btn" data-tab="trips" id="loadMoreBtn" style="display:none;" onclick="TRIPS.loadMore()" data-i18n="trip.load_more">Load More Trips</button>
 
+                    <div class="rec-new ts-simple ts-off" id="tsDriving" data-tab="stats">
+                        <h3 class="ts-head" data-i18n="trip.simple.driving">Your driving</h3>
+                        <div class="card">
+                            <div class="rec-row" id="tsScoreRow"><span class="rec-row-text"><span data-i18n="trip.simple.score">Driving score</span><small class="ts-hint" data-i18n="trip.simple.score_hint">Last 30 days</small></span><span class="ts-figure" id="tsScore"></span></div>
+                            <div class="rec-row" id="tsRangeRow"><span class="rec-row-text"><span data-i18n="trip.simple.range">Estimated range</span><small class="ts-hint" id="tsRangeHint" data-i18n="trip.simple.range_hint">Based on your own trips</small></span><span class="ts-figure" id="tsRange"></span></div>
+                        </div>
+                    </div>
+
                     <!-- Trip settings (Settings tab). Storage moved to storage.html. -->
-                    <div class="card" data-tab="storage">
+                    <div class="card ts-settings ts-off" data-tab="storage">
                         <div class="card-header">
                             <div class="card-title">
                                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/></svg>
-                                <span data-i18n="trip.settings.title">Trip Analytics</span>
+                                <span class="rec-classic" data-i18n="trip.settings.title">Trip Analytics</span><span class="rec-new" data-i18n="trip.simple.settings">Trip settings</span>
                             </div>
                         </div>
                         <div class="card-body">
                             <div class="setting-row">
                                 <div class="setting-info">
-                                    <div class="setting-name" data-i18n="trip.settings.title">Trip Analytics</div>
+                                    <div class="setting-name rec-classic" data-i18n="trip.settings.title">Trip Analytics</div><div class="setting-name rec-new" data-i18n="trip.simple.record">Record my trips</div>
                                     <div class="setting-desc" data-i18n="trip.settings.auto_record">Automatically record trips and compute driving scores</div>
                                 </div>
                                 <div class="setting-control">
@@ -2319,6 +2550,27 @@
                                     </span>
                                 </div>
                             </div>
+                            <!-- Fuel fills (PHEV only): what was paid prices the trips after a fill. TRIPS.loadFuelFills fills #fuelFillList. -->
+                            <div class="setting-row phev-only trip-fill-row" id="phevFuelFillsRow" data-advanced style="display:none;">
+                                <div class="setting-info">
+                                    <div class="setting-name" data-i18n="trip.settings.fuel_fills_label">Fuel Fills</div>
+                                    <div class="setting-desc" data-i18n="trip.settings.fuel_fills_help">Log the fuel you buy. Trips after a fill are costed at what you paid until the next fill. The fuel price above is used before your first fill.</div>
+                                </div>
+                                <div class="setting-control trip-inline-ctl trip-fill-ctl">
+                                    <span class="trip-rate-field">
+                                        <input type="number" id="fuelFillVolume" placeholder="0.0" step="0.01" min="0" class="text-input trip-num-input" data-i18n-attr="aria-label:trip.settings.fuel_fill_volume" aria-label="Fuel bought">
+                                        <span id="fuelFillUnitLabel" class="trip-unit-label">L</span>
+                                    </span>
+                                    <span class="trip-rate-field">
+                                        <span class="trip-unit-label" id="fuelFillCurrency"></span>
+                                        <input type="number" id="fuelFillTotal" placeholder="0.00" step="0.01" min="0" class="text-input trip-num-input" data-i18n-attr="aria-label:trip.settings.fuel_fill_total" aria-label="Total paid">
+                                    </span>
+                                    <input type="number" id="fuelFillOdometer" step="1" min="0" class="text-input trip-num-input" data-i18n-attr="aria-label:trip.settings.fuel_fill_odometer;placeholder:trip.settings.fuel_fill_odometer" aria-label="Odometer (optional)" placeholder="Odometer (optional)">
+                                    <label class="trip-fill-full"><input type="checkbox" id="fuelFillFull"> <span data-i18n="trip.settings.fuel_fill_full">Full tank</span></label>
+                                    <button class="btn btn-primary" id="fuelFillAddBtn" onclick="TRIPS.addFuelFill()" data-i18n="trip.settings.fuel_fill_add">Add Fill</button>
+                                </div>
+                                <ul class="trip-fill-list" id="fuelFillList" aria-live="polite"></ul>
+                            </div>
                             <!-- Distance Unit -->
                             <div class="setting-row">
                                 <div class="setting-info">
@@ -2339,11 +2591,12 @@
                     </div>
 
                     <!-- Trip storage, Recover Missing Trips and BYD CDR cleanup live on the Storage page. -->
-                    <a class="card r-link-card" href="storage.html" data-tab="storage">
+                    <a class="card r-link-card" href="storage.html" data-tab="storage" data-advanced>
                         <span class="r-link-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><path d="M6 16h.01M10 16h.01"/></svg></span>
-                        <span class="r-link-text"><span class="r-link-title" data-i18n="recording.tab_storage">Storage</span><span class="r-link-desc" data-i18n="trip.settings.storage_location_desc">Choose where to save trip telemetry</span></span>
+                        <span class="r-link-text"><span class="r-link-title" data-i18n="recording.tab_storage">Storage</span><span class="r-link-desc" data-i18n="trip.settings.storage_location_desc">Choose where to save trip data</span></span>
                         <svg class="r-link-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
                     </a>
+                    <div data-od-advanced-slot></div>
                 </div>
 
                 <!-- ========== TRIP DETAIL VIEW ========== -->
@@ -2373,17 +2626,22 @@
                     <div class="detail-summary" id="detailSummary">
                         <div style="font-size:18px;font-weight:600;color:var(--text-primary);" id="detailTitle">--</div>
                         <div style="font-size:13px;color:var(--text-muted);margin-top:4px;" id="detailSubtitle">--</div>
-                        <div class="detail-summary-grid">
+                        <!-- New interface, Simple: trips-simple.js simpleDetail(). -->
+                        <div class="rec-new ts-simple">
+                            <p class="ts-line" id="tsUsual"></p>
+                            <div class="detail-summary-grid ts-stats" id="tsStats"></div>
+                        </div>
+                        <div class="detail-summary-grid" data-advanced>
                             <div class="detail-stat"><div class="detail-stat-value" id="detailDistance">--</div><div class="detail-stat-label" id="detailDistanceLabel">km</div></div>
                             <div class="detail-stat"><div class="detail-stat-value" id="detailDuration">--</div><div class="detail-stat-label" data-i18n="trip.detail.duration">Duration</div></div>
-                            <div class="detail-stat"><div class="detail-stat-value" id="detailSocDelta">--</div><div class="detail-stat-label" data-i18n="trip.detail.soc_used">SoC Used</div></div>
+                            <div class="detail-stat"><div class="detail-stat-value" id="detailSocDelta">--</div><div class="detail-stat-label" data-i18n="trip.detail.soc_used">Battery used</div></div>
                             <div class="detail-stat"><div class="detail-stat-value" id="detailEfficiency">--</div><div class="detail-stat-label" data-i18n="trip.detail.energy">Energy</div></div>
                             <div class="detail-stat"><div class="detail-stat-value" id="detailConsumption" style="color:var(--brand-primary);">--</div><div class="detail-stat-label" id="detailConsumptionLabel">kWh/100km</div></div>
                             <div class="detail-stat"><div class="detail-stat-value" id="detailEfficiency2" style="color:var(--brand-primary);">--</div><div class="detail-stat-label" id="detailEfficiency2Label">km/kWh</div></div>
                             <div class="detail-stat"><div class="detail-stat-value" id="detailAvgSpeed">--</div><div class="detail-stat-label" id="detailAvgSpeedLabel" data-i18n="trip.detail.avg_kmh">Avg km/h</div></div>
                             <div class="detail-stat"><div class="detail-stat-value" id="detailMaxSpeed">--</div><div class="detail-stat-label" id="detailMaxSpeedLabel" data-i18n="trip.detail.max_kmh">Max km/h</div></div>
-                            <div class="detail-stat"><div class="detail-stat-value" id="detailSocStart">--</div><div class="detail-stat-label" data-i18n="trip.detail.start_soc">Start SoC</div></div>
-                            <div class="detail-stat"><div class="detail-stat-value" id="detailSocEnd">--</div><div class="detail-stat-label" data-i18n="trip.detail.end_soc">End SoC</div></div>
+                            <div class="detail-stat"><div class="detail-stat-value" id="detailSocStart">--</div><div class="detail-stat-label" data-i18n="trip.detail.start_soc">Battery at start</div></div>
+                            <div class="detail-stat"><div class="detail-stat-value" id="detailSocEnd">--</div><div class="detail-stat-label" data-i18n="trip.detail.end_soc">Battery at end</div></div>
                             <div class="detail-stat" id="detailOdoStartTile" style="display:none;"><div class="detail-stat-value" id="detailOdoStart">--</div><div class="detail-stat-label" data-i18n="trip.detail.start_odo">Start Odometer</div></div>
                             <div class="detail-stat" id="detailOdoEndTile" style="display:none;"><div class="detail-stat-value" id="detailOdoEnd">--</div><div class="detail-stat-label" data-i18n="trip.detail.end_odo">End Odometer</div></div>
                             <div class="detail-stat phev-only" id="detailFuelStartTile" style="display:none;"><div class="detail-stat-value" id="detailFuelStart" style="color:var(--warning);">--</div><div class="detail-stat-label" data-i18n="trip.detail.start_fuel">Start Fuel</div></div>
@@ -2402,7 +2660,7 @@
                     <div class="recovered-banner" id="detailRecoveredBanner" style="display:none;">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
                         <div style="display:flex;flex-direction:column;gap:8px;flex:1;min-width:0;">
-                            <span id="detailRecoveredNote" data-i18n="trip.recovered.detail_note">Recovered from telemetry. Distance, speed and elevation are reconstructed from GPS; battery, energy, cost and driving scores were not recorded for this trip.</span>
+                            <span id="detailRecoveredNote" data-i18n="trip.recovered.detail_note">Recovered from saved trip data. Distance, speed and elevation are reconstructed from GPS; battery, energy, cost and driving scores were not recorded for this trip.</span>
                             <!-- Shown only when the trip has telemetry but no
                                  driving scores: POST /api/trips/{id}/rescore -->
                             <button type="button" class="btn btn-secondary" id="detailRescoreBtn" onclick="TRIPS.rescoreCurrentTrip()" style="display:none;align-self:flex-start;font-size:12px;padding:6px 12px;" data-i18n="trip.partial.rescore_button">Compute driving scores</button>
@@ -2420,7 +2678,7 @@
                                 <span class="timeline-slider-stat"><span data-i18n="trip.timeline.speed">Speed</span>: <span class="tval" id="sliderSpeed">--</span> <span id="sliderSpeedUnit">km/h</span></span>
                                 <span class="timeline-slider-stat"><span data-i18n="trip.timeline.accel">Accel</span>: <span class="tval" id="sliderAccel">--</span>%</span>
                                 <span class="timeline-slider-stat"><span data-i18n="trip.timeline.brake">Brake</span>: <span class="tval" id="sliderBrake">--</span>%</span>
-                                <span class="timeline-slider-stat" style="color:rgba(245,158,11,0.7);"><span data-i18n="trip.timeline.soc">SoC</span>: <span class="tval" id="sliderSoc" style="color:rgba(245,158,11,0.9);">--</span>%</span>
+                                <span class="timeline-slider-stat" style="color:rgba(245,158,11,0.7);"><span data-i18n="trip.timeline.soc">Battery</span>: <span class="tval" id="sliderSoc" style="color:rgba(245,158,11,0.9);">--</span>%</span>
                             </div>
                         </div>
                         <div class="timeline-slider-wrap">
@@ -2439,7 +2697,7 @@
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/></svg>
                             <span data-i18n="trip.route.title">Route</span>
                         </div>
-                        <div id="tripMap"></div>
+                        <div id="tripMap" data-screenshot-private></div>
                         <div class="map-speed-legend">
                             <span><span class="legend-dot" style="background:var(--success)"></span> <span id="routeSpeedLow" data-i18n="trip.route.speed_low">&lt;40 km/h</span></span>
                             <span><span class="legend-dot" style="background:var(--warning)"></span> <span id="routeSpeedMid" data-i18n="trip.route.speed_mid">40–80 km/h</span></span>
@@ -2447,6 +2705,10 @@
                         </div>
                     </div>
 
+                    <div class="card rec-new ts-simple" id="tsMore">
+                        <button type="button" class="ts-open" id="tsMoreBtn" aria-expanded="false" aria-controls="tsFacts" onclick="TRIPS.simpleMore()"><span><span data-i18n="trip.simple.more">More details</span><small data-i18n="trip.simple.more_hint">Charts, altitude, odometer and more</small></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+                        <div class="ts-cells" id="tsFacts"></div>
+                    </div>
 
                     <!-- Speed & Pedal Timeline -->
                     <div class="chart-card">
@@ -2458,7 +2720,7 @@
                             <span style="display:flex;align-items:center;gap:4px;"><span style="width:12px;height:3px;background:var(--brand-primary);border-radius:2px;display:inline-block;"></span> <span data-i18n="trip.timeline.legend_speed">Speed</span></span>
                             <span style="display:flex;align-items:center;gap:4px;"><span style="width:12px;height:8px;background:rgba(14,165,233,0.3);border-radius:2px;display:inline-block;"></span> <span data-i18n="trip.timeline.legend_accel">Accel</span></span>
                             <span style="display:flex;align-items:center;gap:4px;"><span style="width:12px;height:8px;background:rgba(239,68,68,0.3);border-radius:2px;display:inline-block;"></span> <span data-i18n="trip.timeline.legend_brake">Brake</span></span>
-                            <span id="tlLegendSoc" style="display:flex;align-items:center;gap:4px;"><span style="width:12px;height:0;border-top:2px dashed rgba(245,158,11,0.5);display:inline-block;"></span> <span data-i18n="trip.timeline.legend_soc">SoC%</span></span>
+                            <span id="tlLegendSoc" style="display:flex;align-items:center;gap:4px;"><span style="width:12px;height:0;border-top:2px dashed rgba(245,158,11,0.5);display:inline-block;"></span> <span data-i18n="trip.timeline.legend_soc">Battery %</span></span>
                         </div>
                         <div class="chart-canvas-wrap">
                             <canvas id="timelineChart"></canvas>
@@ -2504,7 +2766,7 @@
                         </div>
                         <div id="routeComparisonContent"></div>
                         <div id="routeMapOverlay" style="display:none;margin-top:12px;">
-                            <div id="routeCompareMap" style="height:300px;border-radius:12px;overflow:hidden;"></div>
+                            <div id="routeCompareMap" data-screenshot-private style="height:300px;border-radius:12px;overflow:hidden;"></div>
                             <div id="routeMapLegend" style="display:flex;gap:12px;margin-top:8px;font-size:11px;color:var(--text-muted);"></div>
                         </div>
                     </div>
@@ -2616,14 +2878,15 @@
     </div>
 
     <script src="../shared/leaflet.js"></script>
-    <script src="../shared/auth.js?v=19"></script>
+    <script src="../shared/auth.js?v=20"></script>
     <script src="../shared/pwa-init.js?v=index1"></script>
-    <script src="../shared/core.js?v=33"></script>
+    <script src="../shared/core.js?v=34"></script>
     <script src="../shared/settings-hydration.js?v=1"></script>
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/storage-budget.js?v=9"></script>
     <script src="../shared/range-calendar.js?v=3"></script>
-    <script src="../shared/trips.js?v=routebatch1-calendar1-ratesave2-metrics1-cdrstorage1-i18nlabels1-rangei18n1-signagei18n1-numfmt1-decimals1"></script>
+    <script src="../shared/trips.js?v=routebatch1-calendar1-ratesave2-metrics1-cdrstorage1-i18nlabels1-rangei18n1-signagei18n1-numfmt1-decimals1-batt1-tripdata1-csvexport1-fuelfills2-livecost2-periodavg1-simple2-editedfields1"></script>
+    <script src="../shared/trips-simple.js?v=2"></script>
     <script>
         // ES5-only — Chrome 58 / Android 7.1 head-unit floor.
         // Per-trip GPX / KML / CSV download (served on demand; no background work).

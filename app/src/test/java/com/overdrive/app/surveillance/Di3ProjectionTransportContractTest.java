@@ -30,6 +30,8 @@ public class Di3ProjectionTransportContractTest {
                 "runLegacyBinderAttempt(",
                 "attempt.completion.await(",
                 "watchLateLegacyBinderAttempt(attempt, op)",
+                "if (attempt.result == LegacyTransportResult.NATIVE_UNAVAILABLE)",
+                "legacyCommandResult(attempt.result)",
                 "if (attempt.result == LegacyTransportResult.UNAVAILABLE)",
                 "sendLegacyInfoShell(service, op)");
         assertTrue(dispatch.contains(
@@ -54,6 +56,19 @@ public class Di3ProjectionTransportContractTest {
                 "LegacyTransportResult.INDETERMINATE");
         assertFalse(shellFallback.contains("destroyForcibly"));
         assertFalse(shellFallback.contains("updateValues"));
+    }
+
+    @Test
+    public void missingAutoContainerNativeIsTerminallyUnavailable() {
+        Throwable missingNative = new java.lang.reflect.InvocationTargetException(
+                new IllegalStateException("no AutoContainerNative"));
+        Throwable otherFailure = new java.lang.reflect.InvocationTargetException(
+                new IllegalStateException("binder transaction failed"));
+
+        assertTrue(ClusterProjectionController.isAutoContainerNativeUnavailable(
+                missingNative));
+        assertFalse(ClusterProjectionController.isAutoContainerNativeUnavailable(
+                otherFailure));
     }
 
     @Test
@@ -104,6 +119,40 @@ public class Di3ProjectionTransportContractTest {
                 "GATE_IO.submit(",
                 "legacyCommandStillBlocked()",
                 "UnifiedConfigManager.updateValues(");
+    }
+
+    /** #2813: a picked cluster size came one close late, because the close restored the one from the open. */
+    @Test
+    public void aPickedClusterSizeAppliesAtOnce() throws IOException {
+        String source = readRepositoryFile(
+                "app/src/main/java/com/overdrive/app/surveillance/ClusterProjectionController.java");
+        // BYD's gauges first, without waiting for a config read; then the size that is saved now.
+        assertOrdered(section(source, "private void doCloseSequence(int epoch) {", "private int nativeProfile()"),
+                "sendInfoResult(OP_CLOSE)",
+                "sendInfoResult(OP_REFRESH)",
+                "loadTuning();",
+                "restoreProfile = nativeProfile();",
+                "sendInfoResult(restoreProfile)");
+        // Nothing projected: BYD's own view changes now. Never on a hosted cluster, nor during an open, close or restore.
+        assertOrdered(section(source, "public static void onSizeSaved() {", "private boolean isCurrentCloseEpoch("),
+                "usesHostedProjectionService()) return;",
+                "c.loadTuning();",
+                "c.projHandler.post(",
+                "c.shuttingDown || c.projState != ST_CLOSED || isLegacyProjectionAdmissionBlocked()) return;",
+                "c.sendInfoResult(size)");
+
+        // Custom Layouts comes back by itself after this close, wherever the blind-spot card is.
+        assertOrdered(section(readRepositoryFile(
+                        "app/src/main/java/com/overdrive/app/surveillance/GpuSurveillancePipeline.java"),
+                        "public void relayoutCluster() {", "relayoutCluster failed"),
+                "if (!card && !com.overdrive.app.customlayouts.daemon.CustomLayoutsController.ownsCluster()) return;",
+                "if (card) setBlindSpotVisible(false);",
+                "forceClose(\"relayout\")");
+        assertOrdered(section(readRepositoryFile(
+                        "app/src/main/java/com/overdrive/app/server/QualitySettingsApiHandler.java"),
+                        "data.has(\"clusterSizeProfile\")", "blindspot relayout dispatch failed"),
+                "p.relayoutCluster();",
+                "ClusterProjectionController.onSizeSaved();");
     }
 
     @Test
@@ -160,6 +209,20 @@ public class Di3ProjectionTransportContractTest {
     }
 
     @Test
+    public void aMapFromBeforeADaemonRestartGoesWithTheNextStop() throws IOException {
+        // Its Activity polls the saved flag, which only a stop of a map this daemon knows used to clear: it stayed under
+        // the layout that took the cluster, still drawing.
+        String map = readRepositoryFile("app/src/main/java/com/overdrive/app/navmap/ClusterMapProjector.java");
+        assertOrdered(section(map, "public static synchronized boolean stop()", "public static synchronized boolean stopForCustomLayouts"),
+                "if (!active) {", "dismissLeftover();", "return true;", "active = false;");
+        assertOrdered(section(map, "private static void dismissLeftover()", "public static synchronized boolean stopForCustomLayouts"),
+                "optBoolean(K_CLUSTER_MAP_ACTIVE)", "publishActiveFlag(false)");
+        // A start the driver no longer wants is dropped without waiting for one that runs.
+        assertOrdered(section(map, "public static void dropQueuedStart()", "}"), "intentEpoch++;");
+        assertOrdered(map, "public static boolean startWhenSettled()", "return startWhenSettled(true);");
+    }
+
+    @Test
     public void automaticProjectionKeepsItsIntentThroughQueuedAndTransportAdmission() throws IOException {
         String root = "app/src/main/java/com/overdrive/app/";
         String acc = readRepositoryFile(root + "monitor/AccMonitor.java");
@@ -182,6 +245,17 @@ public class Di3ProjectionTransportContractTest {
         assertOrdered(di5, "if (target.automatic && activeKind == SessionKind.CUSTOM) return null",
                 "activePackage to generation", "stopInternal(previousGeneration", "if (target.automatic && !selectionStillAllows(target)) return null",
                 "ticket = StartTicket(nextGeneration)");
+    }
+
+    @Test
+    public void sameAppRestartKeepsLiveCastAndUpgradesAutomaticHold() throws IOException {
+        String cast = readRepositoryFile(
+                "app/src/main/java/com/overdrive/app/launcher/ClusterCast.java");
+        assertOrdered(cast, "private static boolean startAdmitted(String pkg, boolean explicitSelection)",
+                "requested.equals(castPkg) && isActive()",
+                "ClusterFreeformWindow.packageTaskOnDisplay(",
+                "ACCEPTED_GENERATION.set(castSessionGeneration)");
+        assertTrue(cast.contains("ClusterProjectionController.getInstance().acquireSustained(TOKEN)"));
     }
 
     private static String section(

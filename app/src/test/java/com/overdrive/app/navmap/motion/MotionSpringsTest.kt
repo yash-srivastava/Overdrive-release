@@ -86,4 +86,49 @@ class MotionSpringsTest {
         assertTrue(clockwise.isSet)
         assertEquals(0.0, clockwise.rateDegPerS, 0.0)
     }
+
+    @Test
+    fun headUnitMapRateIs20FpsBelowThe8155ClassAnd15InASmallPane() {
+        assertEquals(0, NavFrameLoop.headUnitDivisor(fullRate = true, widthPx = 1048))
+        assertEquals(3, NavFrameLoop.headUnitDivisor(fullRate = false, widthPx = 1048))   // 60/3 = 20 fps
+        assertEquals(3, NavFrameLoop.headUnitDivisor(fullRate = false, widthPx = 1920))   // full screen too
+        assertEquals(4, NavFrameLoop.headUnitDivisor(fullRate = false, widthPx = 302))    // small pane: 15 fps
+        assertEquals(3, NavFrameLoop.headUnitDivisor(fullRate = false, widthPx = 0))      // unknown width: not "small"
+    }
+
+    @Test
+    fun subPixelCameraMovesWaitUntilTheyShow() {
+        // Zoom 17 at the equator, density 1.5: about 0.4 m a pixel.
+        val mpp = NavFrameLoop.metersPerPixel(0.0, 17.0, 1.5f)
+        assertEquals(0.398, mpp, 0.002)
+        // 20 km/h at 20 fps moves about 0.28 m a frame: under a pixel, so it waits for the next frames.
+        assertFalse(NavFrameLoop.cameraMoveVisible(0.28 / mpp, 0.1, 0.0, 0.0, 0.0))
+        assertTrue(NavFrameLoop.cameraMoveVisible(0.56 / mpp, 0.1, 0.0, 0.0, 0.0))
+        // Any visible turn, zoom, tilt or padding change still draws.
+        assertTrue(NavFrameLoop.cameraMoveVisible(0.0, 0.6, 0.0, 0.0, 0.0))
+        assertTrue(NavFrameLoop.cameraMoveVisible(0.0, 0.0, 0.01, 0.0, 0.0))
+        assertTrue(NavFrameLoop.cameraMoveVisible(0.0, 0.0, 0.0, 0.2, 0.0))
+        assertTrue(NavFrameLoop.cameraMoveVisible(0.0, 0.0, 0.0, 0.0, 1.0))
+        // Further from the equator a pixel spans less ground.
+        assertTrue(NavFrameLoop.metersPerPixel(60.0, 17.0, 1.5f) < mpp * 0.51)
+    }
+
+    @Test
+    fun aCameraTurnCountsInPixelsAtTheCornerFurthestFromThePuck() {
+        // 1920 x 720 head unit, the puck two thirds down: the far corner is ~1071 px away, a pixel is ~0.054°.
+        val hu = NavFrameLoop.minVisibleTurnDeg(1920, 720, 0.66 * 720)
+        assertEquals(Math.toDegrees(1.0 / Math.hypot(960.0, 475.2)), hu, 1e-9)
+        assertTrue(hu < 0.06)
+        // so a 0.2° step turns the corners ~4 px: it shows, where the old flat 0.5° held it back
+        assertTrue(NavFrameLoop.cameraMoveVisible(0.0, 0.2, 0.0, 0.0, 0.0, minDeg = hu))
+        assertFalse(NavFrameLoop.cameraMoveVisible(0.0, 0.2, 0.0, 0.0, 0.0))
+        assertFalse(NavFrameLoop.cameraMoveVisible(0.0, 0.04, 0.0, 0.0, 0.0, minDeg = hu))
+        // a small pane turns about its middle: a pixel is a larger angle there
+        val pane = NavFrameLoop.minVisibleTurnDeg(480, 400, 200.0)
+        assertEquals(Math.toDegrees(1.0 / Math.hypot(240.0, 200.0)), pane, 1e-9)
+        // unknown sizes and silly ones stay in bounds
+        assertEquals(0.5, NavFrameLoop.minVisibleTurnDeg(0, 720, 360.0), 0.0)
+        assertEquals(0.5, NavFrameLoop.minVisibleTurnDeg(20, 20, 10.0), 0.0)
+        assertEquals(0.02, NavFrameLoop.minVisibleTurnDeg(20_000, 20_000, -5.0), 0.0)
+    }
 }

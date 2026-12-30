@@ -18,6 +18,7 @@ final class GrowingBufferedOutputStream extends FilterOutputStream {
 
     private byte[] buf = new byte[INITIAL_BYTES];
     private int count;
+    private IOException peerDisconnect;
 
     GrowingBufferedOutputStream(OutputStream out) {
         super(out);
@@ -25,7 +26,7 @@ final class GrowingBufferedOutputStream extends FilterOutputStream {
 
     private void flushBuffer() throws IOException {
         if (count > 0) {
-            out.write(buf, 0, count);
+            writeToTransport(buf, 0, count);
             count = 0;
         }
     }
@@ -49,7 +50,7 @@ final class GrowingBufferedOutputStream extends FilterOutputStream {
     public synchronized void write(byte[] b, int off, int len) throws IOException {
         if (len >= CAPACITY) {
             flushBuffer();
-            out.write(b, off, len);
+            writeToTransport(b, off, len);
             return;
         }
         if (len > CAPACITY - count) flushBuffer();
@@ -61,6 +62,33 @@ final class GrowingBufferedOutputStream extends FilterOutputStream {
     @Override
     public synchronized void flush() throws IOException {
         flushBuffer();
-        out.flush();
+        try {
+            out.flush();
+        } catch (IOException e) {
+            rememberDisconnect(e);
+            throw e;
+        }
+    }
+
+    private void writeToTransport(byte[] b, int off, int len) throws IOException {
+        try {
+            out.write(b, off, len);
+        } catch (IOException e) {
+            rememberDisconnect(e);
+            throw e;
+        }
+    }
+
+    private void rememberDisconnect(IOException e) {
+        String message = e.getMessage();
+        if ("Broken pipe".equals(message) || "Connection reset".equals(message)
+                || "Connection reset by peer".equals(message)) {
+            peerDisconnect = e;
+        }
+    }
+
+    /** Only the exception raised by this response transport, not a handler's own I/O. */
+    synchronized boolean isPeerDisconnect(Exception e) {
+        return peerDisconnect != null && peerDisconnect == e;
     }
 }

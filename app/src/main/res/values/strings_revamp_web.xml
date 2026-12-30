@@ -9,5 +9,5 @@
     <string name="web_state_retrying_now">Retrying automatically · trying now…</string>
     <!-- Card title when the daemon is up but refused the in-app session. -->
     <string name="web_state_sign_in_title">Couldn\'t sign in to this page</string>
-    <string name="web_state_sign_in_body">The camera daemon is running but didn\'t accept the app\'s sign-in. OverDrive restores it automatically while ADB is connected.</string>
+    <string name="web_state_sign_in_body">The camera service is running but didn\'t accept the app\'s sign-in. OverDrive restores it automatically while ADB is connected.</string>
 </resources>

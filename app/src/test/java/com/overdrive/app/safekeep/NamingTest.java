@@ -1,7 +1,9 @@
 package com.overdrive.app.safekeep;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -55,6 +57,33 @@ public class NamingTest {
     }
 
     @Test
+    public void sentryThumbnailSelectionDefaultsOnAndIsDestinationSpecific() throws Exception {
+        JSONArray routes = new JSONArray()
+                .put(new JSONObject().put("lane", "evidence").put("dest", new JSONArray().put("legacy")))
+                .put(new JSONObject().put("lane", "evidence").put("dest", new JSONArray().put("disabled"))
+                        .put("includeSentryThumbnails", false))
+                .put(new JSONObject().put("lane", "evidence").put("dest", new JSONArray().put("enabled"))
+                        .put("includeSentryThumbnails", true));
+        SafeKeepConfig cfg = SafeKeepConfig.from(new JSONObject().put(SafeKeepConfig.SECTION,
+                new JSONObject().put("routes", routes)));
+        assertTrue(cfg.includesSentryThumbnails("legacy"));
+        assertFalse(cfg.includesSentryThumbnails("disabled"));
+        assertTrue(cfg.includesSentryThumbnails("enabled"));
+        assertTrue(cfg.includesSentryThumbnails("unrouted"));
+        assertTrue(cfg.route(SafeKeepConfig.Lane.EVIDENCE, "disabled").includeSentry);
+    }
+
+    @Test
+    public void onlySentryJpegsAreThumbnails() {
+        assertTrue(Naming.isSentryThumbnail(Naming.Kind.EVENT_SIDECAR, "event_20240229_140312.JPG"));
+        assertFalse(Naming.isSentryThumbnail(Naming.Kind.EVENT_SIDECAR, SIDECAR));
+        assertFalse(Naming.isSentryThumbnail(Naming.Kind.EVENT_SIDECAR, "event_20240229_140312.srt"));
+        assertFalse(Naming.isSentryThumbnail(Naming.Kind.EVENT_CLIP, EVENT));
+        assertFalse(Naming.isSentryThumbnail(Naming.Kind.CLIP_SIDECAR, "proximity_20240229_140312.jpg"));
+        assertFalse(Naming.isSentryThumbnail(Naming.Kind.CLIP_SIDECAR, "replay_20240229_140312.jpg"));
+    }
+
+    @Test
     public void humanLayoutKeepsEventFilesTogether() throws Exception {
         SafeKeepConfig cfg = config("human");
         SafeKeepConfig.Destination dest = cfg.destination("backup");
@@ -63,6 +92,63 @@ public class NamingTest {
                 Naming.mediaPath(cfg, dest, Naming.Kind.EVENT_CLIP, EVENT, CAPTURE, FOLDER, false));
         assertEquals(folder + SIDECAR + ".age",
                 Naming.mediaPath(cfg, dest, Naming.Kind.EVENT_SIDECAR, SIDECAR, CAPTURE, FOLDER, true));
+    }
+
+    @Test
+    public void flatMediaLayoutKeepsFilesInThreeDirectories() throws Exception {
+        SafeKeepConfig cfg = config("flat");
+        SafeKeepConfig.Destination dest = cfg.destination("backup");
+        String root = "archive/OverDrive/Test Car/";
+        assertTrue(dest.humanLayout);
+        assertTrue(dest.flatMediaLayout);
+        assertEquals(root + "Events/" + EVENT,
+                Naming.mediaPath(cfg, dest, Naming.Kind.EVENT_CLIP, EVENT, CAPTURE, FOLDER, false));
+        assertEquals(root + "Events/" + SIDECAR + ".age",
+                Naming.mediaPath(cfg, dest, Naming.Kind.EVENT_SIDECAR, SIDECAR, CAPTURE, FOLDER, true));
+        for (String prefix : new String[]{"proximity", "replay"}) {
+            String clip = prefix + "_20240229_140312.mp4";
+            assertEquals(root + "Events/" + clip,
+                    Naming.mediaPath(cfg, dest, Naming.classify(clip), clip, CAPTURE, FOLDER, false));
+            String sidecar = prefix + "_20240229_140312.srt";
+            assertEquals(root + "Events/" + sidecar,
+                    Naming.mediaPath(cfg, dest, Naming.Kind.CLIP_SIDECAR, sidecar, CAPTURE, FOLDER, false));
+        }
+        for (String prefix : new String[]{"dvr_p", "cam1"}) {
+            String folder = prefix.startsWith("dvr") ? "Dashcam/" : "Recordings/";
+            String clip = prefix + "_20240229_140312.mp4";
+            String sidecar = prefix + "_20240229_140312.json";
+            assertEquals(root + folder + clip,
+                    Naming.mediaPath(cfg, dest, Naming.classify(clip), clip, CAPTURE, null, false));
+            assertEquals(root + folder + sidecar,
+                    Naming.mediaPath(cfg, dest, Naming.Kind.CLIP_SIDECAR, sidecar, CAPTURE, null, false));
+        }
+        assertEquals(root + ".overdrive/trips/" + CAPTURE + ".json",
+                Naming.tripRowPath(cfg, dest, CAPTURE, false));
+        assertEquals(root + ".overdrive/settings/settings-20240229-140312.json.gz",
+                Naming.settingsPath(cfg, dest, CAPTURE, false));
+        assertEquals(root + "Trips/2024-02/2024-02-29 14-03 12.5 km.gpx",
+                Naming.gpxPath(cfg, dest, CAPTURE, 12.5, false));
+    }
+
+    @Test
+    public void flatMediaLayoutIsOptIn() throws Exception {
+        assertFalse(new SafeKeepConfig.Destination(new JSONObject()).flatMediaLayout);
+        SafeKeepConfig.Destination s3 = new SafeKeepConfig.Destination(new JSONObject().put("type", "s3"));
+        assertFalse(s3.flatMediaLayout);
+        assertFalse(s3.humanLayout);
+        assertFalse(config("human").destination("backup").flatMediaLayout);
+        assertFalse(config("machine").destination("backup").flatMediaLayout);
+    }
+
+    @Test
+    public void lateSidecarsFollowThePreviouslyAssignedClipDirectory() {
+        String oldPath = "OverDrive/Test Car/Events/2024-02/" + FOLDER + "/" + EVENT;
+        String flatPath = "OverDrive/Test Car/Events/" + EVENT;
+        assertEquals("OverDrive/Test Car/Events/2024-02/" + FOLDER + "/" + SIDECAR,
+                Naming.alongsideClip(oldPath, SIDECAR, false, SIDECAR));
+        assertEquals("OverDrive/Test Car/Events/" + SIDECAR + ".age",
+                Naming.alongsideClip(flatPath + ".age", SIDECAR, true, SIDECAR));
+        assertEquals(SIDECAR, Naming.alongsideClip(null, SIDECAR, false, SIDECAR));
     }
 
     @Test

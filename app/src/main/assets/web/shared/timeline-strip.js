@@ -255,17 +255,17 @@
     }
 
     const EN = {
-        'tlview.reason.user_off': 'sentry off', 'tlview.reason.acc_on': 'car on',
-        'tlview.reason.owner_returned': 'owner returned', 'tlview.reason.schedule_end': 'outside sentry schedule',
-        'tlview.reason.safe_zone': 'safe zone', 'tlview.reason.lease_revoked': 'sentry restarted',
+        'tlview.reason.user_off': 'Sentry off', 'tlview.reason.acc_on': 'car on',
+        'tlview.reason.owner_returned': 'owner returned', 'tlview.reason.schedule_end': 'outside Sentry schedule',
+        'tlview.reason.safe_zone': 'safe zone', 'tlview.reason.lease_revoked': 'Sentry restarted',
         'tlview.reason.pipeline_down': 'cameras unavailable', 'tlview.reason.soc_cutoff': 'battery saver',
         'tlview.reason.lv_low': '12 V battery low', 'tlview.reason.daemon_stop': 'recorder not running',
         'tlview.reason.storage_unavailable': 'storage unavailable', 'tlview.reason.storage_full': 'storage full',
         'tlview.reason.driving': 'driving, not recorded', 'tlview.reason.deleted': 'deleted',
         'tlview.reason.overwritten': 'overwritten by loop recording', 'tlview.reason.removed': 'removed',
         'tlview.reason.unknown': 'no footage',
-        'tlview.sentry.surveillance_off': 'sentry off', 'tlview.sentry.vehicle_on_only': 'sentry set to car-on only',
-        'tlview.sentry.suppressed_safe_zone': 'safe zone', 'tlview.sentry.suppressed_schedule': 'outside sentry schedule',
+        'tlview.sentry.surveillance_off': 'Sentry off', 'tlview.sentry.vehicle_on_only': 'Sentry set to car-on only',
+        'tlview.sentry.suppressed_safe_zone': 'safe zone', 'tlview.sentry.suppressed_schedule': 'outside Sentry schedule',
         'tlview.sentry.pipeline_down': 'cameras unavailable', 'tlview.sentry.lock_wait': 'waiting for the car to lock',
         'tlview.gapNoFootage': 'No footage', 'tlview.gapFmt': '{duration} · {reason}',
         'tlview.durHm': '{h} h {m} min', 'tlview.durM': '{m} min', 'tlview.durS': '{s} s',

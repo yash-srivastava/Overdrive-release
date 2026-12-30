@@ -249,8 +249,8 @@ public final class ChargeSourceClassifier {
         observeWhileCharging(source, value, System.currentTimeMillis());
     }
 
-    /** Testable variant taking an explicit observation time. */
-    static synchronized void observeWhileCharging(String source, double value, long nowMs) {
+    /** Variant taking an explicit observation time, shared with the detector's classification. */
+    public static synchronized void observeWhileCharging(String source, double value, long nowMs) {
         if (source == null || Double.isNaN(value) || Double.isInfinite(value)) return;
         loadIfNeeded();
         Observation o = obs(source);

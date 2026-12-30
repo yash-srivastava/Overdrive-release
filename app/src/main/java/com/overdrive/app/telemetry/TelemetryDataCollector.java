@@ -31,6 +31,9 @@ public class TelemetryDataCollector {
     // re-derived from this period so their WALL-CLOCK behavior is unchanged.
     private static final long POLL_INTERVAL_MS = 500; // 2 Hz — only used when overlay recording is active
     private static final long SLOW_POLL_INTERVAL_MS = 1000; // 1 Hz fallback when not recording
+    // Overlay recording comes and goes with every event clip (28 rate flips in 20 min of driving): the fast rate starts
+    // at once and the slow one only after this long without an overlay, so a run of clips keeps one steady rate.
+    static final long DOWNGRADE_HOLD_MS = 30_000L;
 
     // Slow-path sub-polling: seatbelts and brake-pedal state don't change fast.
     // Poll them at ~1Hz to save reflection calls per cycle.
@@ -67,6 +70,12 @@ public class TelemetryDataCollector {
 
     // Polling
     private ScheduledExecutorService executor;
+    // The armed poll on [executor] and its interval; a rate change re-arms it on the same thread (no new executor).
+    private java.util.concurrent.ScheduledFuture<?> pollTask;
+    private long scheduledIntervalMs = 0L;
+    // A pending drop to the slow rate after overlay recording stops (see DOWNGRADE_HOLD_MS).
+    private java.util.concurrent.ScheduledFuture<?> downgradeTask;
+    private long downgradeGeneration;
     private volatile TelemetrySnapshot latestSnapshot;
     private final Object pollExecutionLock = new Object();
     private long nextPollingGeneration = 0L;
@@ -382,8 +391,16 @@ public class TelemetryDataCollector {
             if (this.overlayRecordingActive == active) return;
             this.overlayRecordingActive = active;
             logger.info("Overlay recording " + (active ? "ACTIVE (2Hz)" : "INACTIVE (1Hz)"));
-            // Restart scheduler at new rate if currently running
-            restartAtCurrentRateLocked();
+            if (!com.overdrive.app.util.OptSwitch.on(com.overdrive.app.util.OptSwitch.TELEMETRY_STEADY)) {
+                restartAtCurrentRateLocked(); // the old way: a new executor at the new rate, at once
+                return;
+            }
+            if (active) {
+                cancelDowngradeLocked();
+                rearmLocked(POLL_INTERVAL_MS);
+            } else {
+                scheduleDowngradeLocked();
+            }
         }
     }
 
@@ -452,10 +469,51 @@ public class TelemetryDataCollector {
     private void restartAtCurrentRateLocked() {
         if (executor == null || executor.isShutdown()) return;
         activePollingGeneration = 0L;
+        clearArmedLocked();
         executor.shutdown();
         executor = null;
         startExecutorLocked();
         logger.info("Telemetry polling restarted at " + (1000 / currentIntervalMs()) + " Hz");
+    }
+
+    /** Re-arms the poll at [intervalMs] on the running executor; a no-op at the same rate or with no executor. */
+    private void rearmLocked(long intervalMs) {
+        if (executor == null || executor.isShutdown()) return;
+        if (pollTask != null && scheduledIntervalMs == intervalMs) return;
+        if (pollTask != null) pollTask.cancel(false);
+        long generation = ++nextPollingGeneration;
+        activePollingGeneration = generation;
+        pollTask = executor.scheduleAtFixedRate(() -> poll(generation), intervalMs, intervalMs, TimeUnit.MILLISECONDS);
+        scheduledIntervalMs = intervalMs;
+        logger.info("Telemetry polling at " + (1000 / intervalMs) + " Hz");
+    }
+
+    private void scheduleDowngradeLocked() {
+        if (executor == null || executor.isShutdown() || downgradeTask != null) return;
+        if (scheduledIntervalMs == SLOW_POLL_INTERVAL_MS) return;
+        long generation = ++downgradeGeneration;
+        downgradeTask = executor.schedule(() -> {
+            synchronized (pollingLock) {
+                // Cancellation can leave a running callback waiting for pollingLock.
+                if (downgradeTask == null || generation != downgradeGeneration) return;
+                downgradeTask = null;
+                if (!overlayRecordingActive) rearmLocked(SLOW_POLL_INTERVAL_MS);
+            }
+        }, DOWNGRADE_HOLD_MS, TimeUnit.MILLISECONDS);
+    }
+
+    private void cancelDowngradeLocked() {
+        if (downgradeTask != null) {
+            downgradeTask.cancel(false);
+            downgradeTask = null;
+        }
+    }
+
+    /** Cancel delayed work before shutdown so the executor can discard it. */
+    private void clearArmedLocked() {
+        pollTask = null;
+        cancelDowngradeLocked();
+        scheduledIntervalMs = 0L;
     }
 
     /**
@@ -479,11 +537,13 @@ public class TelemetryDataCollector {
             return t;
         });
         executor = newExecutor;
-        newExecutor.scheduleAtFixedRate(
+        downgradeTask = null;
+        pollTask = newExecutor.scheduleAtFixedRate(
                 () -> poll(generation),
                 0,
                 interval,
                 TimeUnit.MILLISECONDS);
+        scheduledIntervalMs = interval;
     }
 
     private long currentIntervalMs() {
@@ -508,6 +568,7 @@ public class TelemetryDataCollector {
             }
             activePollingGeneration = 0L;
             if (executor != null) {
+                clearArmedLocked();
                 executor.shutdown();
                 executor = null;
                 logger.info("Telemetry polling stopped (refCount=0)");
@@ -524,6 +585,7 @@ public class TelemetryDataCollector {
             pollingRefCount.set(0);
             activePollingGeneration = 0L;
             if (executor != null) {
+                clearArmedLocked();
                 executor.shutdown();
                 executor = null;
                 logger.info("Telemetry polling force-stopped");
@@ -1030,6 +1092,9 @@ public class TelemetryDataCollector {
                         pollElapsedRealtimeMs;
                 pollCount++;
             }
+            // A hidden Service Mode visit tells the owner's phone the car is being driven, once per ACC cycle.
+            // One compare when the car is slow or no such visit is on; queues only.
+            com.overdrive.app.server.ServiceVisitAlerts.speed(nextSnapshot.speedValid ? nextSnapshot.speedKmh : -1);
         } else {
             synchronized (pollingLock) {
                 if (!isCurrentPollingGeneration(generation)) {

@@ -44,6 +44,22 @@ public final class GenAiWebSearch {
         }
     }
 
+    /** The chat-completions declaration: the Responses one, wrapped in a function object. */
+    public static JSONObject chatTool() {
+        JSONObject tool = openAiTool();
+        try {
+            return new JSONObject()
+                    .put("type", "function")
+                    .put("function", new JSONObject()
+                            .put("name", tool.optString("name", TOOL_NAME))
+                            .put("description", tool.optString("description", DESCRIPTION))
+                            .put("parameters", tool.optJSONObject("parameters") == null
+                                    ? new JSONObject() : tool.optJSONObject("parameters")));
+        } catch (Exception ignored) {
+            return new JSONObject();
+        }
+    }
+
     /** Gemini Live declaration: like the other Gemini tools, the field guidance is in the description. */
     public static JSONObject geminiTool() {
         try {

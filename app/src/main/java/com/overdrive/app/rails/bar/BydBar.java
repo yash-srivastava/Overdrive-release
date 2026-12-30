@@ -54,8 +54,15 @@ final class BydBar {
     int bandApplied;
     /** lv2-reverse: the band last put in force, in px (0 when none): what apps lose at the bottom of display 0. */
     int bandInForce;
+    /**
+     * lv2-cambar: display 0's rotation that band was written for (-1: none): a screen turned since (the write that
+     * would move the band waiting for BYD's camera view) has it along a side.
+     */
+    int bandRotation = -1;
     /** BYD's navigation bar is parked: shown, laid out inside our band, and covered by our bar. */
     boolean parked;
+    /** lv2-reverseshown: the last apply or restore wrote to display 0 (the log tells one that found nothing to do). */
+    boolean wroteLast;
     @Nullable String lastError;
 
     BydBar(BarJournal journal, BarDeadman deadman, DaemonLogger log) {
@@ -172,7 +179,8 @@ final class BydBar {
         }
         if (!deadman.arm(journal)) log.warn("BYD bar: dead-man's switch unavailable; clean stops still restore");
 
-        if (!eq(policyNow, policyTarget) || !overscanNow.equals(overscanTarget)) {
+        wroteLast = !eq(policyNow, policyTarget) || !overscanNow.equals(overscanTarget);
+        if (wroteLast) {
             // For the BYD camera view watch's line: display 0 reconfigured (a camera view up then is relaunched).
             com.overdrive.app.camera.BydCameraViewActions.barWrite();
         }
@@ -198,6 +206,7 @@ final class BydBar {
                 : (kind == BarContract.BYD_NONE ? BarContract.BYD_SHOWN : BarContract.BYD_COVERED);
         bandApplied = Math.max(0, extra);
         bandInForce = Math.max(0, band);
+        bandRotation = rotation;
         parked = parks;
         lastError = null;
         if (changed) {
@@ -210,10 +219,12 @@ final class BydBar {
 
     /** Writes the journaled originals back and verifies them; then clears the journal and disarms the switch. */
     boolean restore(String reason, Display display) {
+        wroteLast = journal.held && (journal.policyTouched || journal.overscanTouched);
         if (!journal.held) {
             state = BarContract.BYD_SHOWN;
             bandApplied = 0;
             bandInForce = 0;
+            bandRotation = -1;
             parked = false;
             deadman.disarm();
             return true;
@@ -260,6 +271,7 @@ final class BydBar {
         state = BarContract.BYD_SHOWN;
         bandApplied = 0;
         bandInForce = 0;
+        bandRotation = -1;
         parked = false;
         return ok;
     }

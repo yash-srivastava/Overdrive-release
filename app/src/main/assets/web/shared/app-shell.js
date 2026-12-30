@@ -82,6 +82,7 @@
         { href: 'remote-access.html',   i18n: 'nav.remote_access',   label: 'Proximity', svg: '<path d="M4.9 19.1a10 10 0 0 1 0-14.2M7.8 16.2a6 6 0 0 1 0-8.4M16.2 7.8a6 6 0 0 1 0 8.4M19.1 4.9a10 10 0 0 1 0 14.2"/><circle cx="12" cy="12" r="2"/>' },
         { href: 'trips.html',           i18n: 'nav.trips',           label: 'Trips',           svg: '<circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/>' },
         { href: 'charging.html',        i18n: 'nav.charging',        label: 'Charging',        svg: '<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>' },
+        { href: 'maintenance.html', i18n: 'nav.maintenance', label: 'Maintenance', svg: '<path d="M14.7 6.3a4.5 4.5 0 0 0-6 6L3 18l3 3 5.7-5.7a4.5 4.5 0 0 0 6-6L14 13l-3-3 3.7-3.7z"/>' },
         { href: 'seat-positions.html',  i18n: 'nav.seat_positions',  label: 'Seat Positions',  svg: '<path d="M19 9V6a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2v3"/><path d="M3 16a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5a2 2 0 0 0-4 0v1.5a.5.5 0 0 1-.5.5h-9a.5.5 0 0 1-.5-.5V11a2 2 0 0 0-4 0zM5 18v2M19 18v2"/>' },
         { href: 'automations.html', advanced: true, i18n: 'nav.automations',     label: 'Automations',     svg: '<rect x="3" y="3" width="8" height="8" rx="2"/><path d="M7 11v4a2 2 0 0 0 2 2h4"/><rect x="13" y="13" width="8" height="8" rx="2"/>' },
         { href: 'key-mapping.html', advanced: true, i18n: 'nav.key_mapping',     label: 'Key Mapping',     svg: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M7 13h.01M17 13h.01M10 15h4"/>' },
@@ -95,6 +96,8 @@
         { href: 'wireguard.html', browserOnly: true, advanced: true, i18n: 'wireguard.page_title', label: 'WireGuard Tunnel', svg: '<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>' },
         { href: 'byd-cloud.html',                         i18n: 'nav.byd_cloud',      label: 'BYD Cloud',      svg: '<path d="M17.5 19a4.5 4.5 0 1 0-2.83-7.97A6 6 0 0 0 4 12.45a3 3 0 0 0 .5 5.95"/><path d="M17.5 19h-12"/>', svgExtra: 'stroke-linecap="round" stroke-linejoin="round"' },
         { href: 'safekeep.html',                          i18n: 'nav.safekeep',       label: 'SafeKeep',       svg: '<path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/><polyline points="9 14 11.5 16.5 16 12"/>', svgExtra: 'stroke-linecap="round" stroke-linejoin="round"' },
+        // Muse: an AI agent's access to this car (tokens, limits, activity).
+        { href: 'muse.html',                              i18n: 'muse.nav',           label: 'Muse',           svg: '<path d="M9.94 15.5A2 2 0 0 0 8.5 14.06l-6.13-1.58a.5.5 0 0 1 0-.96L8.5 9.94A2 2 0 0 0 9.94 8.5l1.58-6.14a.5.5 0 0 1 .96 0l1.58 6.14a2 2 0 0 0 1.44 1.44l6.14 1.58a.5.5 0 0 1 0 .96l-6.14 1.58a2 2 0 0 0-1.44 1.44l-1.58 6.13a.5.5 0 0 1-.96 0z"/><path d="M20 3v4M22 5h-4M4 17v2M5 18H3"/>' },
 
         // ===== Diagnostics ===== — shared read-only vehicle warnings plus
         // head-unit performance diagnostics.
@@ -249,7 +252,7 @@
             +       '<span class="status-value" id="deviceId">--</span>'
             +     '</div>'
             +     '<div class="status-row">'
-            +       '<span class="status-label" data-i18n="status.acc">ACC</span>'
+            +       '<span class="status-label" data-i18n="status.acc">Car power</span>'
             +       '<span class="status-value" id="accValue">--</span>'
             +     '</div>'
             +     '<div class="status-row">'
@@ -367,7 +370,7 @@
             +     '<div class="ev-power-status"><span class="ev-power-val" id="evPower">-- kW</span></div>'
             +   '</div>'
             +   '<div class="ev-soh-row" id="evSohRow" style="display:none;">'
-            +     '<span class="ev-soh-label">SOH</span>'
+            +     '<span class="ev-soh-label" data-i18n="vehicle.soh_label">Battery health</span>'
             +     '<span class="ev-soh-val" id="evSohValue">--%</span>'
             +   '</div>'
             +   '<div class="ev-personalized-range" id="evPersonalizedRow" style="display:none;">'
@@ -854,6 +857,15 @@
             + '.main-content>[data-od-custom-slot]>.od-custom-note{margin:16px var(--page-pad-x) 0}'
             + '@media (max-width:768px){.main-content>[data-od-custom-slot]>.od-custom-note{margin:12px 16px 0}}'
             + 'html:not([data-od-ui="simple"]) .od-custom-tag{display:none}'
+            // The Advanced switch a page places in its [data-od-advanced-slot]: a settings tile, new interface only.
+            + '.od-adv-tile{display:none}'
+            + 'html[data-od-ui] .od-adv-tile{display:flex;align-items:center;min-height:56px;padding:0 20px;border:1px solid transparent;border-radius:var(--radius-tile);'
+            +   'background:var(--tile);box-shadow:var(--tile-shadow);color:var(--on-surface);cursor:pointer}'
+            + '.od-adv-tile>svg{flex:none;width:24px;height:24px;margin-right:20px;color:var(--on-surface-variant)}'
+            + '.od-adv-tile>span:not(.toggle-switch){flex:1;min-width:0;font-size:var(--fs-body);font-weight:600;line-height:1.35}'
+            + '.od-adv-tile>.toggle-switch{flex:none;margin-left:16px}'
+            + '[dir="rtl"] .od-adv-tile>svg{margin-right:0;margin-left:20px}'
+            + '[dir="rtl"] .od-adv-tile>.toggle-switch{margin-left:0;margin-right:16px}'
             + '.sidebar-nav label.od-ui-row{padding-top:0;padding-bottom:0;font-size:14px;cursor:pointer}'
             + '.od-ui-row>span{overflow-wrap:normal;word-break:normal}'
             + '.od-ui-row>.toggle-switch{flex:none}'
@@ -910,7 +922,8 @@
         var root = document.documentElement;
         if (uiMode) root.setAttribute('data-od-ui', uiMode);
         else root.removeAttribute('data-od-ui');
-        var a = document.getElementById('odUiNew'), b = document.getElementById('odUiAdv');
+        var a = document.getElementById('odUiNew'), b = document.getElementById('odUiAdv'), c = document.getElementById('odAdvHere');
+        if (c) c.checked = adv;
         if (a) a.checked = on;
         if (b) { b.checked = adv; b.closest('label').hidden = !on; }
         syncHeaderHeight();
@@ -982,6 +995,24 @@
         main.insertBefore(gap, ref);
         main.parentNode.insertBefore(strip, main);
         syncHeaderHeight();
+    }
+
+    // The Advanced switch on a simplified page ([data-od-advanced-slot]): the same app-wide setting as the menu's
+    // and Settings > Appearance's, where the hidden settings are missed.
+    function mountAdvancedHere() {
+        var slot = document.querySelector('[data-od-advanced-slot]');
+        if (!slot) return;
+        var name = i18nText('ui_mode.show_advanced', 'Show advanced options');
+        slot.innerHTML = '<label class="od-adv-tile">'
+            + '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h2M10 12h10M4 18h8M16 18h4"/><circle cx="16" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="14" cy="18" r="2"/></svg>'
+            + '<span data-i18n="ui_mode.show_advanced">' + name + '</span>'
+            + '<span class="toggle-switch"><input type="checkbox" id="odAdvHere"' + (uiAdv ? ' checked' : '')
+            +   ' aria-label="' + name + '" data-i18n-attr="aria-label:ui_mode.show_advanced"><span class="toggle-slider"></span></span></label>';
+        var input = slot.querySelector('input');
+        input.addEventListener('change', function () {
+            applyUi(true, input.checked);
+            saveUi({ advanced: input.checked });
+        });
     }
 
     // "Custom settings active" (#1944 D3): pages report, per source, the elements (a [data-advanced]
@@ -1116,6 +1147,7 @@
         watchScrolled();
         ensureUiStyle();
         mountStrip();
+        mountAdvancedHere();
         syncUi();
         // The car re-reads the flag on return from native Settings; a browser gets the menu switches.
         if (inCarApp()) window.addEventListener('overdrive:resume', syncUi);
@@ -2144,7 +2176,7 @@
     function ensureCollapseScript() {
         if (document.querySelector('script[data-overdrive-collapse]')) return;
         var s = document.createElement('script');
-        s.src = '../shared/app-collapse.js';
+        s.src = '../shared/app-collapse.js?v=2';
         s.setAttribute('data-overdrive-collapse', '1');
         s.async = false;
         // Place it next to app-shell.js so the relative path resolves the
@@ -2177,7 +2209,7 @@
         if (document.querySelector('script[data-overdrive-search]')) return;
         ensureSearchCss();
         var s = document.createElement('script');
-        s.src = '../shared/search.js?v=6';
+        s.src = '../shared/search.js?v=7';
         s.setAttribute('data-overdrive-search', '1');
         s.async = false;
         var ref = document.querySelector('script[src*="app-shell.js"]');

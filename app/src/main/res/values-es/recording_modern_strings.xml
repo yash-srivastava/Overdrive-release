@@ -23,13 +23,13 @@
     <string name="cd_pause">Pausar</string>
     <string name="cd_player_unmute">Activar el audio</string>
     <string name="cd_player_mute_audio">Silenciar el audio</string>
-    <string name="video_player_buffering">Cargando video</string>
+    <string name="video_player_buffering">Cargando vídeo</string>
     <string name="video_player_error_title">No se puede reproducir esta grabación</string>
     <string name="video_player_error_body">Puede que el archivo no esté disponible o que el dispositivo de almacenamiento se haya desconectado.</string>
     <string name="video_player_retry">Reintentar</string>
     <string name="video_player_next">Grabación siguiente</string>
     <string name="video_timeline_empty">Cronología de eventos. No hay eventos detectados.</string>
     <string name="video_timeline_events">Cronología de eventos. %1$d eventos detectados. Toca para ir al evento más cercano.</string>
-    <string name="video_timeline_selected">Evento de %1$s a las %2$s</string>
-    <string name="video_player_error_decoder_hint">Mientras OverDrive graba, la unidad central puede quedarse sin decodificadores de video. La vista de línea de tiempo aún puede reproducir este clip, más lentamente.</string>
+    <string name="video_timeline_selected">Evento de %1$s en el minuto %2$s</string>
+    <string name="video_player_error_decoder_hint">Mientras OverDrive graba, es posible que la unidad central no disponga de recursos suficientes para reproducir vídeo. Puedes reproducir este vídeo más despacio en la vista Línea de tiempo.</string>
 </resources>

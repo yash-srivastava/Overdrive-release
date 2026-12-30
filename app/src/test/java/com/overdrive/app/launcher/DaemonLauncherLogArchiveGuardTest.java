@@ -65,8 +65,34 @@ public class DaemonLauncherLogArchiveGuardTest {
         assertTrue(note, note.contains("(was 4096 bytes)"));
     }
 
+    @Test
+    public void aLogARunningDaemonHoldsOpenIsNotMoved() throws Exception {
+        // #1911: a daemon started outside the loop holds the log; moving it would lose its run.
+        File log = runGuardOn((int) DaemonLauncher.LOG_ARCHIVE_MIN_BYTES,
+            "ls() { echo \"lrwx------ 1 shell shell 64 2026-12-15 16:54 1 -> $LOG_FILE\"; }");
+        File archives = new File(log.getParentFile(), "logs");
+        String[] left = archives.list();
+        assertTrue(left == null || left.length == 0);
+        String body = new String(Files.readAllBytes(log.toPath()), StandardCharsets.UTF_8);
+        assertTrue(body, body.startsWith("xxxx"));
+        assertTrue(body, body.contains("Log still open by a running daemon; not archived"));
+    }
+
+    @Test
+    public void aLogOnlyASiblingFileIsOpenOnIsStillArchived() throws Exception {
+        Assume.assumeTrue(hasGzip());
+        File log = runGuardOn((int) DaemonLauncher.LOG_ARCHIVE_MIN_BYTES,
+            "ls() { echo \"lrwx------ 1 shell shell 64 2026-12-15 16:54 1 -> $LOG_FILE.1\"; }");
+        String[] left = new File(log.getParentFile(), "logs").list();
+        assertTrue(left != null && left.length == 1);
+    }
+
     /** Runs the guard with a log of {@code size} bytes; returns the live log file. */
     private File runGuardOn(int size) throws Exception {
+        return runGuardOn(size, null);
+    }
+
+    private File runGuardOn(int size, String prelude) throws Exception {
         Assume.assumeTrue("needs a POSIX sh", new File("/bin/sh").canExecute());
         File dir = tmp.newFolder("scratch");
         File log = new File(dir, "cam_daemon.log");
@@ -77,6 +103,7 @@ public class DaemonLauncherLogArchiveGuardTest {
         // A portable `stat -c%s FILE` (BSD stat has no -c).
         script.add("stat() { wc -c < \"$2\" | tr -d ' '; }");
         script.add("LOG_FILE=\"" + log.getAbsolutePath() + "\"");
+        if (prelude != null) script.add(prelude);
         script.addAll(DaemonLauncher.Companion.logRotateGuardLines());
         script.add("wait");
         Process p = new ProcessBuilder("/bin/sh", "-c", String.join("\n", script))

@@ -125,6 +125,43 @@ class ServiceLauncher(
     }
 
     /**
+     * Re-list the keep-alive AccessibilityService so the system binds it into this running process.
+     * A listed service is otherwise never bound again (see [AccessibilityRelist]). [onDone] gets the
+     * script's outcome line (null when it didn't run or said nothing) and whether it re-listed.
+     */
+    fun relistAccessibilityKeepAlive(onDone: (outcome: String?, relisted: Boolean) -> Unit) {
+        adbShellExecutor.executeScript(AccessibilityRelist.script(), object : AdbShellExecutor.ShellCallback {
+            override fun onSuccess(output: String) {
+                val outcome: String? = AccessibilityRelist.outcome(output)
+                logManager.info(TAG, "AccessibilityService ${outcome ?: "relist: no outcome"}")
+                onDone(outcome, outcome == AccessibilityRelist.DONE)
+            }
+
+            override fun onError(error: String) {
+                logManager.warn(TAG, "AccessibilityService re-list failed: $error")
+                onDone(null, false)
+            }
+        })
+    }
+
+    /**
+     * Drop only the keep-alive AccessibilityService from the enabled list; every other entry and the
+     * master switch stay. [onDone] gets the script's outcome line (null when it didn't run).
+     */
+    fun removeAccessibilityKeepAlive(onDone: (outcome: String?) -> Unit) {
+        adbShellExecutor.executeScript(AccessibilityRelist.removeScript(), object : AdbShellExecutor.ShellCallback {
+            override fun onSuccess(output: String) {
+                onDone(AccessibilityRelist.removeOutcome(output))
+            }
+
+            override fun onError(error: String) {
+                logManager.warn(TAG, "AccessibilityService removal failed: $error")
+                onDone(null)
+            }
+        })
+    }
+
+    /**
      * Apply power settings to keep WiFi and system active.
      */
     fun applyPowerSettings(callback: LaunchCallback) {
@@ -189,10 +226,7 @@ class ServiceLauncher(
         val commands = listOf(
             // Method 1: setprop (persistent property)
             "setprop persist.sys.acc.whitelist '$packageName' 2>&1",
-            // Method 2: service call with different transaction codes
-            "service call accmodemanager 1 s16 '$packageName' 2>/dev/null",
-            "service call accmodemanager 2 s16 '$packageName' 2>/dev/null",
-            "service call accmodemanager 3 s16 '$packageName' 2>/dev/null",
+            // accmodemanager is AccSentryDaemon's: by number, one of these calls takes the app off the list again.
             // Method 3: appops
             "appops set ${com.overdrive.app.util.ShellUser.flag()} $packageName RUN_IN_BACKGROUND allow 2>/dev/null",
             "appops set ${com.overdrive.app.util.ShellUser.flag()} $packageName RUN_ANY_IN_BACKGROUND allow 2>/dev/null",
@@ -295,8 +329,8 @@ class ServiceLauncher(
     // ==================== HELPER METHODS ====================
 
     /**
-     * DiLink 5 drops commands that fail there: appops rejects the ACCESS_* names, accmodemanager and
-     * persist.sys.acc.whitelist are DiLink 3/4 only, and the appstartup/AUTO_START/BOOT_COMPLETED grants
+     * DiLink 5 drops commands that fail there: appops rejects the ACCESS_* names,
+     * persist.sys.acc.whitelist is DiLink 3/4 only, and the appstartup/AUTO_START/BOOT_COMPLETED grants
      * run daemon-side (AccSentryDaemon.applyBackgroundAccess) instead of blocking the shared ADB lane here.
      */
     private fun withoutDiLink5DeadCommands(commands: List<String>): List<String> {
@@ -304,7 +338,6 @@ class ServiceLauncher(
         val kept = commands.filterNot { command ->
             (command.startsWith("appops set ") && command.contains(" ACCESS_"))
                 || command.contains("persist.sys.acc.whitelist")
-                || command.contains("service call accmodemanager")
                 || command.contains("content://com.byd.appstartup/")
                 || command.contains(" AUTO_START allow")
                 || command.contains(" BOOT_COMPLETED allow")

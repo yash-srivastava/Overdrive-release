@@ -113,24 +113,10 @@ public final class ClusterInputRelay {
                 return false;
             }
             if (action == MotionEvent.ACTION_DOWN) {
-                // Presses in a FIT letterbox are inert, rather than clamped to the app edge.
-                if (xs[0] < snapshot[9] || ys[0] < snapshot[10]
-                        || xs[0] >= snapshot[9] + snapshot[11]
-                        || ys[0] >= snapshot[10] + snapshot[12]) {
+                // Presses in a FIT letterbox or beside a hosted app are inert, not clamped to it.
+                if (!pressLandsOnApp(snapshot, xs[0], ys[0])) {
                     topology.reset();
                     return false;
-                }
-                if (snapshot.length >= 19) {
-                    float panelX = (float) ProjectionGeometry.destinationToSource(
-                            xs[0], snapshot[5], snapshot[7], snapshot[9], snapshot[11]);
-                    float panelY = (float) ProjectionGeometry.destinationToSource(
-                            ys[0], snapshot[6], snapshot[8], snapshot[10], snapshot[12]);
-                    if (panelX < snapshot[13] || panelY < snapshot[14]
-                            || panelX >= snapshot[13] + snapshot[15]
-                            || panelY >= snapshot[14] + snapshot[16]) {
-                        topology.reset();
-                        return false;
-                    }
                 }
                 mapping = snapshot.clone();
                 downTime = eventTime;
@@ -152,19 +138,9 @@ public final class ClusterInputRelay {
             float[] mappedX = new float[ids.length];
             float[] mappedY = new float[ids.length];
             for (int i = 0; i < ids.length; i++) {
-                float panelX = clampToPanel(ProjectionGeometry.destinationToSource(
-                        xs[i], mapping[5], mapping[7], mapping[9], mapping[11]), mapping[1]);
-                float panelY = clampToPanel(ProjectionGeometry.destinationToSource(
-                        ys[i], mapping[6], mapping[8], mapping[10], mapping[12]), mapping[2]);
-                if (mapping.length >= 19) {
-                    mappedX[i] = mapPanelToInput(
-                            panelX, mapping[13], mapping[15], mapping[17]);
-                    mappedY[i] = mapPanelToInput(
-                            panelY, mapping[14], mapping[16], mapping[18]);
-                } else {
-                    mappedX[i] = panelX;
-                    mappedY[i] = panelY;
-                }
+                float[] point = toInputDisplay(mapping, xs[i], ys[i]);
+                mappedX[i] = point[0];
+                mappedY[i] = point[1];
                 if (layoutTarget != null) {
                     mappedX[i] = layoutTarget.mapX(mappedX[i]);
                     mappedY[i] = layoutTarget.mapY(mappedY[i]);
@@ -230,6 +206,46 @@ public final class ClusterInputRelay {
                 && (long) s[13] + s[15] <= s[1]
                 && (long) s[14] + s[16] <= s[2]
                 && s[17] > 0 && s[18] > 0);
+    }
+
+    /**
+     * Whether a press at mirror-surface ({@code x}, {@code y}) lands on the projected app: inside
+     * the picture (a FIT letterbox band is inert) and, for a hosted display, inside the app's
+     * region of the panel. Never through a stopped mapping or one aimed at display 0 (head unit).
+     */
+    static boolean pressLandsOnApp(int[] s, float x, float y) {
+        if (!validSnapshot(s) || !Float.isFinite(x) || !Float.isFinite(y)) return false;
+        if (x < s[9] || y < s[10] || x >= (long) s[9] + s[11] || y >= (long) s[10] + s[12]) {
+            return false;
+        }
+        if (s.length < 19) return true;
+        double panelX = ProjectionGeometry.destinationToSource(x, s[5], s[7], s[9], s[11]);
+        double panelY = ProjectionGeometry.destinationToSource(y, s[6], s[8], s[10], s[12]);
+        return panelX >= s[13] && panelY >= s[14]
+                && panelX < (long) s[13] + s[15] && panelY < (long) s[14] + s[16];
+    }
+
+    /**
+     * Mirror-surface px to the input display's px, in floats: the projection's inverse to the
+     * panel, then for a hosted display the app region's offset and the content buffer's scale.
+     * Clamped to the panel and then to the buffer, so a finger dragged past the picture stays on
+     * the app's edge.
+     */
+    static float[] toInputDisplay(int[] s, float x, float y) {
+        double px = clampInside(
+                ProjectionGeometry.destinationToSource(x, s[5], s[7], s[9], s[11]), s[1]);
+        double py = clampInside(
+                ProjectionGeometry.destinationToSource(y, s[6], s[8], s[10], s[12]), s[2]);
+        if (s.length >= 19) {
+            px = clampInside((px - s[13]) * s[17] / (double) s[15], s[17]);
+            py = clampInside((py - s[14]) * s[18] / (double) s[16], s[18]);
+        }
+        return new float[] { (float) px, (float) py };
+    }
+
+    private static double clampInside(double value, int size) {
+        if (Double.isNaN(value) || value < 0) return 0;
+        return Math.min(value, size - 1);
     }
 
     private static boolean injectMulti(int action, long downTime, long eventTime,

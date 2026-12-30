@@ -22,11 +22,18 @@ public final class PanesContract {
      * ({@link PaneState#fitKind}), fills those itself and sends no touches from them; core then plans each pane's
      * display by its app's fit ({@link PaneFit}, {@link PaneApp#fit}, {@code setFit}). A version 1 client keeps the
      * display the pane's size (the head unit's for an app that can't resize), as before.
+     *
+     * <p>3 (panesize): the client sends the owner's Size for an app ({@link PaneApp#size}, {@code setSize}), which
+     * scales the density its fit plans ({@link PaneFit.Plan#sized}); core reports it ({@link PaneState#sizePercent}).
+     * The display's pixels stay the fit's, so a client lays it out as for contract 2. A version 2 client gets Auto.
      */
-    public static final int VERSION = 2;
+    public static final int VERSION = 3;
 
     /** panefit: the first client version that lays its panes out by their fit. */
     public static final int VERSION_FIT = 2;
+
+    /** panesize: the first client version that sends the owner's Size per app. */
+    public static final int VERSION_SIZE = 3;
 
     /** Most panes one launcher may hold open at once (layout panes, the split pair and the floating pane). */
     public static final int MAX_PANES = 6;
@@ -120,6 +127,11 @@ public final class PanesContract {
     public static final int REASON_PROJECTION_CLUSTER = 12;
     /** projpane: the tile is narrower than {@link com.overdrive.rails.ProjectionApps#PANE_MIN_WIDTH} of the head unit. */
     public static final int REASON_PROJECTION_SMALL = 13;
+    /**
+     * panecam: BYD's camera app ({@link com.overdrive.rails.CameraApps}): its view is the head unit's, so core never
+     * starts, moves or takes it back into a pane. A launcher that doesn't know it shows its plain refusal.
+     */
+    public static final int REASON_CAMERA_VIEW = 14;
 
     // ── State flags ({@link PaneState#flags}) ────────────────────────────────────────────────────────────────────
     /** The pane's display has input focus: keys and the IME go to its app. */
@@ -137,6 +149,19 @@ public final class PanesContract {
      * turn the head unit to landscape as it resumed); it wakes once the screen is landscape again.
      */
     public static final int STATE_UPRIGHT_HOLD = 32;
+    /**
+     * panesecure: the pane's app shows a secure window (FLAG_SECURE: most streaming apps' players), which Android draws
+     * black on a display that isn't secure, and a pane's display can't be: its picture (the video) is black here. The
+     * launcher offers full screen.
+     */
+    public static final int STATE_PROTECTED = 64;
+    /**
+     * panehealth: the pane's display draws nothing of its app (its backdrop alone), and core brings the app's picture
+     * back (BYD's camera view came and went, a parked pane woke, a start Android held back went through late): the
+     * launcher covers the pane ("bringing it back") until a frame of the app clears this. A launcher that doesn't know
+     * it shows the pane as before.
+     */
+    public static final int STATE_HEALING = 128;
 
     // ── Spec flags ({@link PaneSpec#flags}) ──────────────────────────────────────────────────────────────────────
     /** The floating pane; only naming and the parking order differ. */
@@ -205,6 +230,7 @@ public final class PanesContract {
             case REASON_PROJECTION_UPRIGHT: return "projection-upright";
             case REASON_PROJECTION_CLUSTER: return "projection-cluster";
             case REASON_PROJECTION_SMALL: return "projection-small";
+            case REASON_CAMERA_VIEW: return "camera-view";
             default: return "reason-" + reason;
         }
     }

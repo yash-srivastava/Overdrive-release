@@ -9,6 +9,8 @@ import android.os.Bundle;
 import android.os.IBinder;
 import android.util.Log;
 
+import com.overdrive.app.config.ServiceVisit;
+import com.overdrive.app.server.ServiceVisitEntry;
 import com.overdrive.rails.RailsContract;
 
 /**
@@ -16,6 +18,9 @@ import com.overdrive.rails.RailsContract;
  * {@code EXTRA_RAILS}. Only the shell UID is accepted, and the manifest also limits access to holders of DUMP (shell and
  * system). Holds nothing itself; the state lives in {@link RailsBroker}. It may be called before
  * {@code Application.onCreate} finishes, so it touches nothing else in the app.
+ *
+ * <p>It also answers {@link ServiceVisit#PROVIDER_METHOD}, a hidden Service Mode visit's switch for the app's own
+ * launcher entry, to the shell and root only ({@link ServiceVisitEntry}).</p>
  */
 public final class RailsRegistrationProvider extends ContentProvider {
     /**
@@ -34,6 +39,11 @@ public final class RailsRegistrationProvider extends ContentProvider {
 
     @Override
     public Bundle call(String method, String arg, Bundle extras) {
+        // Hide OverDrive: the daemon asks the app to change its own entry, which the shell may not; refuses all but
+        // the shell and root.
+        if (ServiceVisit.PROVIDER_METHOD.equals(method)) {
+            return ServiceVisitEntry.onProviderCall(getContext(), Binder.getCallingUid(), arg, extras);
+        }
         int uid = Binder.getCallingUid();
         if (uid != RailsContract.SHELL_UID) {
             if (!refusedLogged) {

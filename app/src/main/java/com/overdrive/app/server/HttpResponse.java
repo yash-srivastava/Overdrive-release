@@ -1,5 +1,6 @@
 package com.overdrive.app.server;
 
+import com.overdrive.app.server.hls.Mp4FastStart;
 import com.overdrive.app.storage.removable.RemovableStorageFs;
 import com.overdrive.app.storage.removable.SeekableFileReader;
 
@@ -417,6 +418,25 @@ public class HttpResponse {
         streamFileRange(out, file, start, end - start + 1);
     }
 
+    /** Playback has a separate URL and ETag. Downloads always retain the original byte layout. */
+    static void sendPlayback(OutputStream out, File file, long length, long[] range, String etag) throws Exception {
+        long start = range == null ? 0 : range[0];
+        long end = range == null ? length - 1 : range[1];
+        com.overdrive.app.diagnostics.DebugTrace.httpStream(false);
+        try (SeekableFileReader reader = new SeekableFileReader(file)) {
+            Mp4FastStart view = Mp4FastStart.inspect(reader.getChannel(), length);
+            sendMediaHeaders(out, "video/mp4", length, start, end, range != null, etag);
+            long count = end - start + 1;
+            if (view != null) {
+                int written = view.writePrefix(out, start, count);
+                start = view.filePosition(start + written);
+                count -= written;
+            }
+            if (count > 0) copyRange(out, reader, start, count);
+        }
+        out.flush();
+    }
+
     private static void sendMediaHeaders(OutputStream out, String contentType, long fileLength,
                                          long start, long end, boolean partial, String etag) throws Exception {
         StringBuilder headers = new StringBuilder();
@@ -439,6 +459,7 @@ public class HttpResponse {
     }
 
     private static void streamFullFile(OutputStream out, File file, int bufferSize) throws Exception {
+        com.overdrive.app.diagnostics.DebugTrace.httpStream(false);
         try (FileInputStream fis = RemovableStorageFs.openInput(file)) {
             byte[] buffer = new byte[bufferSize];
             int count;
@@ -451,19 +472,23 @@ public class HttpResponse {
 
     private static void streamFileRange(OutputStream out, File file, long start,
                                         long contentLength) throws Exception {
+        com.overdrive.app.diagnostics.DebugTrace.httpStream(false);
         try (SeekableFileReader raf = new SeekableFileReader(file)) {
-            raf.seek(start);
-            byte[] buffer = new byte[FILE_STREAM_BUFFER];
-            long remaining = contentLength;
-            while (remaining > 0) {
-                int toRead = (int) Math.min(buffer.length, remaining);
-                int read = raf.read(buffer, 0, toRead);
-                if (read <= 0) break;
-                out.write(buffer, 0, read);
-                remaining -= read;
-            }
+            copyRange(out, raf, start, contentLength);
         }
         out.flush();
+    }
+
+    private static void copyRange(OutputStream out, SeekableFileReader reader, long start,
+                                  long remaining) throws java.io.IOException {
+        reader.seek(start);
+        byte[] buffer = new byte[(int) Math.min(FILE_STREAM_BUFFER, remaining)];
+        while (remaining > 0) {
+            int read = reader.read(buffer, 0, (int) Math.min(buffer.length, remaining));
+            if (read <= 0) break;
+            out.write(buffer, 0, read);
+            remaining -= read;
+        }
     }
 
     /**

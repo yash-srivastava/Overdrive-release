@@ -508,6 +508,22 @@
             android:windowSoftInputMode="stateAlwaysHidden"
             android:theme="@style/Theme.Overdrive.M3" />
 
+        <!-- OverDrive Map as an app of its own, full screen: what OverDrive Launcher's dock, bar and drawer open. A real
+             subclass with its own taskAffinity and singleTask (an alias ignores both), so it never shares OverDrive's
+             main task, shows in recents as OverDrive Map, and opening it again brings back the same map. exported with
+             no permission, as a launcher's entry is: it takes nothing from its intent but the launcher's theme, which
+             it validates. No MAIN/LAUNCHER filter: no second icon in BYD's own launcher. -->
+        <activity
+            android:name="com.overdrive.app.navmap.RoadSenseHomeMapActivity"
+            android:exported="true"
+            android:label="@string/navmap_home_label"
+            android:taskAffinity="com.overdrive.app.homemap"
+            android:launchMode="singleTask"
+            android:screenOrientation="unspecified"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode|density|fontScale"
+            android:windowSoftInputMode="stateAlwaysHidden"
+            android:theme="@style/Theme.Overdrive.M3" />
+
         <!-- Blocker Activity for Sentry Mode (transparent click blocker).
              exported=false: this activity has NO launch site anywhere in the
              app, but while exported it could be started externally
@@ -665,6 +681,12 @@
             </intent-filter>
         </receiver>
 
+        <!-- The shell daemon opens OverDrive's map for voice navigation; DUMP limits starts to shell. -->
+        <receiver
+            android:name="com.overdrive.app.voice.VoiceMapReceiver"
+            android:enabled="true"
+            android:exported="true"
+            android:permission="android.permission.DUMP" />
 
         <!-- Location Sidecar Service - Writes GPS to shared file for daemon -->
         <service
@@ -923,6 +945,13 @@
         <!-- DI5 cluster guidance: daemon-to-app transport for the OEM cluster service, which binds only from an app. -->
         <receiver
             android:name="com.overdrive.app.navmap.cluster.ClusterCommReceiver"
+            android:enabled="true"
+            android:exported="true"
+            android:permission="android.permission.DUMP" />
+
+        <!-- DI5 windshield HUD: the OEM library only works from an installed app, so the daemon sends the turn here. -->
+        <receiver
+            android:name="com.overdrive.app.navmap.cluster.WindshieldHudReceiver"
             android:enabled="true"
             android:exported="true"
             android:permission="android.permission.DUMP" />

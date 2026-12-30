@@ -102,6 +102,25 @@ class GlassEnv {
      * ([com.overdrive.glasskit.card.WeatherPace]) instead of holding still; on unless the host turns it off.
      */
     var ambientWhileDriving = true
+    /**
+     * The host rests its ambient scenes (the weather sky, a Widget Builder pulse): the launcher's home while the car is
+     * off and nobody uses it. They ask for no frames and show the frame they were on; [ambientMs] stands still
+     * meanwhile, so they go on from that frame once let go. Set through [holdAmbient].
+     */
+    var ambientHeld = false
+        private set
+    private var ambientHeldAt = 0L
+    private var ambientHeldMs = 0L
+
+    /** Rests ([on]) or lets go the ambient scenes at uptime [nowMs]. */
+    fun holdAmbient(on: Boolean, nowMs: Long) {
+        if (on == ambientHeld) return
+        if (on) ambientHeldAt = nowMs else ambientHeldMs += (nowMs - ambientHeldAt).coerceAtLeast(0L)
+        ambientHeld = on
+    }
+
+    /** The ambient scenes' clock at uptime [nowMs]: the uptime less every rest so far, still during one. */
+    fun ambientMs(nowMs: Long): Long = (if (ambientHeld) ambientHeldAt else nowMs) - ambientHeldMs
     /** The Clock card's hours: 24 (true) or 12 (false), or null to follow Android's setting (the owner's choice in a host). */
     var clock24: Boolean? = null
     var tint = 0.82f
@@ -124,6 +143,7 @@ class GlassEnv {
         lowFidelity = o.lowFidelity // lv2-weather
         ambientUntilMs = o.ambientUntilMs
         ambientWhileDriving = o.ambientWhileDriving
+        ambientHeld = o.ambientHeld; ambientHeldAt = o.ambientHeldAt; ambientHeldMs = o.ambientHeldMs
         clock24 = o.clock24
         powerLive = o.powerLive; roadLive = o.roadLive; controlsLive = o.controlsLive
         carLive = o.carLive; readingsAtMs = o.readingsAtMs; readingsCaption = o.readingsCaption; readingsCaptionShort = o.readingsCaptionShort

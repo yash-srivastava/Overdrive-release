@@ -1092,7 +1092,8 @@ public class DiLink5RuntimeContractTest {
                 "if (USE_DILINK5_QCARCAM_PATH) {",
                 ".setOutputFps(fps);",
                 "} else if (cam != null) {",
-                "AvmCameraHelper.setCameraFps(cam, halFpsFor(fps));");
+                "int hal = halFpsFor(fps);",
+                "AvmCameraHelper.setCameraFps(cam, hal);");
     }
 
     @Test
@@ -1909,7 +1910,9 @@ public class DiLink5RuntimeContractTest {
         assertTrue(collector.contains(
                 "if (isDiLink5ProducerProcess()) return true;"));
         assertTrue(collector.contains(
-                "pollIntervalMs(accIsOn, isDiLink5ProducerActive())"));
+                "final boolean scheduledOn = accIsOn;"));
+        assertTrue(collector.contains(
+                "pollIntervalMs(scheduledOn, isDiLink5ProducerActive())"));
         assertTrue(collector.contains(
                 "for (int attempt = 0; attempt < 2; attempt++)"));
         assertTrue(collector.contains(

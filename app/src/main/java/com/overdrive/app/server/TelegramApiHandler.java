@@ -123,6 +123,7 @@ public class TelegramApiHandler {
 
         // Preferences — single source of truth in the unified config.
         response.put("videoUploads",        UnifiedTelegramConfig.isVideoUploads());
+        response.put("splitLargeVideos",    UnifiedTelegramConfig.isSplitLargeVideos());
         response.put("autoStartAccOff",     UnifiedTelegramConfig.isAutoStartAccOff());
         response.put("tyreAlerts",          UnifiedTelegramConfig.isTyreAlerts());
         response.put("loginAlerts",         UnifiedTelegramConfig.isLoginAlerts());
@@ -241,6 +242,7 @@ public class TelegramApiHandler {
             if (!StepUpGate.requireBundle("config", Messages.get("stepup.change_telegram"), out)) return;
             String[][] map = new String[][]{
                 { "videoUploads",        UnifiedTelegramConfig.K_VIDEO_UPLOADS },
+                { "splitLargeVideos",    UnifiedTelegramConfig.K_SPLIT_LARGE_VIDEOS },
                 { "autoStartAccOff",     UnifiedTelegramConfig.K_AUTO_START },
                 { "criticalAlerts",      UnifiedTelegramConfig.K_CRITICAL_ALERTS },
                 { "connectivityUpdates", UnifiedTelegramConfig.K_CONNECTIVITY },

@@ -50,6 +50,87 @@ public class TripPersistenceCompatibilityTest {
     }
 
     @Test
+    public void finalizedTripTelemetryPathCanBeRepointedIdempotently() {
+        String internalPath = "/storage/emulated/0/Overdrive/trips/41.jsonl.gz";
+        String sdPath = "/storage/ABCD-1234/Overdrive/trips/41.jsonl.gz";
+        TripRecord record = trip(System.currentTimeMillis(), 10, 2, 3, 10);
+        record.telemetryFilePath = internalPath;
+        long id = database.insertTrip(record);
+
+        assertTrue(id > 0L);
+        assertTrue(database.repointTelemetryFilePath(internalPath, sdPath));
+        assertEquals(sdPath, database.getTrip(id).telemetryFilePath);
+        assertTrue("A retry after a process restart is harmless",
+                database.repointTelemetryFilePath(internalPath, sdPath));
+        assertEquals(sdPath, database.getTrip(id).telemetryFilePath);
+    }
+
+    @Test
+    public void telemetryRehomePrecheckRejectsMissingAndActiveRowsAndAllowsRetry() {
+        String missing = "/storage/emulated/0/Overdrive/trips/missing.jsonl.gz";
+        String missingSd = "/storage/ABCD-1234/Overdrive/trips/missing.jsonl.gz";
+        assertFalse(database.canRepointTelemetryFilePath(missing, missingSd));
+
+        String activePath = "/storage/emulated/0/Overdrive/trips/active.jsonl.gz";
+        TripRecord active = trip(System.currentTimeMillis(), 10, 2, 3, 10);
+        active.endTime = 0L;
+        active.telemetryFilePath = activePath;
+        assertTrue(database.insertTrip(active) > 0L);
+        assertFalse(database.canRepointTelemetryFilePath(activePath,
+                "/storage/ABCD-1234/Overdrive/trips/active.jsonl.gz"));
+
+        String source = "/storage/emulated/0/Overdrive/trips/finished.jsonl.gz";
+        String destination = "/storage/ABCD-1234/Overdrive/trips/finished.jsonl.gz";
+        TripRecord finished = trip(System.currentTimeMillis(), 10, 2, 3, 10);
+        finished.telemetryFilePath = source;
+        assertTrue(database.insertTrip(finished) > 0L);
+        assertTrue(database.canRepointTelemetryFilePath(source, destination));
+        assertTrue(database.repointTelemetryFilePath(source, destination));
+        assertTrue("A retry after the database update must be eligible for source cleanup",
+                database.canRepointTelemetryFilePath(source, destination));
+    }
+
+    @Test
+    public void numericTelemetryFilenameCannotRepointDifferentTripId() {
+        String sourcePath = "/storage/emulated/0/Overdrive/trips/42.jsonl.gz";
+        String destinationPath = "/storage/ABCD-1234/Overdrive/trips/42.jsonl.gz";
+        TripRecord recovered = trip(System.currentTimeMillis(), 10, 2, 3, 10);
+        recovered.telemetryFilePath = sourcePath;
+        long recoveredId = database.insertTrip(recovered);
+        assertTrue(recoveredId > 0L);
+        while (database.insertTrip(trip(System.currentTimeMillis(), 10, 2, 3, 10)) < 41L) { }
+        TripRecord unrelated = trip(System.currentTimeMillis(), 10, 2, 3, 10);
+        unrelated.telemetryFilePath = "/storage/emulated/0/Overdrive/trips/other.jsonl.gz";
+        assertEquals(42L, database.insertTrip(unrelated));
+
+        assertTrue(database.repointTelemetryFilePath(sourcePath, destinationPath));
+        assertEquals(destinationPath, database.getTrip(recoveredId).telemetryFilePath);
+        assertEquals("/storage/emulated/0/Overdrive/trips/other.jsonl.gz",
+                database.getTrip(42L).telemetryFilePath);
+    }
+
+    @Test
+    public void missingTripRowKeepsItsInternalTelemetryForRecovery() {
+        assertFalse(database.repointTelemetryFilePath(
+                "/storage/emulated/0/Overdrive/trips/999999.jsonl.gz",
+                "/storage/ABCD-1234/Overdrive/trips/999999.jsonl.gz"));
+    }
+
+    @Test
+    public void activeTripTelemetryPathCannotBeRepointed() {
+        String internalPath = "/storage/emulated/0/Overdrive/trips/42.jsonl.gz";
+        String sdPath = "/storage/ABCD-1234/Overdrive/trips/42.jsonl.gz";
+        TripRecord record = trip(System.currentTimeMillis(), 10, 2, 3, 10);
+        record.endTime = 0L;
+        record.telemetryFilePath = internalPath;
+        long id = database.insertTrip(record);
+
+        assertTrue(id > 0L);
+        assertFalse(database.repointTelemetryFilePath(internalPath, sdPath));
+        assertEquals(internalPath, database.getTrip(id).telemetryFilePath);
+    }
+
+    @Test
     public void resetStillClearsLegacyElectricAndFuelBuckets() throws Exception {
         try (Statement stmt = connection.createStatement()) {
             stmt.executeUpdate("INSERT INTO consumption_buckets " +

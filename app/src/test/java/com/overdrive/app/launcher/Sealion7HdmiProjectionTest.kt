@@ -59,6 +59,22 @@ class Sealion7HdmiProjectionTest {
     }
 
     @Test
+    fun nothingGoesStraightToAnInstrumentOlderThanJune2026() {
+        // #1426: on the April build such messages left the car's own map in the middle band, through Android's restarts.
+        for (older in listOf("eng.scm.20260413.234037", "eng.scm.20251101.121650", "eng.scm.20260602.235959")) {
+            assertFalse(older, Sealion7HdmiProjection.takesStraightMessages(older))
+        }
+        for (newer in listOf("eng.scm.20260603.212028", "eng.scm.20260722.101500", "eng.scm.20260920.214554", "eng.scm.20270105.090000")) {
+            assertTrue(newer, Sealion7HdmiProjection.takesStraightMessages(newer))
+        }
+        // A build that does not say when it was made could be an older one.
+        for (unknown in listOf(null, "", "eng.20270101", "eng.scm.2026", "eng.scm.99999999", "V14.20270101.1", "x eng.scm.20270105.090000")) {
+            assertFalse("$unknown", Sealion7HdmiProjection.takesStraightMessages(unknown))
+        }
+        assertFalse("off the car", Sealion7HdmiProjection.takesStraightMessages())
+    }
+
+    @Test
     fun existingConfigurationDefaultsOffAndOnlyBooleanTrueOptsIn() {
         val key = Sealion7HdmiProjection.CONFIG_KEY
         val projection = JSONObject()

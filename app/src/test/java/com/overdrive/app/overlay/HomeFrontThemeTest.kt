@@ -137,4 +137,35 @@ class HomeFrontThemeTest {
         s.died(launcher)
         assertSame(GlassTheme.NIGHT, GlassAppNight.theme("auto", s.theme()) { true })
     }
+
+    @Test
+    fun theClusterFollowsTheLaunchersNightWhileItsProcessLives() {
+        val c = HomeFront.ClusterNight()
+        assertNull(c.night())
+        assertTrue(c.take(true, launcher))
+        assertEquals(true, c.night())
+        assertFalse(c.take(true, launcher)) // the same night again: nothing to tell
+        assertTrue(c.take(false, launcher))
+        assertEquals(false, c.night())
+        // another process's death says nothing of this one's
+        assertFalse(c.died(other))
+        assertEquals(false, c.night())
+        assertTrue(c.died(launcher))
+        assertNull(c.night())
+        assertFalse(c.died(launcher))
+    }
+
+    @Test
+    fun theSettingOffOrAnOlderLauncherLeavesTheClusterItsOwn() {
+        val c = HomeFront.ClusterNight()
+        c.take(true, launcher)
+        // the setting switched off: the broadcast leaves the extra out
+        assertTrue(c.take(null, launcher))
+        assertNull(c.night())
+        assertNull(c.alive())
+        assertFalse(c.died(launcher))
+        // nothing to watch the process by: nothing is taken
+        assertFalse(c.take(true, null))
+        assertNull(c.night())
+    }
 }

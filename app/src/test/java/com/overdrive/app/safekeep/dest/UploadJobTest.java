@@ -131,6 +131,30 @@ public class UploadJobTest {
         }
     }
 
+    @Test
+    public void recorderHoldBetweenReadsStopsBothStreamingPaths() throws Exception {
+        for (boolean http : new boolean[]{true, false}) {
+            RecordingHooks hooks = new RecordingHooks();
+            hooks.stopAfterBytes = 64 * 1024;
+            StreamDigests digests = new StreamDigests(true, true, false);
+            UploadJob job = job(hooks, digests);
+            Buffer sink = new Buffer();
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            try {
+                if (http) job.body(OFFSET, LENGTH, null).writeTo(sink);
+                else job.copyChunk(OFFSET, LENGTH, out);
+                fail("Recorder hold must stop the next read");
+            } catch (IOException expectedError) {
+                assertEquals("cancelled", expectedError.getMessage());
+            }
+            assertEquals(64 * 1024L, hooks.paced);
+            assertEquals(64 * 1024L, hooks.sent);
+            assertEquals(64 * 1024L, digests.fedBytes());
+            assertArrayEquals(Arrays.copyOfRange(DATA, OFFSET, OFFSET + 64 * 1024),
+                    http ? sink.readByteArray() : out.toByteArray());
+        }
+    }
+
     private static UploadJob job(RecordingHooks hooks, StreamDigests digests) {
         return new UploadJob(1, "backup.bin", "test", DATA.length, null, null,
                 offset -> new ByteArrayInputStream(DATA, (int) offset, DATA.length - (int) offset),
@@ -158,6 +182,7 @@ public class UploadJobTest {
         long sent;
         boolean cancelOnPace;
         boolean cancelled;
+        long stopAfterBytes = Long.MAX_VALUE;
 
         @Override public void persist(JSONObject state, long confirmed) {}
         @Override public void pace(int bytes) {
@@ -165,6 +190,10 @@ public class UploadJobTest {
             if (cancelOnPace) cancelled = true;
         }
         @Override public boolean cancelled() { return cancelled; }
+        @Override public boolean beforeRead() {
+            if (sent >= stopAfterBytes) cancelled = true;
+            return !cancelled;
+        }
         @Override public void onCall(Call call) {}
         @Override public void onBytes(int bytes) { sent += bytes; }
     }

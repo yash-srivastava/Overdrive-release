@@ -692,6 +692,9 @@ public class SocHistoryDatabase {
                 // at the charge edge (backfilled on a later tick if unavailable
                 // at start). Shown on the charging card/detail. -1 = unknown.
                 "start_odometer_km INTEGER DEFAULT -1",
+                // v5b (#2198): odometer at a live session close. -1 = unknown (every older row,
+                // and stale/opt-out closes, where the car may have moved since).
+                "end_odometer_km INTEGER DEFAULT -1",
                 // v6: WHICH tariff priced this session. The rate itself is
                 // already snapshotted in electricity_rate; these record its
                 // provenance so the detail card can say "priced at Home rate"
@@ -1296,7 +1299,9 @@ public class SocHistoryDatabase {
             try {
                 com.overdrive.app.abrp.SohEstimator sohEst = getSohEstimator();
                 if (sohEst != null) {
-                    if (sohEst.getNominalCapacityKwh() <= 0) {
+                    // Also retried while a model with several pack sizes waits for a reading.
+                    if (sohEst.getNominalCapacityKwh() <= 0
+                            || sohEst.isModelPackDecisionDue()) {
                         sohEst.autoDetectCarModel(
                             com.overdrive.app.daemon.CameraDaemon.getAppContext());
                     }
@@ -1316,6 +1321,11 @@ public class SocHistoryDatabase {
                             }
                         }
                     } catch (Exception ignored) { /* leave NaN */ }
+
+                    // DI5: the battery's own kWh over a charge, for the full-charge SOH anchor.
+                    if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
+                        observeDiLink5Charge(sessionCharging);
+                    }
 
                     // Drivetrain gate: the live `remainKwh / SOC` SOH formula and
                     // the peak-charge frame anchor BOTH consume the raw BYD getter,
@@ -2531,6 +2541,12 @@ public class SocHistoryDatabase {
                             rangeGained, energyRes.incomplete);
                 });
                 replayPendingChargingPostCommitMetadata();
+                recordEndOdometer(chargingStartTime);
+                // DI5 has no pack temperature, so the anchor above never stages there.
+                if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()
+                        && !stageSohCalibration) {
+                    closeDiLink5ChargeSpan(isDc, soc);
+                }
 
                 logger.info("Charging session ended at " + soc + "% (+" +
                     String.format("%.1f", socDelta) + "%, ~" +
@@ -2704,6 +2720,11 @@ public class SocHistoryDatabase {
             logger.debug("maxChargingHeartbeat failed: " + e.getMessage());
         }
         return 0L;
+    }
+
+    /** Whether any battery sample since {@code sinceMs} saw the car charging. Kept with charging history off too. */
+    public synchronized boolean hasChargingSampleSince(long sinceMs) {
+        return maxChargingHeartbeat(sinceMs, Long.MAX_VALUE) > 0L;
     }
 
     /**
@@ -7022,6 +7043,173 @@ public class SocHistoryDatabase {
         return -1;
     }
 
+    /**
+     * Best-effort end odometer for a session that just closed live (#2198). Runs after the
+     * close committed and never throws: the reading is only a cross-check for the
+     * distance-since-last-charge figure, which falls back to the start odometer.
+     */
+    private void recordEndOdometer(long sessionStart) {
+        try {
+            int odo = snapshotOdometerKm();
+            final Connection conn = connection;
+            if (odo <= 0 || sessionStart <= 0 || conn == null) return;
+            try (PreparedStatement p = conn.prepareStatement(
+                    "UPDATE " + TABLE_CHARGING + " SET end_odometer_km = ? WHERE start_time = ?;")) {
+                p.setInt(1, odo);
+                p.setLong(2, sessionStart);
+                p.executeUpdate();
+            }
+        } catch (Exception e) {
+            logger.debug("end odometer not recorded: " + e.getMessage());
+        }
+    }
+
+    // ── DI5 full-charge SOH anchor ──────────────────────────────────────────────────────────
+    // DI5 reports no pack temperature, so the calibration above never stages there. Instead an AC
+    // charge from <=10% to >=99% (an LFP calibration charge) anchors SOH from the rise of the
+    // battery's own kWh figure, which tracks the dash percent: full = rise / (top - low).
+
+    /** The battery's kWh at a charge's lowest and highest SoC, and when it first read >=99%. */
+    private static final class DiLink5ChargeSpan {
+        double lowSoc = Double.NaN, lowKwh, topSoc = Double.NaN, topKwh, fullKwh;
+        long lowAtMs, fullAtMs;
+        int lowOdo = -1;
+        long sessionStart, closedAtMs;
+    }
+
+    private DiLink5ChargeSpan diLink5ChargeSpan;
+    private static final long DILINK5_ANCHOR_WAIT_MS = 12L * 3_600_000L;
+    private static final double DILINK5_ANCHOR_AC_MAX_KW = 22.0;
+
+    /** One SoC tick. A charge that ended with the car off gets its top at the next look. */
+    private void observeDiLink5Charge(boolean charging) {
+        DiLink5ChargeSpan span = diLink5ChargeSpan;
+        boolean waiting = span != null && span.closedAtMs > 0;
+        if (!charging && chargingStartTime <= 0 && !waiting) {
+            diLink5ChargeSpan = null;
+            return;
+        }
+        com.overdrive.app.byd.BydVehicleData vd = null;
+        try {
+            com.overdrive.app.byd.BydDataCollector col =
+                    com.overdrive.app.byd.BydDataCollector.getInstance();
+            if (col != null && col.isInitialized()) vd = col.getData();
+        } catch (Exception ignored) {}
+        // remainKwh is cleared when the bridge goes stale, so a value here is a fresh reading.
+        if (vd == null || !(vd.remainKwh > 0) || !(vd.socPercent > 0)) return;
+        double soc = vd.socPercent;
+        double kwh = vd.remainKwh;
+        int odo = vd.totalMileageKm > 0 ? vd.totalMileageKm : -1;
+        long now = System.currentTimeMillis();
+        if (charging) {
+            if (span == null || waiting) {
+                span = new DiLink5ChargeSpan();
+                diLink5ChargeSpan = span;
+            }
+            if (Double.isNaN(span.lowSoc) || (soc <= span.lowSoc && kwh <= span.lowKwh + 0.01)) {
+                span.lowSoc = soc;
+                span.lowKwh = kwh;
+                span.lowAtMs = now;
+                span.lowOdo = odo;
+            }
+            if (Double.isNaN(span.topSoc) || soc >= span.topSoc) {
+                span.topSoc = soc;
+                span.topKwh = kwh;
+            }
+            if (span.fullAtMs == 0L
+                    && soc >= com.overdrive.app.battery.ChargingSessionQuality.CALIBRATION_END_MIN_SOC) {
+                span.fullAtMs = now;
+                span.fullKwh = kwh;
+            }
+            return;
+        }
+        if (!waiting) return;
+        // Unplugged and not driven since: the first look at the full battery is its top.
+        boolean unproven = odo < 0 || span.lowOdo < 0 || odo > span.lowOdo;
+        if (unproven || now - span.closedAtMs > DILINK5_ANCHOR_WAIT_MS
+                || soc < com.overdrive.app.battery.ChargingSessionQuality.CALIBRATION_END_MIN_SOC) {
+            diLink5ChargeSpan = null;
+            logger.info("DI5 SOH anchor: charge not used (no look at the full battery while "
+                    + "parked since the charge, at " + soc + "%, odometer " + odo + ")");
+            return;
+        }
+        span.topSoc = soc;
+        span.topKwh = kwh;
+        applyDiLink5ChargeAnchor(span);
+    }
+
+    /** The charge just closed: anchor now, wait for a look at the full battery, or drop it. */
+    private void closeDiLink5ChargeSpan(int isDc, double endSoc) {
+        DiLink5ChargeSpan span = diLink5ChargeSpan;
+        diLink5ChargeSpan = null;
+        if (span == null || span.closedAtMs > 0) return;
+        String chemistry = "unknown";
+        try {
+            com.overdrive.app.byd.BydDataCollector col =
+                    com.overdrive.app.byd.BydDataCollector.getInstance();
+            boolean phev = col != null && col.isInitialized() && col.isPhevPublic();
+            com.overdrive.app.byd.BydVehicleData vd = col != null ? col.getData() : null;
+            chemistry = com.overdrive.app.battery.ChargingSessionQuality.chemistry(phev,
+                    vd != null ? vd.highCellVoltage : Double.NaN,
+                    com.overdrive.app.server.ModelsApiHandler.batteryChemistryForSelectedModel());
+        } catch (Throwable ignored) {}
+        double startMax = com.overdrive.app.battery.ChargingSessionQuality.CALIBRATION_START_MAX_SOC;
+        double endMin = com.overdrive.app.battery.ChargingSessionQuality.CALIBRATION_END_MIN_SOC;
+        // AC only: an unknown charger type (-1) may have been DC.
+        String skip = isDc != 0 ? (isDc == 1 ? "DC" : "charger type unknown")
+                : !"lfp".equals(chemistry) ? "chemistry " + chemistry
+                : chargingStartSoc > startMax || endSoc < endMin
+                        ? "charge " + chargingStartSoc + "% to " + endSoc + "%"
+                : !(span.lowSoc <= startMax) ? "no battery kWh at <=10% (low " + span.lowSoc + "%)"
+                : null;
+        if (skip != null) {
+            logger.info("DI5 SOH anchor: charge not used (" + skip + ")");
+            return;
+        }
+        span.sessionStart = chargingStartTime;
+        span.closedAtMs = System.currentTimeMillis();
+        if (span.topSoc >= endMin) {
+            applyDiLink5ChargeAnchor(span);
+            return;
+        }
+        diLink5ChargeSpan = span;
+        logger.info("DI5 SOH anchor: waiting for a look at the full battery (last "
+                + span.topSoc + "%)");
+    }
+
+    private void applyDiLink5ChargeAnchor(DiLink5ChargeSpan span) {
+        diLink5ChargeSpan = null;
+        double from = diLink5SocFraction(span.lowSoc);
+        double to = diLink5SocFraction(span.topSoc);
+        double rise = span.topKwh - span.lowKwh;
+        // The average power runs to the first reading at >=99% (else to the close): a charge left
+        // plugged in after full must not average a DC session under the AC ceiling.
+        boolean fullSeen = span.fullAtMs > 0L;
+        double charged = fullSeen ? span.fullKwh - span.lowKwh : rise;
+        double hours = ((fullSeen ? span.fullAtMs : span.closedAtMs) - span.lowAtMs) / 3_600_000.0;
+        com.overdrive.app.abrp.SohEstimator estimator = getSohEstimator();
+        if (estimator == null || !(rise > 0) || !(to - from >= 0.25) || !(hours > 0)
+                || charged / hours > DILINK5_ANCHOR_AC_MAX_KW) {
+            logger.info(String.format(java.util.Locale.US,
+                    "DI5 SOH anchor: charge not used (+%.1f kWh over %.1f h)", charged, hours));
+            return;
+        }
+        // No pack temperature on DI5: 25 °C stands in, as for any temperature-less calibration.
+        com.overdrive.app.abrp.SohEstimator.CalibrationReplayOutcome outcome =
+                estimator.applyCalibrationReplayWithOutcome(rise, (to - from) * 100.0, 25.0, true,
+                        Double.NaN, span.sessionStart);
+        logger.info(String.format(java.util.Locale.US,
+                "DI5 SOH anchor: +%.1f kWh into the battery from %.0f%% to %.0f%% = %.1f kWh full"
+                        + " (nominal %.1f kWh): %s", rise, span.lowSoc, span.topSoc,
+                rise / (to - from), estimator.getNominalCapacityKwh(), outcome));
+    }
+
+    /** The dash percent is floored, so a whole x% is on average x.5% of the pack; 100% is full. */
+    private static double diLink5SocFraction(double soc) {
+        if (soc >= 100) return 1.0;
+        return (soc == Math.floor(soc) ? soc + 0.5 : soc) / 100.0;
+    }
+
     /** Fallback EV efficiency when the car reports none: 15 kWh/100km ≈ 6.7 km/kWh. */
     private static final double DEFAULT_CONSUMPTION_KWH_PER_100KM = 15.0;
 
@@ -10338,6 +10526,80 @@ public class SocHistoryDatabase {
     }
 
     /**
+     * Adds {@code kmSinceLastCharge} (km driven since the immediately preceding recorded
+     * session, or null) to each row of a start_time-DESC page. One extra query: the page
+     * is a contiguous start_time slice (start_time is unique), so the n+1 newest rows at
+     * or before the page's newest start are the page plus the predecessor of its oldest
+     * row. Best-effort: a failure leaves the field null and never fails the list.
+     */
+    private void attachKmSinceLastCharge(Connection conn, JSONArray rows) {
+        int n = rows.length();
+        if (n == 0) return;
+        for (int i = 0; i < n; i++) {
+            JSONObject row = rows.optJSONObject(i);
+            if (row != null) {
+                try { row.put("kmSinceLastCharge", JSONObject.NULL); } catch (Exception ignored) {}
+            }
+        }
+        JSONObject newest = rows.optJSONObject(0);
+        if (newest == null) return;
+        long newestStart = newest.optLong("startTime", Long.MIN_VALUE);
+        if (newestStart == Long.MIN_VALUE) return;
+        java.util.List<long[]> odo;
+        try {
+            odo = readOdometerChain(conn, newestStart, n + 1, true);
+        } catch (Exception e) {
+            // Table predates the end_odometer_km column: start readings still work.
+            try {
+                odo = readOdometerChain(conn, newestStart, n + 1, false);
+            } catch (Exception e2) {
+                logger.debug("kmSinceLastCharge unavailable: " + e2.getMessage());
+                return;
+            }
+        }
+        java.util.Map<Long, Integer> indexByStart = new java.util.HashMap<>();
+        for (int i = 0; i < odo.size(); i++) indexByStart.put(odo.get(i)[0], i);
+        for (int i = 0; i < n; i++) {
+            JSONObject row = rows.optJSONObject(i);
+            if (row == null) continue;
+            Integer idx = indexByStart.get(row.optLong("startTime", Long.MIN_VALUE));
+            if (idx == null || idx + 1 >= odo.size()) continue;
+            long[] cur = odo.get(idx);
+            long[] prev = odo.get(idx + 1);
+            Integer km = com.overdrive.app.charging.ChargeOdometerDistance.kmSinceLastCharge(
+                    (int) cur[1], (int) cur[2], (int) prev[1], (int) prev[2]);
+            if (km != null) {
+                try { row.put("kmSinceLastCharge", km.intValue()); } catch (Exception ignored) {}
+            }
+        }
+    }
+
+    /** {start_time, start_odometer_km, end_odometer_km} rows at or before {@code atOrBefore}, newest first. */
+    private java.util.List<long[]> readOdometerChain(
+            Connection conn, long atOrBefore, int limit, boolean withEnd) throws java.sql.SQLException {
+        String sql = "SELECT start_time, start_odometer_km, "
+                + (withEnd ? "end_odometer_km" : "-1 AS end_odometer_km")
+                + " FROM " + TABLE_CHARGING
+                + " WHERE start_time <= ? ORDER BY start_time DESC LIMIT ?;";
+        java.util.List<long[]> out = new java.util.ArrayList<>();
+        try (PreparedStatement p = conn.prepareStatement(sql)) {
+            p.setLong(1, atOrBefore);
+            p.setInt(2, limit);
+            try (ResultSet rs = p.executeQuery()) {
+                while (rs.next()) {
+                    long start = rs.getLong(1);
+                    int so = rs.getInt(2);
+                    if (rs.wasNull()) so = -1;
+                    int eo = rs.getInt(3);
+                    if (rs.wasNull()) eo = -1;
+                    out.add(new long[] {start, so, eo});
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
      * Paginated v2 session list (all enriched columns). Returns up to {@code limit}
      * rows so the caller can detect "has more" by a full page (Trips convention).
      */
@@ -10393,6 +10655,7 @@ public class SocHistoryDatabase {
                 }
             }
             noteReadOk();
+            attachKmSinceLastCharge(conn, results);
             return results;
         } catch (Exception e) {
             if (isSqlFailure(e)) noteReadFailed();
@@ -10422,6 +10685,11 @@ public class SocHistoryDatabase {
                 try (ResultSet rs = pstmt.executeQuery()) {
                     JSONObject result = rs.next() ? chargingRowToJson(rs) : null;
                     noteReadOk();
+                    if (result != null) {
+                        JSONArray one = new JSONArray();
+                        one.put(result);
+                        attachKmSinceLastCharge(conn, one);
+                    }
                     return result;
                 }
             }

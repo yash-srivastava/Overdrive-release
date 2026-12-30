@@ -18,7 +18,8 @@ import org.junit.Test;
  * Cabin audio hold (issue #2112, 1a): while the camera pipeline is stopped the daemon has no recorder and drops
  * every AAC packet, so it may ask the app to stop feeding its encoder. Only an app that set the CONFIG flag is
  * asked; a short gap (a pipeline restart) is not enough; the app holds on a lease, and anything but a fresh HOLD
- * means encode. AudioRecord, the wake word and the listener are not touched.
+ * means encode. AudioRecord, the wake word and the listener are not touched. With its opt-in (#2112 b) the same
+ * hold covers a pipeline kept up in P with nothing to record.
  */
 public class AacIngestHoldTest {
 
@@ -77,20 +78,53 @@ public class AacIngestHoldTest {
     }
 
     @Test
-    public void theDaemonHoldsOnlyAFlaggedAppWithNoRecorder() throws Exception {
-        String client = body(read(SERVER), "private void handleClient(Socket client) {");
+    public void theDaemonHoldsOnlyAFlaggedAppWithNoRecorderOrParkedIdle() throws Exception {
+        String raw = body(read(SERVER), "private void handleClient(Socket client) {");
+        // Every packet reaches a live encoder, also while a park hold is pending: the first clip after P
+        // must find a packet since its CONFIG, or it opens video-only.
+        int push = raw.indexOf("enc.pushAudioPacket(payloadBuf, 8, aacLength, ptsUs);");
+        int open = raw.lastIndexOf("if (enc != null) {", push);
+        assertTrue(open > 0 && push > open);
+        String guard = raw.substring(open + "if (enc != null) {".length(), push).replaceAll("//[^\\n]*", "");
+        assertFalse("nothing may gate the push of a live encoder: " + guard,
+                guard.contains("if (") || guard.contains("parkedIdle") || guard.contains("canHold"));
+        String client = flat(raw);
         assertTrue(client.contains("canHold = canHold(payloadBuf, payloadLength);"));
-        // Only on a dropped packet (no recorder), only for a flagged app.
-        int push = client.indexOf("enc.pushAudioPacket(payloadBuf, 8, aacLength, ptsUs);");
-        int hold = client.indexOf("} else if (canHold) {");
-        assertTrue(push > 0 && hold > push);
-        assertTrue(client.indexOf("holdDue(noRecorderSince, holdSentAt, now)", hold) > hold);
-        // A starting pipeline (recorder built, encoder not bound yet) is not held; a PROBE is answered by
-        // whether the pipeline has its recorder, which it builds before opening the camera.
-        assertTrue(client.indexOf("} else if (canHold && recorderUp()) {") > push);
-        assertTrue(client.indexOf("} else if (canHold && recorderUp()) {") < hold);
-        assertTrue(client.contains("boolean recorder = recorderUp();"));
-        assertTrue(client.contains("sendDown(down, recorder ? DAEMON_RESUME : DAEMON_HOLD);"));
+        int idle = client.indexOf("boolean idle = canHold && (enc == null ? !recorderUp() : parkedIdle(enc));");
+        assertTrue(idle > client.indexOf("enc.pushAudioPacket(payloadBuf, 8, aacLength, ptsUs);"));
+        // Held only for a flagged app, once the idle state has lasted.
+        assertTrue(client.indexOf("holdDue(noRecorderSince, holdSentAt, now)", idle) > idle);
+        // A PROBE resumes once the pipeline has its recorder (built before the camera opens) and is not
+        // parked idle, so leaving P resumes as a drive mode starts its clip.
+        assertTrue(client.contains("boolean resume = recorderUp() && (enc == null || !parkedIdle(enc));"));
+        assertTrue(client.contains("sendDown(down, resume ? DAEMON_RESUME : DAEMON_HOLD);"));
+    }
+
+    @Test
+    public void aParkHoldNeedsAFreshPTheLaneOffAndNothingWriting() {
+        int p = com.overdrive.app.monitor.GearMonitor.GEAR_P;
+        assertTrue(AacIngestServer.parkedIdle(p, true, false, false));
+        // A stale or unknown gear reads as not P (GearMonitor.getFreshSample() is null): encode.
+        assertFalse(AacIngestServer.parkedIdle(-1, true, false, false));
+        assertFalse(AacIngestServer.parkedIdle(com.overdrive.app.monitor.GearMonitor.GEAR_R, true, false, false));
+        assertFalse(AacIngestServer.parkedIdle(com.overdrive.app.monitor.GearMonitor.GEAR_D, true, false, false));
+        // Something records or arms (lane on), a clip is written, or a flush reads the history ring.
+        assertFalse(AacIngestServer.parkedIdle(p, false, false, false));
+        assertFalse(AacIngestServer.parkedIdle(p, true, true, false));
+        assertFalse(AacIngestServer.parkedIdle(p, true, false, true));
+    }
+
+    @Test
+    public void theParkHoldIsOptInAndFailsOpen() throws Exception {
+        String idle = flat(body(read(SERVER), "private boolean parkedIdle(HardwareEventRecorderGpu enc) {"));
+        assertTrue(idle.contains("UnifiedConfigManager.getRecording().optBoolean(\"audioHoldInPark\", false)"));
+        assertTrue(idle.contains("return parkOptIn;"));
+        assertTrue(idle.contains("getFreshSample()"));
+        assertTrue(idle.contains("} catch (Throwable t) { return false;"));
+        // An encoder rebuilt while held has no CONFIG until DATA flows again: never hold it.
+        int unconfigured = idle.indexOf(
+                "if (cachedCsd0 != null && (lastConfiguredEncoder != enc || !enc.hasAudioConfig())) return false;");
+        assertTrue(unconfigured > 0 && unconfigured < idle.indexOf("return parkOptIn;"));
     }
 
     @Test
@@ -140,6 +174,11 @@ public class AacIngestHoldTest {
         int end = src.indexOf("\n    }\n", start);
         assertTrue(end > start);
         return src.substring(start, end);
+    }
+
+    /** Whitespace runs as one space, so the checks do not depend on line breaks or indentation. */
+    private static String flat(String src) {
+        return src.replaceAll("\\s+", " ");
     }
 
     private static String read(String relative) throws Exception {

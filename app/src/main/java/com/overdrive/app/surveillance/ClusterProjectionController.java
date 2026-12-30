@@ -219,11 +219,10 @@ public final class ClusterProjectionController {
         /** The call is still blocked in this process. */
         INDETERMINATE,
         /**
-         * No AutoContainer endpoint answered the legacy transport: the direct
-         * Binder path had no service/stub AND {@code service call} reported
-         * the service as absent. Definitive (nothing was dispatched), but
-         * distinct from {@link #REJECTED} so recovery can tell "no compositor
-         * service on this firmware" from "the service refused the opcode".
+         * No legacy AutoContainer endpoint or native backend is available.
+         * Definitive (nothing was dispatched), but distinct from
+         * {@link #REJECTED} so recovery can tell an unavailable compositor
+         * from one that actively refused the opcode.
          */
         UNAVAILABLE
     }
@@ -308,6 +307,7 @@ public final class ClusterProjectionController {
         REJECTED,
         FAILED,
         UNAVAILABLE,
+        NATIVE_UNAVAILABLE,
         INDETERMINATE
     }
 
@@ -466,6 +466,16 @@ public final class ClusterProjectionController {
         if (i != null) i.forceClose(reason);
     }
 
+    /**
+     * A hidden Service Mode visit keeps the gauges stock: no takeover opens the projection (the map, an app cast, the
+     * camera view, the head-unit mirrors, Layouts, the blind-spot card, Custom Layouts). Read at the moment of each
+     * attempt, never from a flag a listener keeps, so the first open after the visit is admitted. What is open when a
+     * visit starts is closed by AccMonitor's pause, in the ACC-off order.
+     */
+    public static boolean pausedForServiceVisit() {
+        return com.overdrive.app.config.ServiceVisit.isHidden();
+    }
+
     // ── Public API (called from the BS turn loop / pipeline) ────────────────────
 
     /** Cheap volatile reads for the show-gate in the pipeline. */
@@ -586,6 +596,8 @@ public final class ClusterProjectionController {
         // shutdown() runs the authoritative restore and clears the recovery flags,
         // and a re-open here would undo it with boot-recovery disarmed.
         if (shuttingDown) return false;
+        // A hidden Service Mode visit: no takeover, and no "already open" answer below either.
+        if (pausedForServiceVisit()) return false;
         lastSignalMs = System.currentTimeMillis();
         // After a max-cap close, refuse to re-open until the indicator has cycled
         // off at least once (notifySignalCleared). A normal blink reaches off
@@ -599,6 +611,9 @@ public final class ClusterProjectionController {
             if (isLegacyProjectionAdmissionBlocked()) {
                 return false;
             }
+            // Again under the lock forceClose takes: an open racing the start of a visit is refused here, or it is
+            // already opening when the visit's pause force-closes.
+            if (pausedForServiceVisit()) return false;
             if (projState == ST_OPEN || projState == ST_OPENING) {
                 return true;
             }
@@ -652,6 +667,8 @@ public final class ClusterProjectionController {
     }
 
     private boolean acquireSustained(String token, boolean notifySelection) {
+        // A hidden Service Mode visit: nothing is held (requestOpen below would refuse it too).
+        if (pausedForServiceVisit()) return false;
         if (!com.overdrive.app.launcher.layout.LayoutModeGate.allowsSustainedToken(
                 token, com.overdrive.app.launcher.ClusterLayouts.isActive())) {
             logger.warn("cluster projection: Layouts owns admission");
@@ -1260,10 +1277,6 @@ public final class ClusterProjectionController {
     private void doCloseSequence(int epoch) {
         try {
             if (!isCurrentCloseEpoch(epoch)) return;
-            final int restoreProfile =
-                    restoreProfileOpcode != 0
-                            ? restoreProfileOpcode
-                            : sizeProfileOpcode;
             logger.info("projection close: " + OP_CLOSE + "→" + OP_REFRESH);
             LegacyCommandResult closeResult =
                     sendInfoResult(OP_CLOSE);
@@ -1289,6 +1302,9 @@ public final class ClusterProjectionController {
                 // Re-assert the car's native size profile before consuming the
                 // durable recovery marker. A crash between refresh and this
                 // persistent profile restore must remain boot-recoverable.
+                // The size saved now, not the one this projection opened with.
+                loadTuning();
+                final int restoreProfile = nativeProfile();
                 if (restoreProfile != 0) {
                     projHandler.postDelayed(() -> {
                         if (!isCurrentCloseEpoch(epoch)) return;
@@ -1316,6 +1332,27 @@ public final class ClusterProjectionController {
             completeCloseSequence(
                     epoch, false, "close exception: " + t.getMessage());
         }
+    }
+
+    /** The size profile BYD's own view goes back to; 0 = leave it. */
+    private int nativeProfile() {
+        return restoreProfileOpcode != 0 ? restoreProfileOpcode : sizeProfileOpcode;
+    }
+
+    /**
+     * A cluster size was saved. With nothing projected, BYD's own view changes to it now: an open only switches the
+     * projection on when the cluster display is already there, so it would come up in the old size. A projection that
+     * stays open keeps its size until it closes.
+     */
+    public static void onSizeSaved() {
+        if (com.overdrive.app.camera.dilink5.ClusterTransport.usesHostedProjectionService()) return;
+        ClusterProjectionController c = getInstance();
+        c.loadTuning();
+        c.projHandler.post(() -> {
+            if (c.shuttingDown || c.projState != ST_CLOSED || isLegacyProjectionAdmissionBlocked()) return;
+            int size = c.nativeProfile();
+            if (size != 0) logger.info("cluster size " + size + " for BYD's own view: " + c.sendInfoResult(size));
+        });
     }
 
     private boolean isCurrentCloseEpoch(int epoch) {
@@ -1831,10 +1868,7 @@ public final class ClusterProjectionController {
         projHandler.post(() -> {
             boolean restored = false;
             try {
-                int restoreProfile =
-                        restoreProfileOpcode != 0
-                                ? restoreProfileOpcode
-                                : sizeProfileOpcode;
+                int restoreProfile = nativeProfile();
                 boolean closeSent =
                         sendInfoResult(OP_CLOSE)
                                 == LegacyCommandResult.ACCEPTED;
@@ -2093,7 +2127,8 @@ public final class ClusterProjectionController {
                 }
                 sizeProfileOpcode = size.getProfile();
                 ClusterSizeSeed.Seed seed = lastSizeSeed;
-                String sizeSource = sizeProfileOpcode + (size.getSaved() ? " (saved setting)"
+                String sizeSource = sizeProfileOpcode + (size.getSaved()
+                        ? " (saved setting" + (sizeProfileOpcode == seedDefault ? ")" : "; the car suggests " + seedDefault + ")")
                         : " (seed from " + (seed != null ? seed.getSource() : "model") + ")");
                 if (!sizeSource.equals(lastSizeSource)) {
                     lastSizeSource = sizeSource;
@@ -2395,6 +2430,12 @@ public final class ClusterProjectionController {
                         LegacyTransportResult.INDETERMINATE);
             }
 
+            if (attempt.result == LegacyTransportResult.NATIVE_UNAVAILABLE) {
+                // The Binder stub exists, but its native backend does not. A
+                // service-call fallback reaches the same uninitialised backend,
+                // so treat this as terminally unavailable instead of retrying it.
+                return legacyCommandResult(attempt.result);
+            }
             if (attempt.result == LegacyTransportResult.UNAVAILABLE) {
                 return sendLegacyInfoShell(service, op);
             }
@@ -2443,6 +2484,11 @@ public final class ClusterProjectionController {
             send.invoke(iface, CLUSTER_TYPE, op, "");
             return LegacyTransportResult.ACCEPTED;
         } catch (Throwable dispatchFailure) {
+            if (isAutoContainerNativeUnavailable(dispatchFailure)) {
+                logger.info("direct legacy Binder backend unavailable: "
+                        + describeReflectedCause(dispatchFailure));
+                return LegacyTransportResult.NATIVE_UNAVAILABLE;
+            }
             // The synchronous call has returned, so nothing can land later and a retry is safe.
             logger.warn("direct legacy Binder command " + op + " failed: "
                     + dispatchFailure.getClass().getSimpleName()
@@ -2450,6 +2496,13 @@ public final class ClusterProjectionController {
                     + describeReflectedCause(dispatchFailure));
             return LegacyTransportResult.FAILED;
         }
+    }
+
+    static boolean isAutoContainerNativeUnavailable(Throwable failure) {
+        Throwable cause = failure instanceof java.lang.reflect.InvocationTargetException
+                ? failure.getCause() : failure;
+        return cause instanceof IllegalStateException
+                && "no AutoContainerNative".equals(cause.getMessage());
     }
 
     private static void watchLateLegacyBinderAttempt(
@@ -2485,9 +2538,9 @@ public final class ClusterProjectionController {
             case FAILED:
                 return LegacyCommandResult.FAILED;
             case UNAVAILABLE:
+            case NATIVE_UNAVAILABLE:
                 // Preserved (not collapsed into REJECTED): boot recovery must
-                // be able to tell "no compositor service on this firmware"
-                // from "the service refused the opcode".
+                // distinguish an unavailable compositor from a refused opcode.
                 return LegacyCommandResult.UNAVAILABLE;
             case INDETERMINATE:
             default:

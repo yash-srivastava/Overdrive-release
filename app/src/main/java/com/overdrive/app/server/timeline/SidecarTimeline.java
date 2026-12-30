@@ -236,13 +236,14 @@ public final class SidecarTimeline {
         return out;
     }
 
-    /** standard | dashcam | single; a lens- or grid-tagged clip is always standard. */
+    /** standard | dashcam | camera (one 360 camera saved alone) | single; a lens- or grid-tagged clip is always standard. */
     public static String layoutFor(String type, String fileName, Facts facts) {
         if ("oemDashcam".equals(type) || (fileName != null && fileName.startsWith("dvr_"))) {
             return "single";
         }
         if (facts != null && (facts.lens || facts.grid)) return "standard";
         if (facts != null && "dashcam".equals(facts.layout)) return "dashcam";
+        if (facts != null && "camera".equals(facts.layout)) return "camera";
         return "standard";
     }
 }

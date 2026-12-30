@@ -12,7 +12,7 @@
     function videoCount(n) {
         var key = 'factory_dvr.videos_count';
         var value = BYD.i18n.plural(key, n);
-        return value === key ? n + ' ' + t('videos', 'factory videos') : value;
+        return value === key ? n + ' ' + t('videos', 'BYD dashcam videos') : value;
     }
     function bytes(n) { return BYD.units.size(n / (1024 * 1024), 'MB', 1); }
     function url(id, download) {
@@ -80,9 +80,9 @@
                 return r.json();
             }).then(function (data) {
                 if (!data.found) {
-                    setStatus(t('missing', 'No readable BYD factory DVR folder was found.'));
+                    setStatus(t('missing', 'No readable BYD dashcam folder was found.'));
                 } else if (!data.videos || !data.videos.length) {
-                    setStatus(t('empty', 'No readable factory videos were found.'));
+                    setStatus(t('empty', 'No readable BYD dashcam videos were found.'));
                 } else {
                     setStatus(videoCount(data.videos.length) +
                         (data.limited ? ' · ' + t('limited', 'List limited to the newest recordings') : ''));
@@ -90,7 +90,7 @@
                 }
             }).catch(function (error) {
                 if (error.message !== 'Unauthorized') {
-                    setStatus(t('unavailable', 'Unable to read factory recordings. Check the microSD card and login.'));
+                    setStatus(t('unavailable', 'Unable to read BYD dashcam recordings. Check the microSD card and login.'));
                 }
             }).then(function () {
                 busy = false;

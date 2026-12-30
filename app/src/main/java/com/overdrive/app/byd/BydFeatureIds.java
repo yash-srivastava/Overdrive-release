@@ -106,6 +106,13 @@ public final class BydFeatureIds {
     // ==========================================================================
 
     // ==================== SETTING ====================
+    public static final int ADAS_HAS2_TJA = resolveOrFallback("ADAS_HAS2_TJA", UNRESOLVED_ID);
+    public static final int ADAS_HAS_TJA_ICA_BUTTON = resolveOrFallback("ADAS_HAS_TJA_ICA_BUTTON", UNRESOLVED_ID);
+    public static final int LIGHT_LF_ADB_CONFIG = resolveOrFallback("LIGHT_LF_ADB_CONFIG", UNRESOLVED_ID);
+    public static final int LIGHT_RF_ADB_CONFIG = resolveOrFallback("LIGHT_RF_ADB_CONFIG", UNRESOLVED_ID);
+    public static final int SETTING_SPEED_LIMIT_CHANGE_CONFIG = resolveOrFallback("Setting.SETTING_SPEED_LIMIT_CHANGE_CONFIG", UNRESOLVED_ID);
+    public static final int SETTING_SPEED_LIMIT_CHANGE_SWITCH = resolveOrFallback("Setting.SETTING_SPEED_LIMIT_CHANGE_SWITCH", UNRESOLVED_ID);
+    public static final int SETTING_SPEED_LIMIT_CHANGE_SWITCH_SET = resolveOrFallback("Setting.SETTING_SPEED_LIMIT_CHANGE_SWITCH_SET", UNRESOLVED_ID);
     public static final int SETTING_ITAC_CONFIG = resolveOrFallback("Setting.SET_ITAC_CONFIG", 656408614);
     public static final int SETTING_ITAC_STATE = resolveOrFallback("Setting.SET_ITAC_STATE", 656408615);
     public static final int SETTING_ITAC_STATE_SET = resolveOrFallback("Setting.SET_ITAC_STATE_SET", 1324376094);
@@ -127,6 +134,10 @@ public final class BydFeatureIds {
     public static final int SET_DRIVER_SEAT_VENTILATING_STATE = resolveOrFallback("Setting.SET_DRIVER_SEAT_VENTILATING_STATE", 1335885832);
     public static final int SET_PASSENGER_SEAT_HEATING_STATE = resolveOrFallback("Setting.SET_PASSENGER_SEAT_HEATING_STATE", 1335885843);
     public static final int SET_PASSENGER_SEAT_VENTILATING_STATE = resolveOrFallback("Setting.SET_PASSENGER_SEAT_VENTILATING_STATE", 1335885840);
+    /** DiLink 5 passenger seat on the "NotL1P" channel (1 off, 2 low, 3 high): the one that reports on the Sealion 7. */
+    public static final int SET_PASSENGER_SEAT_HEATING_STATE_2ND = resolveOrFallback("Setting.SET_PASSENGER_SEAT_HEATING_STATE_2nd", 482);
+    public static final int SET_PASSENGER_SEAT_VENTILATING_STATE_2ND = resolveOrFallback("Setting.SET_PASSENGER_SEAT_VENTILATING_STATE_2nd", 483);
+    public static final int SETTING_CPD_CONFIG = resolveOrFallback("Setting.SETTING_CPD_CONFIG", UNRESOLVED_ID);
     public static final int SETTING_CPD_SWITCH_STATUS  = resolveOrFallback("Setting.SETTING_CPD_SWITCH_STATUS", 376438818);
     public static final int SETTING_CPD_SWITCH_STATUS_SET  = resolveOrFallback("Setting.SETTING_CPD_SWITCH_STATUS_SET", 1324617778);
     /**
@@ -158,6 +169,12 @@ public final class BydFeatureIds {
     /** Live road-surface selector: 1=common, 2=snow on the connected DiCar profile. */
     public static final int ENERGY_ROAD_SURFACE_MODE =
             resolveOrFallback("Energy.ENERGY_ROAD_SURFACE_MODE", 0x24000033);
+    /** The cluster's reason for a refused power-on, raw; read for diagnostics only. */
+    public static final int INSTRUMENT_POWER_ON_ERROR_INFO = resolveAnyOrFallback(0x4340001C,
+            "Instrument.INSTRUMENT_POWER_ON_ERROR_INFO", "INSTRUMENT_POWER_ON_ERROR_INFO");
+    /** OTA power-on forbid flag, raw: 1 = forbidden, 2 = allowed. */
+    public static final int OTA_POWERON_FORBID = resolveAnyOrFallback(0x12D0001F,
+            "Ota.OTA_POWERON_FORBID", "OTA_POWERON_FORBID");
     // Unverified Normal/Eco discriminators, read only by the [mode-diag] dump. The cluster lamps
     // resolve to 0 when this framework doesn't define them; the dump then reads both protocol ids.
     public static final int INSTRUMENT_ECO_MODE_LAMP =
@@ -224,6 +241,8 @@ public final class BydFeatureIds {
     /** getLightStatus(6) and (7): the same ids on every bus. */
     public static final int LIGHT_FRONT_FOG_STATE = 321912846;
     public static final int LIGHT_REAR_FOG_STATE = 321912847;
+    /** Where the light ring on the stalk stands; {@link LightSwitches#onScreen} reads it. */
+    public static final int LIGHT_KNOB_CURRENT_GEAR = resolveOrFallback("Light.LIGHT_KNOB_CURRENT_GEAR", 321912867);
 
     // ==================== SPEED ====================
     // The speed device's pushes of getCurrentSpeed's and getBrakeDeepness's registers (BYDAutoSpeedDevice), bus-dependent.
@@ -239,6 +258,11 @@ public final class BydFeatureIds {
     /** OEM four-position exterior-light selector command: 1=off, 2=auto, 3=parking, 4=low beam. */
     public static final int INSTRUMENT_HEADLIGHT_CONTROL_SET = resolveOrFallback(
         "Instrument.INSTRUMENT_HEADLIGHT_CONTROL_SET", 1276153912);
+    /** The head unit's rear fog lamp switch: feedback 1=on, command 1=on, 2=off. */
+    public static final int INSTRUMENT_REAR_FOG_LAMPS_SWITCH_STATE = resolveOrFallback(
+        "Instrument.INSTRUMENT_REAR_FOG_LAMPS_SWITCH_STATE", 1011875872);
+    public static final int INSTRUMENT_REAR_FOG_LAMPS_SWITCH_SET = resolveOrFallback(
+        "Instrument.INSTRUMENT_REAR_FOG_LAMPS_SWITCH_SET", 1276153904);
     public static final int INSTRUMENT_MUSIC_STATE_SET = resolveOrFallback("Instrument.MUSIC_STATE_SET", 1138753546);
     public static final int INSTRUMENT_MUSIC_SOURCE_SET = resolveOrFallback("Instrument.MUSIC_SOURCE_SET", 871366704);
     public static final int INSTRUMENT_MUSIC_PLAYBACK_PROGRESS_SET = resolveOrFallback("Instrument.MUSIC_PLAYBACK_PROGRESS_SET", 1138753552);
@@ -280,6 +304,11 @@ public final class BydFeatureIds {
             resolveOrFallback("Charging.CHARGING_PREHEAT_STATUS", UNRESOLVED_ID);
     public static final int CHARGING_PREHEAT_FUNCTION_CONFIG =
             resolveOrFallback("Charging.CHARGING_PREHEAT_FUNCTION_CONFIG", UNRESOLVED_ID);
+    // The stock Charging preheat switch writes SET (1 on, 2 off) and offers it only while PERMIT is 0.
+    public static final int CHARGING_PREHEAT_SET =
+            resolveOrFallback("Charging.CHARGING_PREHEAT_SET", UNRESOLVED_ID);
+    public static final int CHARGING_PREHEAT_PERMIT =
+            resolveOrFallback("Charging.CHARGING_PREHEAT_PERMIT", UNRESOLVED_ID);
     public static final int BODYWORK_PREHEAT_REPORT_ONLINE =
             resolveOrFallback("Bodywork.BODYWORK_ONLINE_HAS_0x034700", UNRESOLVED_ID);
     public static final int CHARGING_WIRELESS_STATE = resolveOrFallback("Charging.WIRELESS_CHARGING_STATE", 1105199113);
@@ -408,6 +437,17 @@ public final class BydFeatureIds {
     public static final int SETTING_HUD_CONFIG = resolveOrFallback("Setting.SET_HUD_CONFIG", 951058453);
     public static final int SETTING_HUD_SWITCH_STATUS_FEEDBACK = resolveOrFallback("Setting.SET_HUD_SWITCH_STATUS_FEEDBACK", 951058460);
 
+    // ==================== AUTO POWER ====================
+    // 1 = on, 2 = off. The ids depend on the car's bus, so there is no literal to fall back to.
+    public static final int SETTING_AUTO_POWER_ON =
+            resolveOrFallback("Setting.SET_SMART_ELECTRIC_SWITCH_STATUS", UNRESOLVED_ID);
+    public static final int SETTING_AUTO_POWER_ON_SET =
+            resolveOrFallback("Setting.SET_SMART_ELECTRICITY_SET", UNRESOLVED_ID);
+    public static final int CHARGING_AUTO_POWER_OFF =
+            resolveOrFallback("Charging.CHARGING_SMART_POWER_DOWN_STATUS", UNRESOLVED_ID);
+    public static final int CHARGING_AUTO_POWER_OFF_SET =
+            resolveOrFallback("Charging.CHARGING_SMART_POWER_DOWN_STATUS_SET", UNRESOLVED_ID);
+
     // ==================== PM25 ====================
     public static final int PM25_ANION_STATE = resolveOrFallback("Pm25.ANION_STATE", 1033895958);
     public static final int PM25_ANION_STATE_SET = resolveOrFallback("Pm25.ANION_STATE_SET", 1337982994);
@@ -451,6 +491,19 @@ public final class BydFeatureIds {
     // (0x1DE0001B) and DEFROST_FRONT_SET (0x1DE00022).
     public static final int AC_WIND_LEVEL_SET = resolveAnyOrFallback(0x1DE0000C,
             "Ac.AC_WIND_LEVEL_SET", "Ac.WIND_LEVEL_SET");
+
+    // ── Rear HVAC writes (M6/eMax 7, DiLink 3.0) ──
+    // The SET slots read 0 on firmware that doesn't publish them, so a plain
+    // resolveAnyOrFallback would accept 0 as "resolved" and send id 0. Skip 0
+    // and fall back to the 0x4FC000xx write ids instead.
+    // Values: wind 1-4 (1-7 on a seven-level fan); power 1 = on, 0 = off, as BYD's
+    // SDK starts and stops it; lock 1 = locked, 0 = free. See RearAc.
+    public static final int AC_REAR_WIND_LEVEL_SET = resolveNonZeroOrFallback(0x4FC00008,
+            "Ac.AC_REAR_WIND_LEVEL_SET");
+    public static final int AC_REAR_POWER_STATE_SET = resolveNonZeroOrFallback(0x4FC0000C,
+            "Ac.AC_REAR_POWER_STATE_SET");
+    public static final int AC_REAR_LOCK_STATE_SET = resolveNonZeroOrFallback(0x4FC0001E,
+            "Ac.AC_REAR_LOCK_STATE_SET");
 
     /**
      * Legacy single-id auto-mode axis. There is no safe literal fallback: DiLink 3.0 does not
@@ -637,6 +690,19 @@ public final class BydFeatureIds {
     }
 
     /**
+     * Like {@link #resolveAnyOrFallback} but also skips a resolved 0. Some AC SET
+     * slots exist as fields yet read 0 on firmware that doesn't publish them;
+     * 0 is never a sendable feature id, so fall back instead of sending id 0.
+     */
+    private static int resolveNonZeroOrFallback(int fallback, String... fieldNames) {
+        for (String fieldName : fieldNames) {
+            int resolved = resolveOrFallback(fieldName, UNRESOLVED_ID);
+            if (resolved != UNRESOLVED_ID && resolved != 0) return resolved;
+        }
+        return fallback;
+    }
+
+    /**
      * Try to resolve a feature ID from the real BYDAutoFeatureIds class on the device.
      * Falls back to the numeric literal if the field doesn't exist.
      */
@@ -656,6 +722,18 @@ public final class BydFeatureIds {
             }
         } catch (Exception ignored) {}
         return fallback;
+    }
+
+    /** Startup writes must match an exported SDK field, never just a fallback literal. */
+    public static boolean declares(String field, int id) {
+        if (id <= 0) return false;
+        int split = field.indexOf('.');
+        try {
+            Class<?> table = Class.forName("android.hardware.bydauto.BYDAutoFeatureIds$" + field.substring(0, split));
+            return table.getField(field.substring(split + 1)).getInt(null) == id;
+        } catch (ReflectiveOperationException | LinkageError | SecurityException absent) {
+            return false;
+        }
     }
 
     private BydFeatureIds() {}

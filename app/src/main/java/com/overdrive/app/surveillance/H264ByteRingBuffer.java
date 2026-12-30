@@ -456,8 +456,11 @@ public class H264ByteRingBuffer {
      */
     public synchronized void clear() {
         seq.lazySet(seq.get() + 1);  // odd
-        headerHead = headerTail = 0;
-        bytesHead = bytesTail = 0;
+        headerHead = headerTail;
+        // Never reuse a pin offset across resets. Even an exhausted cursor
+        // can still hold the old bytesTail until its writer closes it.
+        bytesTail++;
+        bytesHead = bytesTail;
         keyframeCount = 0;
         pinOffset.set(NO_PIN);
         awaitRecoveryKeyframe = false;

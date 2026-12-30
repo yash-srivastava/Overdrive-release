@@ -965,9 +965,9 @@
     <!-- First-launch welcome — only shown on the very first dashboard visit. -->
     <string name="dashboard_insight_welcome">مرحبا بك - تجاوز السباق الآن هو زوج عينيك الثاني.</string>
     <!-- Parking delta. %1$s = absolute SOC delta string ("8%"); %2$s = absolute kWh string ("4 kWh"). -->
-    <string name="dashboard_insight_parked_charged_kwh">التقط %1$s (&lt;unk&gt;%2$s) أثناء وقوفها</string>
+    <string name="dashboard_insight_parked_charged_kwh">شُحنت %1$s (≈%2$s) أثناء وقوفها</string>
     <string name="dashboard_insight_parked_charged">التقط %1$s أثناء وقوفه</string>
-    <string name="dashboard_insight_parked_drained_kwh">استخدم %1$s (&lt;unk&gt;%2$s) منذ وقوفك</string>
+    <string name="dashboard_insight_parked_drained_kwh">استُهلك %1$s (≈%2$s) منذ وقوفك</string>
     <string name="dashboard_insight_parked_drained">استخدم %1$s منذ وقوفك</string>
     <!-- Most recent surveillance clip. %1$s = relative time, e.g. "2 hr. ago" / "yesterday". -->
     <string name="dashboard_insight_last_alert">تنبيه آخر مراقبة: %1$s</string>

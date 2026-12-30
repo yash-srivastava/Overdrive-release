@@ -288,6 +288,7 @@ public class AuthManager {
         cachedOwnMtime = new File(DAEMON_SECRET_FILE).lastModified();
         stateVersion++;
         syncConfig(state);
+        noteSecret(state.deviceSecret);
         log("Auth initialized. Device: " + state.deviceId);
         return state;
     }
@@ -392,6 +393,7 @@ public class AuthManager {
                             || !equalsSafe(cachedState.deviceId, fresh.deviceId)) stateVersion++;
                     cachedState = fresh;
                     cachedOwnMtime = new File(DAEMON_SECRET_FILE).lastModified();
+                    noteSecret(fresh.deviceSecret);
                     return fresh;
                 }
                 AuthState made = initializeDaemon();
@@ -492,6 +494,7 @@ public class AuthManager {
                 cachedState = fresh;
                 cachedOwnMtime = new File(DAEMON_SECRET_FILE).lastModified();
                 stateVersion++;
+                noteSecret(fresh.deviceSecret);
                 // the app takes it from the response; the config carries it until the app says so
                 syncConfig(fresh);
                 log("Token regenerated for device: " + fresh.deviceId);
@@ -530,6 +533,7 @@ public class AuthManager {
         cachedState = state;
         cachedConfigMtime = UnifiedConfigManager.getLastModified();
         stateVersion++;
+        noteSecret(candidate);
 
         // Never log the token itself — the caller (DashboardFragment) already shows the
         // new value to the user, and this line used to put a working credential in the
@@ -573,6 +577,7 @@ public class AuthManager {
         if (ownFileUnavailable) {
             if (!writeToConfig(s)) return false;
             invalidateCache();
+            noteSecret(secret);
             return true;
         }
         if (!writeOwn(s)) return false;
@@ -580,6 +585,7 @@ public class AuthManager {
         cachedOwnMtime = new File(DAEMON_SECRET_FILE).lastModified();
         stateVersion++;
         syncConfig(s);
+        noteSecret(secret);
         return true;
     }
 
@@ -691,16 +697,91 @@ public class AuthManager {
             }
         }
         AuthState offered = loadFromConfig();
-        if (offered != null && (mine == null || !offered.deviceSecret.equals(mine.deviceSecret))
-                && !offered.deviceSecret.equals(refusedHandoff)) {
+        int action = offerAction(mine == null ? null : mine.deviceSecret,
+                offered == null ? null : offered.deviceSecret, refusedHandoff);
+        if (action == OFFER_CHECK) {
             checkHandoff(offered);
             if (mine == null) return publishApp(offered, false);
+        } else if (action == OFFER_CONFIRM && reconfirmDue(System.nanoTime())) {
+            // The shared config still carries the secret the app holds: the daemon never took the handoff (its POST
+            // after a regenerate was lost, say), and would keep the access code there. Asked again now and then.
+            confirmHandoff(mine);
         }
         if (mine == null) {
             recoverFromDaemon(0);
             return null;
         }
         return publishApp(mine, true);
+    }
+
+    // What the app does about the shared config's secret: nothing; ask the daemon whether to take another secret;
+    // or ask again that the config stop carrying the one the app holds.
+    static final int OFFER_NONE = 0;
+    static final int OFFER_CHECK = 1;
+    static final int OFFER_CONFIRM = 2;
+    /** The handoff of the secret the app holds is asked again at most this often. */
+    static final long HANDOFF_RECONFIRM_NANOS = 5L * 60L * 1_000_000_000L;
+    private static final java.util.concurrent.atomic.AtomicLong handoffReconfirmedAt =
+            new java.util.concurrent.atomic.AtomicLong(Long.MIN_VALUE);
+    /** Moves on when a regenerate writes its new secret (under APP_COPY_LOCK): older answers queued are dropped. */
+    private static final java.util.concurrent.atomic.AtomicLong regenerations =
+            new java.util.concurrent.atomic.AtomicLong();
+    /** The app's own copy is written under it, so an older answer can't land after a regenerate's new secret. */
+    private static final Object APP_COPY_LOCK = new Object();
+
+    /** A write queued at {@code queuedAt} may land: no regenerate wrote its secret since. Under APP_COPY_LOCK. */
+    static boolean noRegenerateSince(long queuedAt) {
+        return mayLand(queuedAt, regenerations.get());
+    }
+
+    // No regenerate's write since it was queued. (A regenerate that fails writes nothing, so it drops nothing.)
+    static boolean mayLand(long queuedAt, long now) {
+        return now == queuedAt;
+    }
+
+    static int offerAction(String mine, String offered, String refused) {
+        if (offered == null || offered.isEmpty() || offered.equals(refused)) return OFFER_NONE;
+        return mine == null || !offered.equals(mine) ? OFFER_CHECK : OFFER_CONFIRM;
+    }
+
+    /** True (and recorded) when the confirm wasn't asked in the last 5 minutes ({@code nowNanos}: monotonic). */
+    static boolean reconfirmDue(long nowNanos) {
+        long last = handoffReconfirmedAt.get();
+        if (last != Long.MIN_VALUE && nowNanos - last < HANDOFF_RECONFIRM_NANOS) return false;
+        return handoffReconfirmedAt.compareAndSet(last, nowNanos);
+    }
+
+    /** No re-confirmation for the next 5 minutes (a regenerate is starting: it posts its own handoff). */
+    static void holdReconfirm(long nowNanos) {
+        handoffReconfirmedAt.set(nowNanos);
+    }
+
+    // Asks, off the caller's thread, that the shared config stop carrying the secret the app holds: signed with the
+    // app's own copy, and nothing is taken from the answer (only the daemon acts on it). A refusal means the app's
+    // copy is the stale side, so it is recovered from the daemon's own file.
+    private static void confirmHandoff(AuthState mine) {
+        if (mine == null || !handoffChecking.compareAndSet(false, true)) return;
+        AuthState s = mine.copy();
+        try {
+            AUX.execute(() -> {
+                try {
+                    int code = postLocal("/api/auth/handoff", jwtFor(s), null);
+                    if (code == 401 || code == 403) {
+                        log("Auth: the daemon refused the app's own secret (" + code + "); recovering it");
+                        recoverFromDaemon(0);
+                    }
+                    // 200: the daemon took the handoff and stops carrying it; anything else is asked again later
+                } finally {
+                    handoffChecking.set(false);
+                }
+            });
+        } catch (Throwable t) {
+            handoffChecking.set(false);
+        }
+    }
+
+    static void resetReconfirmForTest() {
+        handoffReconfirmedAt.set(Long.MIN_VALUE);
     }
 
     private static AuthState publishApp(AuthState s, boolean fromOwnCopy) {
@@ -722,12 +803,20 @@ public class AuthManager {
         checkedHandoff = offered.deviceSecret;
         handoffCheckAt = now;
         AuthState s = offered.copy();
+        long queuedAt = regenerations.get();
         AUX.execute(() -> {
             try {
                 int code = postLocal("/api/auth/handoff", jwtFor(s), null);
                 if (code == 200) {
-                    if (writeAppCopy(s)) log("Auth: took the handed-off secret into the app's own copy");
-                    publishApp(s, true);
+                    synchronized (APP_COPY_LOCK) {
+                        // A regenerate since: its new secret is the app's now, not this older one.
+                        if (!noRegenerateSince(queuedAt)) {
+                            log("Auth: a handoff answer arrived after a regenerate; not taken");
+                            return;
+                        }
+                        if (writeAppCopy(s)) log("Auth: took the handed-off secret into the app's own copy");
+                        publishApp(s, true);
+                    }
                 } else if (code == 401 || code == 403) {
                     // (not the daemon's: stale, or planted by another app)
                     refusedHandoff = s.deviceSecret;
@@ -755,9 +844,10 @@ public class AuthManager {
             if (recovering.compareAndSet(null, mine)) {
                 recoverAt = now;
                 done = mine;
+                long queuedAt = regenerations.get();
                 AUX.execute(() -> {
                     try {
-                        takeDaemonSecret();
+                        takeDaemonSecret(queuedAt);
                     } catch (Throwable t) {
                         log("Auth: reading the daemon's secret failed: " + t.getClass().getSimpleName());
                     } finally {
@@ -778,7 +868,7 @@ public class AuthManager {
         }
     }
 
-    private static void takeDaemonSecret() throws Exception {
+    private static void takeDaemonSecret(long queuedAt) throws Exception {
         DaemonSecretReader reader = daemonSecretReader;
         if (reader == null) return;
         String raw = reader.read(com.overdrive.app.util.ScratchRoot.path(DAEMON_SECRET_NAME));
@@ -794,9 +884,16 @@ public class AuthManager {
             log("Auth: the daemon did not accept its own secret file (" + code + ")");
             return;
         }
-        if (writeAppCopy(s)) log("Auth: took the daemon's secret into the app's own copy");
-        else log("Auth: couldn't save the daemon's secret to the app's copy");
-        publishApp(s, true);
+        synchronized (APP_COPY_LOCK) {
+            // A regenerate since: its new secret is the app's now, not this older one.
+            if (!noRegenerateSince(queuedAt)) {
+                log("Auth: the daemon's secret was read before a regenerate; not taken");
+                return;
+            }
+            if (writeAppCopy(s)) log("Auth: took the daemon's secret into the app's own copy");
+            else log("Auth: couldn't save the daemon's secret to the app's copy");
+            publishApp(s, true);
+        }
     }
 
     // True when the last app-side regenerate was done by the daemon itself, which ends every session at once.
@@ -809,6 +906,8 @@ public class AuthManager {
     // The daemon makes a new secret (it keeps the secret); this call is a session signed with the current one.
     private static String regenerateApp() {
         regeneratedInDaemon = false;
+        // (a re-confirmation of the old secret queued now would race the new one)
+        holdReconfirm(System.nanoTime());
         AuthState cur = getStateApp();
         if (cur == null) return null;
         org.json.JSONObject[] body = new org.json.JSONObject[1];
@@ -821,10 +920,14 @@ public class AuthManager {
         s.deviceId = body[0].optString("deviceId", cur.deviceId);
         s.deviceSecret = secret;
         s.lastAccess = cur.lastAccess;
-        if (!writeAppCopy(s)) log("Auth: couldn't save the new secret to the app's copy");
-        publishApp(s, true);
-        // it holds it now: the daemon stops handing it off
-        postLocal("/api/auth/handoff", jwtFor(s), null);
+        synchronized (APP_COPY_LOCK) {
+            // An older answer still to land is dropped from now on; one that landed before is overwritten here.
+            regenerations.incrementAndGet();
+            if (!writeAppCopy(s)) log("Auth: couldn't save the new secret to the app's copy");
+            publishApp(s, true);
+        }
+        // it holds it now: the daemon stops handing it off (not taken: the re-confirmation asks again soon)
+        if (postLocal("/api/auth/handoff", jwtFor(s), null) != 200) handoffReconfirmedAt.set(Long.MIN_VALUE);
         regeneratedInDaemon = true;
         return s.getDeviceToken();
     }
@@ -993,18 +1096,133 @@ public class AuthManager {
         if (filename == null || token == null || token.isEmpty()) return false;
         AuthState state = getState();
         if (state == null) return false;
+        return thumbTokenSignedWith(state.deviceSecret, filename, token);
+    }
+
+    /**
+     * As {@link #validateThumbToken} for {@code subject}, but checked only against this side's own copy of the
+     * secret: the app's private file (filesDir/auth_secret.json) or, daemon side, the daemon's 0600 file. Never the
+     * shared config's copy, which any app on the head unit can write. False (logged once) while there is none.
+     */
+    public static boolean validateThumbTokenOwnSecret(String subject, String token) {
+        if (subject == null || token == null || token.isEmpty()) return false;
+        File own;
+        try {
+            own = daemonSide() ? (ownFileUnavailable ? null : new File(DAEMON_SECRET_FILE)) : appSecretFile;
+        } catch (Throwable t) {
+            own = null;
+        }
+        return validateThumbTokenWith(own, subject, token);
+    }
+
+    /**
+     * Makes sure this side holds its own copy of the current secret, for checks that trust only that copy
+     * ({@link #validateThumbTokenOwnSecret}). Daemon side: whether its own 0600 file exists. App side: when its
+     * private copy is missing, or the shared config offers another secret, starts the same handoff check or recovery
+     * that {@link #getState} starts (they run off the caller's thread) and waits up to {@code timeoutMs} for a
+     * current copy; never waits on the main thread. Whether a current own copy exists.
+     *
+     * <p>A daemon without its own file refuses the handoff (the shared config keeps the secret, as in older
+     * versions), so the app gets no own copy and those checks stay refused until a normal boot completes the handoff:
+     * rare, and it fails closed.
+     */
+    public static boolean ensureOwnSecretCopy(long timeoutMs) {
+        try {
+            if (daemonSide()) return !ownFileUnavailable && new File(DAEMON_SECRET_FILE).isFile();
+            // A monotonic clock: a wall-clock step can't stretch or cut the wait.
+            long deadline = System.nanoTime() / 1_000_000L + Math.max(0L, timeoutMs);
+            android.os.Looper main = android.os.Looper.getMainLooper();
+            boolean mayWait = main == null || main != android.os.Looper.myLooper();
+            while (!appOwnCopyCurrent()) {
+                getStateApp();
+                long left = deadline - System.nanoTime() / 1_000_000L;
+                if (!mayWait || left <= 0L) return appOwnCopyCurrent();
+                if (recovering.get() != null) {
+                    recoverFromDaemon(Math.min(left, 250L));
+                } else {
+                    Thread.sleep(Math.min(left, 100L));
+                }
+            }
+            return true;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        } catch (Throwable t) {
+            log("Own copy of the secret not checked: " + t.getClass().getSimpleName());
+            return false;
+        }
+    }
+
+    // The app's private copy, with no other secret on offer in the shared config that the daemon hasn't refused.
+    private static boolean appOwnCopyCurrent() {
+        AuthState mine = readStateFile(appSecretFile);
+        if (mine == null) return false;
+        AuthState offered = loadFromConfig();
+        return offered == null || offered.deviceSecret.equals(mine.deviceSecret)
+                || offered.deviceSecret.equals(refusedHandoff);
+    }
+
+    // The own copy last read, kept until that file changes.
+    private static volatile OwnCopy ownCopy = null;
+    private static volatile boolean noOwnCopyLogged = false;
+
+    private static final class OwnCopy {
+        final String key;
+        final String secret;
+
+        OwnCopy(String key, String secret) {
+            this.key = key;
+            this.secret = secret;
+        }
+    }
+
+    /** {@link #validateThumbTokenOwnSecret} against the copy in {@code own}; null or unreadable refuses. */
+    static boolean validateThumbTokenWith(File own, String subject, String token) {
+        if (subject == null || token == null || token.isEmpty()) return false;
+        String secret = ownSecret(own);
+        if (secret == null) {
+            if (!noOwnCopyLogged) {
+                noOwnCopyLogged = true;
+                try {
+                    log("No own copy of the device secret: a thumb token checked against it is refused");
+                } catch (Throwable ignored) {
+                }
+            }
+            return false;
+        }
+        noOwnCopyLogged = false;
+        return thumbTokenSignedWith(secret, subject, token);
+    }
+
+    /** The secret in an own-copy file, read again only when it changes; null when missing or unreadable. */
+    static String ownSecret(File own) {
+        if (own == null) return null;
+        long mtime = own.lastModified();
+        if (mtime == 0L) return null;
+        String key = own.getPath() + "@" + mtime + "/" + own.length();
+        OwnCopy cached = ownCopy;
+        if (cached != null && cached.key.equals(key)) return cached.secret;
+        AuthState s = readStateFile(own);
+        String secret = s == null ? null : s.deviceSecret;
+        // (a failed read isn't remembered: the next check reads the file again)
+        if (secret != null) ownCopy = new OwnCopy(key, secret);
+        return secret;
+    }
+
+    // A thumb token: signed with secret, typ THM, sub subject, not expired.
+    private static boolean thumbTokenSignedWith(String secret, String subject, String token) {
         String[] parts = token.split("\\.");
         if (parts.length != 3) return false;
         try {
             String content = parts[0] + "." + parts[1];
-            String expectedSig = hmacSha256(content, state.deviceSecret);
+            String expectedSig = hmacSha256(content, secret);
             if (!constantTimeEquals(expectedSig, parts[2])) return false;
             String headerJson = new String(base64UrlDecode(parts[0]), StandardCharsets.UTF_8);
             JSONObject header = new JSONObject(headerJson);
             if (!"THM".equals(header.optString("typ"))) return false;
             String payloadJson = new String(base64UrlDecode(parts[1]), StandardCharsets.UTF_8);
             JSONObject payload = new JSONObject(payloadJson);
-            if (!filename.equals(payload.optString("sub"))) return false;
+            if (!subject.equals(payload.optString("sub"))) return false;
             long exp = payload.optLong("exp", 0);
             return System.currentTimeMillis() / 1000 <= exp;
         } catch (Exception e) {
@@ -1141,6 +1359,41 @@ public class AuthManager {
         AuthState state = getState();
         return state == null ? new org.json.JSONArray()
                 : ShortcutTokens.list(state.deviceSecret, System.currentTimeMillis() / 1000);
+    }
+
+    /**
+     * A short tag of the current device secret, never the secret (null when there is none). A store records it
+     * with a credential so a new access code ends that credential too (agent tokens).
+     */
+    public static String deviceSecretTag() {
+        AuthState state = getState();
+        if (state == null || state.deviceSecret == null || state.deviceSecret.isEmpty()) return null;
+        String tag = ShortcutTokens.keyTag(state.deviceSecret);
+        return tag.isEmpty() ? null : tag;
+    }
+
+    // The secret tag the token stores were last cut to (daemon side).
+    private static volatile String tokensCutFor = null;
+
+    /**
+     * Daemon side: {@code secret} is now the device secret. Shortcut and agent tokens made with any other one are
+     * deleted at once, so an older secret coming back (a restored backup) can't revive them. Once per secret.
+     */
+    private static void noteSecret(String secret) {
+        try {
+            if (secret == null || secret.isEmpty() || !daemonSide()) return;
+            String tag = ShortcutTokens.keyTag(secret);
+            if (tag.isEmpty() || tag.equals(tokensCutFor)) return;
+            tokensCutFor = tag;
+            try {
+                ShortcutTokens.dropOtherSecrets(secret);
+            } catch (Throwable t) {
+                log("Shortcut tokens of an older secret not dropped: " + t.getClass().getSimpleName());
+            }
+            com.overdrive.app.mcp.McpStore.purgeStaleKeyTags(tag);
+        } catch (Throwable t) {
+            log("Agent tokens of an older secret not dropped: " + t.getClass().getSimpleName());
+        }
     }
 
     /** The sign-in id of a valid token, or null (untracked token, or not valid). */

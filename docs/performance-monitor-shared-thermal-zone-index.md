@@ -1,27 +1,30 @@
-# Share thermal-zone discovery between CPU and GPU metrics
+# Share thermal-zone discovery across hardware temperature metrics
 
-The performance sampler resolves CPU and GPU temperature sources independently.
-Both lookups previously opened and parsed the same numbered
-`/sys/class/thermal/thermal_zoneN/type` files on their first sample, even
-though the thermal-zone topology is stable for the daemon lifetime.
+The performance sampler resolves CPU, GPU and RAM temperature sources
+independently. Their lookups use the same numbered
+`/sys/class/thermal/thermal_zoneN/type` files, and the thermal-zone topology is
+stable for the daemon lifetime.
 
-The sampler now builds one small, fixed-size index of zone type strings and
-reuses it for both lookups. Missing or unreadable zone entries are cached too,
-so a sparse sysfs layout does not cause repeated failed opens during discovery.
-CPU/GPU matching order, temperature-file validation, direct-path fallbacks,
-and the existing per-sensor resolved-path caches are unchanged.
+The sampler builds one small index of zone IDs and caches each zone's type
+string, including missing or unreadable entries. CPU and GPU keep their
+existing matching rules, temperature-file validation and direct-path
+fallbacks. RAM temperature uses zones labelled with `ddr`, `dram`, `memory` or
+a `mem` prefix, validates the reading, and caches the selected `/temp` file.
+If firmware does not expose a matching RAM sensor, the dashboard reports the
+reading as unavailable rather than showing a fabricated value.
 
-This removes the second pass of up to 30 type-file reads during initial metric
-discovery. It does not change the two-second sampling cadence or claim a
-measured steady-state frame-time improvement.
+The additional RAM lookup reuses the existing zone index and type cache; it
+does not reopen the zone type files or change the two-second sampling cadence.
+No measured steady-state frame-time improvement is claimed.
 
 ## Static review
 
-- Both temperature resolvers consume the same cached type index.
+- CPU, GPU and RAM temperature resolvers consume the same cached type index.
 - The index is initialized lazily and then reused by the single-threaded
   performance sampler.
 - A missing type file remains a null entry and is not retried.
-- Runtime temperature values continue to be read live from the selected
+- Runtime temperature values continue to be read live from each selected
   `/temp` file.
+- RAM temperature remains unavailable on firmware without a DDR/DRAM sensor.
 
 No build, project tests, benchmark, or on-device verification was run.

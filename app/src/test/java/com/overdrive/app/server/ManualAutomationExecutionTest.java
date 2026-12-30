@@ -4,6 +4,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import com.overdrive.app.automation.ActionGroups;
 import com.overdrive.app.automation.Automation;
 import com.overdrive.app.automation.Automations;
 import com.overdrive.app.automation.action.SetVariableAction;
@@ -16,6 +17,7 @@ import java.util.UUID;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.After;
+import org.junit.Assume;
 import org.junit.BeforeClass;
 import org.junit.Test;
 
@@ -40,10 +42,12 @@ public class ManualAutomationExecutionTest {
     private final String triggerVariable = "manual_trigger_" + suffix;
     private final String outputVariable = "manual_out_" + suffix;
     private boolean registered;
+    private String groupId;
 
     @After
     public void cleanup() {
         if (registered) Automations.deleteAutomation(automationId);
+        if (groupId != null) ActionGroups.delete(groupId);
     }
 
     @Test
@@ -98,6 +102,46 @@ public class ManualAutomationExecutionTest {
         Automations.update(
                 SetVariableAction.variableEvent(triggerVariable), "automatic-" + suffix);
         assertEquals("fired", awaitOutput("fired", 5000));
+    }
+
+    @Test
+    public void groupRunFromTheApiKeepsItsVariablesWithNoAutomationEnabled() throws Exception {
+        Assume.assumeTrue("needs every automation to be off", Automations.isDisabled());
+        saveGroup();
+
+        forceOutput("reset");
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        assertTrue(AutomationApiHandler.handle(
+                "POST", "/api/action-groups/" + groupId + "/run", "", out));
+        assertTrue(new String(out.toByteArray(), StandardCharsets.UTF_8)
+                .contains("\"success\":true"));
+        assertEquals("fired", awaitOutput("fired", 5000));
+    }
+
+    @Test
+    public void groupRunFromAKeyKeepsItsVariablesWithNoAutomationEnabled() throws Exception {
+        Assume.assumeTrue("needs every automation to be off", Automations.isDisabled());
+        saveGroup();
+
+        forceOutput("reset");
+        JSONObject keyResult = KeymapApiHandler.runBoundAction(new JSONObject()
+                .put("kind", "actionGroup")
+                .put("id", groupId));
+        assertTrue(keyResult.optBoolean("success", false));
+        assertEquals("fired", awaitOutput("fired", 5000));
+    }
+
+    private void saveGroup() throws Exception {
+        groupId = "manual-group-" + suffix;
+        String saved = ActionGroups.save(groupId, new JSONObject()
+                .put("name", "manual group test")
+                .put("actions", new JSONArray()
+                        .put(new JSONObject()
+                                .put("type", "setVariable")
+                                .put("variables", new JSONObject()
+                                        .put("name", outputVariable)
+                                        .put("value", "fired")))));
+        assertEquals(groupId, saved);
     }
 
     private JSONObject manualAutomationJson() throws Exception {

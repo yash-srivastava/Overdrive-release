@@ -1,0 +1,67 @@
+{
+  "call": {
+    "id": "chatcmpl-call",
+    "object": "chat.completion",
+    "choices": [
+      {"index": 0, "finish_reason": "tool_calls",
+        "message": {"role": "assistant", "content": null,
+          "tool_calls": [
+            {"id": "call_9", "type": "function",
+              "function": {"name": "get_overdrive_context",
+                "arguments": "{\"mode\":\"current_vehicle\",\"query\":\"battery\"}"}}
+          ]}}
+    ],
+    "usage": {"prompt_tokens": 900, "completion_tokens": 30, "total_tokens": 930}
+  },
+  "answer": {
+    "id": "chatcmpl-answer",
+    "object": "chat.completion",
+    "choices": [
+      {"index": 0, "finish_reason": "stop",
+        "message": {"role": "assistant", "content": "Your battery is at 81%."}}
+    ],
+    "usage": {"prompt_tokens": 1500, "completion_tokens": 12, "total_tokens": 1512}
+  },
+  "callStream": [
+    {"id": "chatcmpl-call", "object": "chat.completion.chunk",
+      "choices": [{"index": 0, "finish_reason": null, "delta": {"role": "assistant", "content": null,
+        "tool_calls": [{"index": 0, "id": "call_9", "type": "function",
+          "function": {"name": "get_overdrive_context", "arguments": ""}}]}}]},
+    {"id": "chatcmpl-call", "object": "chat.completion.chunk",
+      "choices": [{"index": 0, "finish_reason": null, "delta": {"content": null,
+        "tool_calls": [{"index": 0, "function": {"arguments": "{\"mode\":\"curr"}}]}}]},
+    {"id": "chatcmpl-call", "object": "chat.completion.chunk",
+      "choices": [{"index": 0, "finish_reason": null, "delta": {
+        "tool_calls": [{"index": 0, "function": {"arguments": "ent_vehicle\",\"query\":"}}]}}]},
+    {"id": "chatcmpl-call", "object": "chat.completion.chunk",
+      "choices": [{"index": 0, "finish_reason": null, "delta": {
+        "tool_calls": [{"index": 0, "function": {"arguments": "\"battery\"}"}}]}}]},
+    {"id": "chatcmpl-call", "object": "chat.completion.chunk",
+      "choices": [{"index": 0, "finish_reason": "tool_calls", "delta": {}}]},
+    {"id": "chatcmpl-call", "object": "chat.completion.chunk", "choices": [],
+      "usage": {"prompt_tokens": 900, "completion_tokens": 30, "total_tokens": 930}},
+    "[DONE]"
+  ],
+  "callStreamWithoutIndex": [
+    {"id": "chatcmpl-call", "choices": [{"index": 0, "delta": {"role": "assistant",
+      "tool_calls": [{"id": "call_9", "type": "function",
+        "function": {"name": "get_overdrive_context", "arguments": "{\"mode\":"}}]}}]},
+    {"id": "chatcmpl-call", "choices": [{"index": 0, "delta": {
+      "tool_calls": [{"function": {"arguments": "\"current_vehicle\",\"query\":\"battery\"}"}}]}}]},
+    {"id": "chatcmpl-call", "choices": [{"index": 0, "finish_reason": "tool_calls", "delta": {}}]},
+    "[DONE]"
+  ],
+  "answerStream": [
+    {"id": "chatcmpl-answer", "object": "chat.completion.chunk",
+      "choices": [{"index": 0, "finish_reason": null, "delta": {"role": "assistant", "content": ""}}]},
+    {"id": "chatcmpl-answer", "object": "chat.completion.chunk",
+      "choices": [{"index": 0, "finish_reason": null, "delta": {"content": "Your battery "}}]},
+    {"id": "chatcmpl-answer", "object": "chat.completion.chunk",
+      "choices": [{"index": 0, "finish_reason": null, "delta": {"content": "is at 81%."}}]},
+    {"id": "chatcmpl-answer", "object": "chat.completion.chunk",
+      "choices": [{"index": 0, "finish_reason": "stop", "delta": {}}]},
+    {"id": "chatcmpl-answer", "object": "chat.completion.chunk", "choices": [],
+      "usage": {"prompt_tokens": 1500, "completion_tokens": 12, "total_tokens": 1512}},
+    "[DONE]"
+  ]
+}

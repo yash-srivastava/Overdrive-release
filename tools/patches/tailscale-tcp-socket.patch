@@ -1,3 +1,172 @@
+diff --git a/feature/acme/certstore.go b/feature/acme/certstore.go
+index 0c77fba..bab6c53 100644
+--- a/feature/acme/certstore.go
++++ b/feature/acme/certstore.go
+@@ -5,6 +5,7 @@
+ 
+ import (
+ 	"bytes"
++	"context"
+ 	"crypto"
+ 	"crypto/ecdsa"
+ 	"crypto/elliptic"
+@@ -17,6 +18,8 @@
+ 	"errors"
+ 	"fmt"
+ 	"io"
++	"net"
++	"net/http"
+ 	"os"
+ 	"path/filepath"
+ 	"runtime"
+@@ -406,9 +409,64 @@ func (e *extension) acmeClient(cs certStore) (*xacme.Client, error) {
+ 		Key:          key,
+ 		UserAgent:    "tailscaled/" + version.Long(),
+ 		DirectoryURL: envknob.String("TS_DEBUG_ACME_DIRECTORY_URL"),
++		HTTPClient:   acmeHTTPClient(),
+ 	}, nil
+ }
+ 
++// acmeFallbackResolvers are asked when Android's own resolver can't be.
++// Overridable with TS_ACME_DNS (comma-separated host:port).
++var acmeFallbackResolvers = []string{"1.1.1.1:53", "8.8.8.8:53"}
++
++var resolvConf = "/etc/resolv.conf"
++
++// acmeHTTPClient returns the HTTP client for ACME, or nil to use the default.
++//
++// Android has no /etc/resolv.conf. With the androiddns feature, Go asks Android's
++// resolver instead, but only where this process may open its socket. OverDrive
++// runs as the shell user on head units whose rules differ, so a name that can't
++// be looked up is asked for again at public resolvers. Without either, no
++// certificate is fetched and `serve --https` publishes a URL whose TLS
++// handshake dies with an internal error.
++func acmeHTTPClient() *http.Client {
++	if _, err := os.Stat(resolvConf); err == nil {
++		return nil // platform resolver is configured; leave it alone
++	}
++	servers := acmeFallbackResolvers
++	if s := envknob.String("TS_ACME_DNS"); s != "" {
++		servers = strings.Split(s, ",")
++	}
++	fallback := &net.Resolver{
++		PreferGo: true,
++		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
++			var d net.Dialer
++			var firstErr error
++			for _, s := range servers {
++				c, err := d.DialContext(ctx, network, strings.TrimSpace(s))
++				if err == nil {
++					return c, nil
++				}
++				if firstErr == nil {
++					firstErr = err
++				}
++			}
++			return nil, firstErr
++		},
++	}
++	return &http.Client{
++		Transport: &http.Transport{
++			Proxy: http.ProxyFromEnvironment,
++			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
++				c, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, network, addr)
++				if dnsErr := (*net.DNSError)(nil); errors.As(err, &dnsErr) {
++					return (&net.Dialer{Timeout: 30 * time.Second, Resolver: fallback}).DialContext(ctx, network, addr)
++				}
++				return c, err
++			},
++			ForceAttemptHTTP2: true,
++		},
++	}
++}
++
+ // validCertPEM checks whether the given certificate is valid for domain
+ // at now. It returns errCertExpired if the leaf is past its NotAfter, or
+ // an error wrapping errCertInvalid if it fails verification for any
+diff --git a/feature/acme/overdrive_test.go b/feature/acme/overdrive_test.go
+new file mode 100644
+index 0000000..19a3252
+--- /dev/null
++++ b/feature/acme/overdrive_test.go
+@@ -0,0 +1,77 @@
++// Copyright (c) Tailscale Inc & contributors
++// SPDX-License-Identifier: BSD-3-Clause
++
++package acme
++
++import (
++	"context"
++	"errors"
++	"io"
++	"net"
++	"net/http"
++	"net/http/httptest"
++	"path/filepath"
++	"strings"
++	"testing"
++
++	"golang.org/x/net/dns/dnsmessage"
++	"tailscale.com/envknob"
++)
++
++// TestACMEHTTPClientFallsBackToPublicResolvers is OverDrive's case: no
++// /etc/resolv.conf, and Android's resolver out of reach.
++func TestACMEHTTPClientFallsBackToPublicResolvers(t *testing.T) {
++	if acmeHTTPClient() != nil {
++		t.Fatal("a configured platform resolver must be left alone")
++	}
++	oldConf, oldDefault := resolvConf, net.DefaultResolver
++	t.Cleanup(func() { resolvConf, net.DefaultResolver = oldConf, oldDefault })
++	resolvConf = filepath.Join(t.TempDir(), "none")
++	net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: func(context.Context, string, string) (net.Conn, error) {
++		return nil, errors.New("no resolver here")
++	}}
++
++	public, err := net.ListenPacket("udp4", "127.0.0.1:0")
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer public.Close()
++	go func() {
++		buf := make([]byte, 1500)
++		for {
++			n, from, err := public.ReadFrom(buf)
++			if err != nil {
++				return
++			}
++			var m dnsmessage.Message
++			if m.Unpack(buf[:n]) != nil || len(m.Questions) != 1 {
++				continue
++			}
++			m.Response = true
++			m.Additionals = nil
++			if q := m.Questions[0]; q.Type == dnsmessage.TypeA {
++				m.Answers = []dnsmessage.Resource{{
++					Header: dnsmessage.ResourceHeader{Name: q.Name, Type: q.Type, Class: q.Class, TTL: 1},
++					Body:   &dnsmessage.AResource{A: [4]byte{127, 0, 0, 1}},
++				}}
++			}
++			if out, err := m.Pack(); err == nil {
++				public.WriteTo(out, from)
++			}
++		}
++	}()
++	envknob.Setenv("TS_ACME_DNS", public.LocalAddr().String())
++	t.Cleanup(func() { envknob.Setenv("TS_ACME_DNS", "") })
++
++	ca := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "directory") }))
++	defer ca.Close()
++	_, port, _ := strings.Cut(strings.TrimPrefix(ca.URL, "http://"), ":")
++	res, err := acmeHTTPClient().Get("http://acme.example:" + port + "/")
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer res.Body.Close()
++	if b, _ := io.ReadAll(res.Body); string(b) != "directory" {
++		t.Errorf("got %q", b)
++	}
++}
 diff --git a/ipn/ipnauth/ipnauth.go b/ipn/ipnauth/ipnauth.go
 index d48ec1f..2c5ec60 100644
 --- a/ipn/ipnauth/ipnauth.go
@@ -68,71 +237,6 @@ index d031d3b..0735201 100644
  	if creds, err := peercred.Get(c); err == nil {
  		ci.creds = creds
  		ci.pid, _ = ci.creds.PID()
-diff --git a/ipn/ipnlocal/cert.go b/ipn/ipnlocal/cert.go
-index efab9db..3562ea0 100644
---- a/ipn/ipnlocal/cert.go
-+++ b/ipn/ipnlocal/cert.go
-@@ -797,9 +797,60 @@ func acmeClient(cs certStore) (*acme.Client, error) {
- 		Key:          key,
- 		UserAgent:    "tailscaled/" + version.Long(),
- 		DirectoryURL: envknob.String("TS_DEBUG_ACME_DIRECTORY_URL"),
-+		HTTPClient:   acmeHTTPClient(),
- 	}, nil
- }
- 
-+// acmeFallbackResolvers are queried only when the platform exposes no resolver
-+// configuration at all. Overridable with TS_ACME_DNS (comma-separated host:port).
-+var acmeFallbackResolvers = []string{"1.1.1.1:53", "8.8.8.8:53"}
-+
-+// acmeHTTPClient returns the HTTP client for ACME, or nil to use the default.
-+//
-+// Android has no /etc/resolv.conf. A cgo-free build therefore has nothing to
-+// configure Go's pure resolver from, and it falls back to 127.0.0.1:53 where
-+// nothing is listening — every lookup fails with "connection refused". Reaching
-+// the control plane still works, because that path has bootstrap DNS with
-+// hardcoded addresses; an arbitrary host like the ACME directory does not. The
-+// visible result is a cert fetch that fails at DNS, so `serve --https` publishes
-+// a URL whose TLS handshake dies with an internal error.
-+//
-+// Only take over when there is genuinely no resolver config: if /etc/resolv.conf
-+// exists, the platform can resolve for itself and nothing here should interfere.
-+func acmeHTTPClient() *http.Client {
-+	if _, err := os.Stat("/etc/resolv.conf"); err == nil {
-+		return nil // platform resolver is configured; leave it alone
-+	}
-+	servers := acmeFallbackResolvers
-+	if s := envknob.String("TS_ACME_DNS"); s != "" {
-+		servers = strings.Split(s, ",")
-+	}
-+	r := &net.Resolver{
-+		PreferGo: true,
-+		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
-+			var d net.Dialer
-+			var firstErr error
-+			for _, s := range servers {
-+				c, err := d.DialContext(ctx, network, strings.TrimSpace(s))
-+				if err == nil {
-+					return c, nil
-+				}
-+				if firstErr == nil {
-+					firstErr = err
-+				}
-+			}
-+			return nil, firstErr
-+		},
-+	}
-+	return &http.Client{
-+		Transport: &http.Transport{
-+			Proxy:             http.ProxyFromEnvironment,
-+			DialContext:       (&net.Dialer{Timeout: 30 * time.Second, Resolver: r}).DialContext,
-+			ForceAttemptHTTP2: true,
-+		},
-+	}
-+}
-+
- // validCertPEM reports whether the given certificate is valid for domain at now.
- //
- // If roots != nil, it is used instead of the system root pool. This is meant
 diff --git a/safesocket/unixsocket.go b/safesocket/unixsocket.go
 index 6fe3883..88acd35 100644
 --- a/safesocket/unixsocket.go
@@ -189,11 +293,12 @@ index 6fe3883..88acd35 100644
  	// is listening on them. (Which is really unfortunate but long-
  	// entrenched semantics.) Try connecting first; if it works, then
 diff --git a/wgengine/netstack/netstack.go b/wgengine/netstack/netstack.go
+index de27614..08f1f9a 100644
 --- a/wgengine/netstack/netstack.go
 +++ b/wgengine/netstack/netstack.go
-@@ -1586,7 +1586,13 @@
- 			dialIP = ipv4Loopback
- 		}
+@@ -1814,7 +1814,13 @@ func (ns *Impl) acceptTCP(r *tcp.ForwarderRequest) {
+ 		r.Complete(true) // sends a RST
+ 		return
  	case isTailscaleIP:
 -		dialIP = ipv4Loopback
 +		// OverDrive (Android, userspace networking): never raw-forward a tailnet
@@ -206,7 +311,7 @@ diff --git a/wgengine/netstack/netstack.go b/wgengine/netstack/netstack.go
  	}
  	dialAddr := netip.AddrPortFrom(dialIP, uint16(reqDetails.LocalPort))
  
-@@ -1924,6 +1930,11 @@
+@@ -2145,6 +2151,11 @@ func (ns *Impl) forwardUDP(client *gonet.UDPConn, clientAddr, dstAddr netip.Addr
  	var backendRemoteAddr *net.UDPAddr
  	isLocal := ns.isLocalIP(dstAddr.Addr())
  	isLoopback := dstAddr.Addr() == ipv4Loopback || dstAddr.Addr() == ipv6Loopback
@@ -218,3 +323,88 @@ diff --git a/wgengine/netstack/netstack.go b/wgengine/netstack/netstack.go
  	if isLocal {
  		backendRemoteAddr = &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: int(port)}
  		backendListenAddr = &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: int(srcPort)}
+diff --git a/wgengine/netstack/netstack_test.go b/wgengine/netstack/netstack_test.go
+index 1a87302..2d57396 100644
+--- a/wgengine/netstack/netstack_test.go
++++ b/wgengine/netstack/netstack_test.go
+@@ -1219,8 +1219,8 @@ func TestHandleLocalPackets(t *testing.T) {
+ // TestAcceptTCPRoutingTailscaleIPRange tests how acceptTCP behaves for TCP SYN
+ // packets destined to IPs in the Tailscale range (100.64.0.0/10).
+ //
+-//   - Packets to the Tailscale IP should be forwarded to loopback if there is
+-//     no configured handler for the port.
++//   - Packets to the Tailscale IP are not forwarded to loopback if there is no
++//     configured handler for the port (OverDrive; upstream forwards them).
+ //   - Packets to the service IP (100.100.100.100) on non-served ports should
+ //     never make it to the local host.
+ //   - Packets to a Tailscale Service VIP on non-served ports should never make
+@@ -1298,7 +1298,7 @@ func TestAcceptTCPLoopbackForwardVsRST(t *testing.T) {
+ 			wantForward: false,
+ 		},
+ 		{
+-			name: "LocalTailscaleIPUnhandledPortForwardsToLoopback",
++			name: "LocalTailscaleIPUnhandledPortIsRST",
+ 			configure: func(impl *Impl) {
+ 				impl.ProcessSubnets = false
+ 				// ProcessLocalIPs=true so an inbound packet to a local Tailscale
+@@ -1309,13 +1309,11 @@ func TestAcceptTCPLoopbackForwardVsRST(t *testing.T) {
+ 				})
+ 			},
+ 			// 9999 has no SSH/webclient/peerapi/serve handler, so
+-			// TCPHandlerForDst returns nil and acceptTCP falls to the
+-			// isTailscaleIP case, which rewrites the dial to 127.0.0.1:9999 and
+-			// calls forwardTCP. This is how local handlers reach the host, and
+-			// the RST guards above must not swallow it.
++			// TCPHandlerForDst returns nil. OverDrive's servers on 127.0.0.1
++			// trust local callers, so a peer must not get there.
+ 			dst:         netip.AddrPortFrom(selfIP, 9999),
+ 			inbound:     true,
+-			wantForward: true,
++			wantForward: false,
+ 		},
+ 	}
+ 
+@@ -1577,6 +1575,43 @@ func TestForwardUDPViaHostScoped(t *testing.T) {
+ 	}
+ }
+ 
++// TestForwardUDPNotToLoopback is OverDrive's rule for UDP: a flow from a peer to
++// this node's own address is dropped, not handed to 127.0.0.1.
++func TestForwardUDPNotToLoopback(t *testing.T) {
++	self := netip.MustParseAddr("100.64.1.2")
++	impl := makeNetstack(t, func(impl *Impl) {
++		impl.atomicIsLocalIPFunc.Store(func(addr netip.Addr) bool { return addr == self })
++	})
++	host, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer host.Close()
++
++	var wq waiter.Queue
++	ep, terr := impl.ipstack.NewEndpoint(udp.ProtocolNumber, ipv4.ProtocolNumber, &wq)
++	if terr != nil {
++		t.Fatalf("NewEndpoint: %v", terr)
++	}
++	port := uint16(host.LocalAddr().(*net.UDPAddr).Port)
++	done := make(chan struct{})
++	go func() {
++		defer close(done)
++		impl.forwardUDP(gonet.NewUDPConn(&wq, ep), netip.MustParseAddrPort("100.101.102.103:1000"), netip.AddrPortFrom(self, port))
++	}()
++	select {
++	case <-done:
++	case <-time.After(5 * time.Second):
++		t.Fatal("the flow is being forwarded to 127.0.0.1")
++	}
++
++	w := tcpip.SliceWriter(make([]byte, 1))
++	_, rerr := ep.Read(&w, tcpip.ReadOptions{})
++	if _, closed := rerr.(*tcpip.ErrClosedForReceive); !closed {
++		t.Errorf("client endpoint Read = %v, want ErrClosedForReceive", rerr)
++	}
++}
++
+ func TestShouldSendToHost(t *testing.T) {
+ 	var (
+ 		selfIP4             = netip.MustParseAddr("100.64.1.2")

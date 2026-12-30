@@ -61,6 +61,24 @@ public class AvcHalWarmup {
         }
     }
 
+    /**
+     * BYD100F parked A/B (#1911, {@link Byd100fParkedAb}): true while parked with the opt-in on,
+     * when OverDrive neither keeps com.byd.avc alive nor launches it as a warm-up. Logs
+     * {@link Byd100fParkedAb#AVC_SKIP_LOG} once per parked cycle. False on other head units.
+     */
+    private static boolean skipForByd100fParkedAb() {
+        boolean skip;
+        try {
+            skip = Byd100fParkedAb.skipsAvcNow();
+        } catch (Throwable t) {
+            skip = false;
+        }
+        if (skip && Byd100fParkedAb.shouldLogAvcSkip()) {
+            logger.info(Byd100fParkedAb.AVC_SKIP_LOG);
+        }
+        return skip;
+    }
+
     /** Time to wait after launching com.byd.avc before opening our camera. */
     private static final long HAL_WARMUP_DELAY_MS = 4000;
 
@@ -291,6 +309,11 @@ public class AvcHalWarmup {
             // probe process presence for diagnostics, but it never launches or
             // restarts AVC on this path.
             logger.info("dilink4: skipping warmupAndWait (oem-parity — oem never launches com.byd.avc explicitly)");
+            return true;
+        }
+        if (skipForByd100fParkedAb()) {
+            // BYD100F parked A/B (#1911): no com.byd.avc warm-up while parked, so OverDrive is
+            // never a second client next to it. Not a cancellation: the camera opens as usual.
             return true;
         }
         if (Byd100fCameraRecovery.isStoodDown()) {
@@ -564,7 +587,7 @@ public class AvcHalWarmup {
             if (keepAliveThread != null) keepAliveThread.interrupt();
             return;
         }
-        if (isDiLink100AvmPath()) {
+        if (isDiLink100AvmPath() || skipForByd100fParkedAb()) {
             keepAliveDesired = false;
             keepAliveGeneration++;
             if (keepAliveThread != null) keepAliveThread.interrupt();
@@ -680,6 +703,8 @@ public class AvcHalWarmup {
                     }
                     // BYD100F (#1911): no relaunch while a dead camera is stood down.
                     if (Byd100fCameraRecovery.isStoodDown()) continue;
+                    // BYD100F parked A/B (#1911): no keep-alive relaunch while parked.
+                    if (skipForByd100fParkedAb()) continue;
                     long nowElapsed =
                             android.os.SystemClock.elapsedRealtime();
                     if (nowElapsed < nextKeepAliveLaunchAllowedElapsedMs) {
@@ -1293,6 +1318,8 @@ public class AvcHalWarmup {
         if (isDiLink100AvmPath()) return false;
         // BYD100F (#1911): no com.byd.avc launch while a dead camera is stood down.
         if (Byd100fCameraRecovery.isStoodDown()) return false;
+        // BYD100F parked A/B (#1911): no AVC keep-alive while parked.
+        if (skipForByd100fParkedAb()) return false;
         synchronized (AVC_PROCESS_LANE) {
         if (isDiLink5Selected()) return false;
         // OEM-PARITY: oem never launches com.byd.avc. On dilink4 we make

@@ -25,11 +25,21 @@ public class MobileDataKeepAliveGateTest {
                 MobileDataKeepAliveGate state = new MobileDataKeepAliveGate(VALUES[d], VALUES[a]);
                 boolean allOn = d == 0 && a == 0;
                 assertEquals(allOn, state.isAllOn());
-                for (long tick = 0; tick <= 90; tick++) {
-                    assertEquals(tick % 30 == 0 || !allOn, state.shouldRunEnable(tick));
+                for (long tick = 0; tick <= 270; tick++) {
+                    assertEquals(tick % WifiKeepAliveGate.BLIND_EVERY_TICKS == 0 || !allOn, state.shouldRunEnable(tick));
                 }
             }
         }
+    }
+
+    @Test
+    public void onlyARecentReadOfOneIsReusedForAMinute() {
+        assertFalse(MobileDataKeepAliveGate.reuseAlwaysOn(0L, 5_000L));
+        assertTrue(MobileDataKeepAliveGate.reuseAlwaysOn(1_000L, 1_000L));
+        assertTrue(MobileDataKeepAliveGate.reuseAlwaysOn(1_000L, 60_999L));
+        assertFalse(MobileDataKeepAliveGate.reuseAlwaysOn(1_000L, 61_000L));
+        // A clock that went backwards reads again.
+        assertFalse(MobileDataKeepAliveGate.reuseAlwaysOn(10_000L, 9_999L));
     }
 
     @Test
@@ -43,11 +53,20 @@ public class MobileDataKeepAliveGateTest {
         String readState = "state = readKeepAliveDataState(transitionGeneration);\n"
                 + "        if (state == null) {\n            return;\n";
         int state = body.indexOf(readState);
-        int gate = body.indexOf("if (state.shouldRunEnable(tick)) {\n"
-                + "            ShellResult result = execShellResult(\n"
-                + "                    CMD_DATA_ENABLE() + \"; \" + CMD_DATA_ALWAYS_ON(),\n"
-                + "                    DEFAULT_SHELL_TIMEOUT_MS,\n"
-                + "                    () -> isKeepAliveCommitCurrent(transitionGeneration));");
+        int gate = body.indexOf("if (state.shouldRunEnable(tick)) {");
+        int owner = body.indexOf("ShellOwnership ownership = () -> isKeepAliveCommitCurrent(transitionGeneration)");
+        int enable = body.indexOf("execShellResult(CMD_DATA_ENABLE(), DEFAULT_SHELL_TIMEOUT_MS, ownership)");
+        int remaining = body.indexOf("long remaining = deadline - android.os.SystemClock.elapsedRealtime();");
+        int alwaysOnWrite = body.indexOf("execShellResult(CMD_DATA_ALWAYS_ON(), remaining, ownership)");
+        assertTrue(gate > state && owner > gate && enable > owner
+                && remaining > enable && alwaysOnWrite > remaining);
+        assertTrue(body.contains("long deadline = android.os.SystemClock.elapsedRealtime() + DEFAULT_SHELL_TIMEOUT_MS;"));
+        assertTrue(body.contains("&& !com.overdrive.app.config.UnifiedConfigManager.isDataKeepAliveSuppressed();"));
+        assertTrue(body.contains("if (!enable.canceled && remaining > 0L && isShellOwnershipCurrent(ownership))"));
+        assertTrue(body.contains("if (!enable.success && !enable.canceled)"));
+        assertTrue(body.contains("if (!alwaysOn.success && !alwaysOn.canceled)"));
+        assertTrue(body.contains("Mobile-data keepalive (svc data enable) failed:"));
+        assertTrue(body.contains("Mobile-data keepalive (mobile_data_always_on) failed:"));
         assertTrue(start > 0 && suppressed > 0 && generation > suppressed && state > generation);
         // Only a canceled read returns after the read; nothing returns past the shell block.
         assertTrue(gate > state && !body.substring(state + readState.length()).contains("return"));
@@ -71,16 +90,25 @@ public class MobileDataKeepAliveGateTest {
         int skip = reader.indexOf("if (enabled != null && enabled.value != null) telephony = "
                 + "enabled.value ? \"1\" : \"0\";\n        } catch (Throwable ignored) {\n"
                 + "        }\n        if (!\"1\".equals(telephony)) {\n");
+        // A read of exactly 1 is reused for a minute; any other result is not kept.
+        int reuse = reader.indexOf("if (MobileDataKeepAliveGate.reuseAlwaysOn(alwaysOnReadOneAtMs, now)) {\n"
+                + "            return new MobileDataKeepAliveGate(telephony, \"1\");\n        }\n");
         int alwaysOn = reader.indexOf("ShellResult alwaysOn = execShellResult(\n"
                 + "                \"cmd settings get global mobile_data_always_on\",\n"
                 + "                DEFAULT_SHELL_TIMEOUT_MS,\n"
                 + "                () -> isKeepAliveCommitCurrent(transitionGeneration));\n"
                 + "        if (alwaysOn.canceled) {\n            return null;\n        }\n"
-                + "        return new MobileDataKeepAliveGate(telephony,\n                alwaysOn"
-                + ".success ? alwaysOn.output.trim() : MobileDataKeepAliveGate.UNREADABLE);");
-        assertTrue(skip > 0 && alwaysOn > skip && reader.contains(
+                + "        MobileDataKeepAliveGate state = new MobileDataKeepAliveGate(telephony,\n"
+                + "                alwaysOn.success ? alwaysOn.output.trim() : MobileDataKeepAliveGate.UNREADABLE);\n"
+                + "        alwaysOnReadOneAtMs = state.isAllOn() ? now : 0L;\n        return state;");
+        assertTrue(skip > 0 && reuse > skip && alwaysOn > reuse && reader.contains(
                 "return new MobileDataKeepAliveGate(telephony, \"not read\");\n        }\n"));
-        assertEquals(3, reader.split("return", -1).length - 1);
+        assertEquals(4, reader.split("return", -1).length - 1);
+        // Forgotten at each session start and after every enable command the daemon runs.
+        assertEquals(3, daemon.split("alwaysOnReadOneAtMs = ", -1).length - 1);
+        assertTrue(daemon.indexOf("alwaysOnReadOneAtMs = 0L;\n            MobileDataKeepAliveGate dataAtStart =") > 0);
+        assertTrue(body.indexOf("alwaysOnReadOneAtMs = 0L;") > enable
+                && body.indexOf("alwaysOnReadOneAtMs = 0L;") < alwaysOnWrite);
         assertEquals(2, reader.split("telephony = ", -1).length - 1);
         for (String banned : new String[] {"IContentProvider", "Class.forName", "dumpsys"}) {
             assertFalse(banned, reader.contains(banned) || body.contains(banned));

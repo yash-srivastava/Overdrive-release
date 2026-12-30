@@ -59,6 +59,87 @@ public class ClusterNavigationParserTest {
         assertEquals(2, frame.canIcon());
         assertEquals(10, frame.maneuverType);
     }
+    @Test public void localizedUnitsMakeAnOtherwiseUnknownNotificationNavigable() {
+        java.util.Map<String, Double> units = new java.util.HashMap<>();
+        units.put("ม", 1.0);
+        units.put("กม", 1000.0);
+        ClusterGuidanceFrame frame = ClusterNavigationParser.parse(
+                "maps", "0 ม.", "มุ่งหน้าทางใต้", "13 นาที · 6.4 กม. · จะมาถึง 23:49 น.",
+                "", "maneuver_turn_normal_right", units);
+        assertNotNull(frame);
+        assertEquals(0, frame.distanceMeters);
+        assertEquals(6400, frame.remainingDistanceMeters);
+        assertEquals(2, frame.canIcon());
+    }
+
+    @Test public void unitWordsAreMatchedLongestFirstAndNeverInsideALetter() {
+        java.util.Map<String, Double> units = new java.util.HashMap<>();
+        units.put("ม", 1.0);
+        units.put("กม", 1000.0);
+        assertEquals(350, ClusterNavigationParser.unitDistance("350 ม.", units));
+        assertEquals(1200, ClusterNavigationParser.unitDistance("1.2 กม.", units));
+        assertEquals(-1, ClusterNavigationParser.unitDistance("มุ่งหน้าทางใต้", units));
+        // A vowel sign isn't a letter, but it does make "ม" part of the next word: a road number is no distance.
+        assertEquals(-1, ClusterNavigationParser.unitDistance("ทางหลวง 35 มุ่งหน้าไป", units));
+    }
+
+    @Test public void aPictureThatContradictsTheTextIsNotShown() {
+        assertEquals(2, ClusterNavigationParser.parse("maps", "300 m", "Turn right onto Left Bank Road", "", "",
+                "maneuver_turn_normal_left", null).canIcon());
+        // A generic "exit" names no side, so the picture decides; so it does for the side of a U-turn.
+        assertEquals(14, ClusterNavigationParser.parse("maps", "300 m", "Take exit 12 toward Airport", "", "",
+                "maneuver_off_ramp_slight_left", null).canIcon());
+        assertEquals(10, ClusterNavigationParser.parse("maps", "300 m", "Make a U-turn at the lights on the left", "", "",
+                "maneuver_u_turn_right", null).canIcon());
+    }
+
+    @Test public void unitWordStrippingKeepsOnlyTheWord() {
+        assertEquals("ม", ClusterNavigationParser.unitWord("0 ม."));
+        assertEquals("km", ClusterNavigationParser.unitWord("12.5 km"));
+        assertEquals("กม", ClusterNavigationParser.unitWord("1 กม."));
+        assertEquals("", ClusterNavigationParser.unitWord(" 12.5 "));
+    }
+
+    @Test public void withoutAnIconOrAUnitTheThaiNotificationStaysUnknown() {
+        java.util.Map<String, Double> units = new java.util.HashMap<>();
+        units.put("ม", 1.0);
+        units.put("กม", 1000.0);
+        assertNull(ClusterNavigationParser.parse("maps", "0 ม.", "มุ่งหน้าทางใต้",
+                "13 นาที · 6.4 กม. · จะมาถึง 23:49 น.", "", "", units));
+    }
+
+    @Test public void everyMapsVariantIsRecognisedAndLookalikesAreNot() {
+        assertEquals("maps", ClusterNavigationNotificationService.Companion.guidanceSource(
+                "com.google.android.apps.maps"));
+        assertEquals("maps", ClusterNavigationNotificationService.Companion.guidanceSource(
+                "com.google.android.apps.maps.automotive"));
+        assertEquals("maps", ClusterNavigationNotificationService.Companion.guidanceSource(
+                "app.example.android.apps.maps"));
+        assertEquals("maps", ClusterNavigationNotificationService.Companion.guidanceSource(
+                "app.someone.android.apps.maps.automotive"));
+        assertNull(ClusterNavigationNotificationService.Companion.guidanceSource(
+                "com.google.android.apps.mapslite"));
+        assertNull(ClusterNavigationNotificationService.Companion.guidanceSource(
+                "evil.com.google.android.apps.maps"));
+        assertEquals("waze", ClusterNavigationNotificationService.Companion.guidanceSource("com.waze"));
+    }
+
+    @Test public void aMatchedPictureStillKeepsTheRoundaboutExitNumber() {
+        ClusterGuidanceFrame frame = ClusterNavigationParser.parse("maps",
+                "At the roundabout, take the 3rd exit in 300 m", "", "", "",
+                "maneuver_roundabout_enter_and_exit_cw_normal_right", null);
+        assertNotNull(frame);
+        assertEquals(3, frame.roundaboutExit);
+        assertEquals(37, frame.canIcon());
+        assertEquals(21, frame.hudIcon());
+        // Without a picture the text path is unchanged.
+        ClusterGuidanceFrame plain = ClusterNavigationParser.parse("maps",
+                "At the roundabout, take the 3rd exit in 300 m", "", "", "", "", null);
+        assertEquals(3, plain.roundaboutExit);
+        assertEquals(26, plain.maneuverType);
+        assertEquals(0, plain.hudIconOverride);
+    }
+
     @Test public void roundaboutExitAndDirectionAreSeparateFromExitRamp() {
         ClusterGuidanceFrame frame = ClusterNavigationParser.parse(
                 "waze", "At the roundabout, take the 3rd exit in 300 m", "", "", "roundabout_ccw");

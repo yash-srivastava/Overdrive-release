@@ -18,6 +18,21 @@ import org.junit.Test;
 public class DiLink5OverlayGearContractTest {
 
     @Test
+    public void overlayFlapsReArmOnePollThreadAndHoldTheFastRate() throws Exception {
+        String collector = read(
+                "app/src/main/java/com/overdrive/app/telemetry/TelemetryDataCollector.java");
+        // A rate change re-arms the poll on the running executor instead of building a new one...
+        assertTrue(collector.contains("pollTask = executor.scheduleAtFixedRate(() -> poll(generation), intervalMs, intervalMs, TimeUnit.MILLISECONDS);"));
+        // ...the fast rate starts at once and the slow one waits out the hold...
+        assertTrue(collector.contains("static final long DOWNGRADE_HOLD_MS = 30_000L;"));
+        assertTrue(collector.contains("                cancelDowngradeLocked();\n                rearmLocked(POLL_INTERVAL_MS);"));
+        assertTrue(collector.contains("if (!overlayRecordingActive) rearmLocked(SLOW_POLL_INTERVAL_MS);"));
+        // ...and the kill switch puts back the old restart.
+        assertTrue(collector.contains("OptSwitch.on(com.overdrive.app.util.OptSwitch.TELEMETRY_STEADY)"));
+        assertTrue(collector.contains("restartAtCurrentRateLocked(); // the old way"));
+    }
+
+    @Test
     public void collectorTakesTheDiLink5GearFromGearMonitor() throws Exception {
         String collector = read(
                 "app/src/main/java/com/overdrive/app/telemetry/TelemetryDataCollector.java");

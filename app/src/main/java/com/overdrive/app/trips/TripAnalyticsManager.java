@@ -41,6 +41,9 @@ public class TripAnalyticsManager {
     private static final int LAST_CHARGE_RATE_MAX_AGE_DAYS = 60;
     private long tariffTripStart = -1;
     private org.json.JSONObject liveChargeTariff;
+    private long fillTripStart = -1;
+    private long fillGen = -1;
+    private FuelFill liveFuelFill;
 
     private TripConfig config;
     private TripDatabase database;
@@ -333,6 +336,27 @@ public class TripAnalyticsManager {
         return liveChargeTariff;
     }
 
+    /**
+     * The fuel fill a trip starting at {@code startTime} ran on, or null. Cached for the live
+     * polls until the trip changes or a fill is added or deleted.
+     */
+    private synchronized FuelFill fuelFillForTrip(long startTime) {
+        TripDatabase db = database;
+        if (db == null) return null;
+        long gen = db.getFuelFillsGen();
+        if (fillTripStart != startTime || fillGen != gen) {
+            try {
+                liveFuelFill = db.getFuelFillAt(startTime);
+            } catch (Throwable t) {
+                logger.debug("Fuel fill lookup skipped: " + t.getMessage());
+                liveFuelFill = null;
+            }
+            fillTripStart = startTime;
+            fillGen = gen;
+        }
+        return liveFuelFill;
+    }
+
     /** Snapshot with estimated cost for the cluster. Range estimation does not need to load prices. */
     public TripRecord getPricedLiveTripSnapshot() {
         TripRecord trip = getLiveTripSnapshot();
@@ -345,8 +369,15 @@ public class TripAnalyticsManager {
                 logger.debug("Live trip fuel unavailable: " + e.getMessage());
             }
         }
-        TripPricing.apply(trip, trip.getResolvedEnergyKwh(), config, chargeTariffForDrive(trip.startTime));
+        TripPricing.apply(trip, trip.getResolvedEnergyKwh(), config, chargeTariffForDrive(trip.startTime),
+                fuelFillForTrip(trip.startTime));
         return trip;
+    }
+
+    /** True while the trip under way is stopped in P and waiting out the park debounce. */
+    public boolean isLiveTripParked() {
+        TripDetector d = detector;
+        return d != null && isTripActive() && d.getParkStartTime() > 0;
     }
 
     /**
@@ -380,12 +411,13 @@ public class TripAnalyticsManager {
             com.overdrive.app.monitor.DrivingRangeData dr = live.isPhev ? vdm.getDrivingRange() : null;
             if (dr != null && dr.hasFuelPercent()) live.fuelPctEnd = dr.fuelPercent;
         } catch (Exception ignored) {}
-        // the charge the trip has taken so far: its start against the pack now
+        // the charge the trip has taken so far: its start against the pack now, or as it was parked
         live.socStart = active.socStart;
         try {
             com.overdrive.app.monitor.BatterySocData soc = com.overdrive.app.monitor.VehicleDataMonitor.getInstance().getBatterySoc();
             if (soc != null && soc.socPercent > 0) live.socEnd = soc.socPercent;
         } catch (Exception ignored) {}
+        if (d.getParkSoc() > 0) live.socEnd = d.getParkSoc();
         // Below 1 km a single counter/SoC step dominates the ratio.
         if (live.distanceKm >= 1.0) {
             try {
@@ -400,7 +432,7 @@ public class TripAnalyticsManager {
                     used = elecConNow - active.elecConStart;
                 } else {
                     live.kwhStart = active.kwhStart;
-                    live.kwhEnd = vdm.getBatteryRemainPowerKwh();
+                    live.kwhEnd = d.getParkKwh() > 0 ? d.getParkKwh() : vdm.getBatteryRemainPowerKwh();
                     used = live.getEnergyUsedKwh();
                 }
                 if (used > 0) live.energyPerKm = used / live.distanceKm;
@@ -997,6 +1029,11 @@ public class TripAnalyticsManager {
             double measuredSeconds = trip.durationSeconds - (odometerDistance ? 0
                     : recorder.getUnmeasuredGapMs(trip.startTime, trip.endTime) / 1000.0);
             if (measuredSeconds <= 0) measuredSeconds = trip.durationSeconds;
+            // The car's own trip counter measured the whole trip.
+            if (diLink5 && trip.diLink5CarCounters) {
+                measuredKm = trip.distanceKm;
+                measuredSeconds = trip.durationSeconds;
+            }
             // Nothing measured at all (no live fix, no speed): the trip's own estimate, not a 0 average.
             if (diLink5 && measuredKm <= 0 && trip.distanceKm > 0) {
                 measuredKm = trip.distanceKm;
@@ -1014,7 +1051,7 @@ public class TripAnalyticsManager {
         }
 
         if (config != null) {
-            TripPricing.apply(trip, energyUsed, config, readChargeTariff());
+            TripPricing.apply(trip, energyUsed, config, readChargeTariff(), fuelFillForTrip(trip.startTime));
             if (trip.tripCost > 0) {
                 if (trip.isPhev && trip.fuelCost > 0) {
                     logger.info(String.format(

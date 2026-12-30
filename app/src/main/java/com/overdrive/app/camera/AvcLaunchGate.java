@@ -43,11 +43,18 @@ final class AvcLaunchGate {
         final int gear;
         /** BYD's camera view on top of the main display: TRUE, FALSE, or null when unknown. */
         @Nullable final Boolean viewUp;
+        /** BYD100F parked A/B (#1911, {@link Byd100fParkedAb}): com.byd.avc is never touched. */
+        final boolean byd100fParkedAb;
 
         Car(boolean accKnownOff, int gear, @Nullable Boolean viewUp) {
+            this(accKnownOff, gear, viewUp, false);
+        }
+
+        Car(boolean accKnownOff, int gear, @Nullable Boolean viewUp, boolean byd100fParkedAb) {
             this.accKnownOff = accKnownOff;
             this.gear = gear;
             this.viewUp = viewUp;
+            this.byd100fParkedAb = byd100fParkedAb;
         }
 
         /**
@@ -62,7 +69,13 @@ final class AvcLaunchGate {
             } catch (Throwable unknown) {
                 view = null;
             }
-            return new Car(accOff, gearNow(), view);
+            boolean ab;
+            try {
+                ab = Byd100fParkedAb.skipsAvcNow();
+            } catch (Throwable unknown) {
+                ab = false;
+            }
+            return new Car(accOff, gearNow(), view, ab);
         }
 
         private static int gearNow() {
@@ -85,6 +98,9 @@ final class AvcLaunchGate {
         }
     }
 
+    /** Refusal for every kind while the BYD100F parked A/B applies. */
+    static final String BYD100F_PARKED_AB_REFUSAL = "BYD100F parked A/B (#1911)";
+
     private AvcLaunchGate() {}
 
     /** ACC is off by an authoritative reading (AccMonitor); false when unknown. */
@@ -100,6 +116,7 @@ final class AvcLaunchGate {
     /** Null when OverDrive may do {@code kind} now; else why not, for the log. */
     @Nullable
     static String refusal(Kind kind, Car car) {
+        if (car.byd100fParkedAb) return BYD100F_PARKED_AB_REFUSAL;
         if (Boolean.TRUE.equals(car.viewUp)) return "BYD's camera view is up";
         if (kind == Kind.BRING_TO_FRONT) return car.accKnownOff ? null : "ACC is on";
         if (car.accKnownOff || car.gear == GearMonitor.GEAR_P) return null;

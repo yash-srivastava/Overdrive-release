@@ -486,6 +486,19 @@ public class TripDatabase {
                 "set_at_ms BIGINT" +
                 ")"
             );
+
+            // Fuel the owner logged as bought: its price per litre prices later hybrid trips.
+            stmt.execute(
+                "CREATE TABLE IF NOT EXISTS fuel_fills (" +
+                "id IDENTITY PRIMARY KEY," +
+                "filled_at BIGINT NOT NULL," +
+                "litres DOUBLE PRECISION NOT NULL," +
+                "total_cost DOUBLE PRECISION NOT NULL," +
+                "currency VARCHAR(8) DEFAULT ''," +
+                "odometer_km DOUBLE PRECISION DEFAULT 0," +
+                "full_tank BOOLEAN DEFAULT FALSE" +
+                ")"
+            );
         }
     }
 
@@ -545,8 +558,14 @@ public class TripDatabase {
      * Insert a new trip record and return the auto-generated id.
      */
     public synchronized long insertTrip(TripRecord trip) {
-        if (!ensureConnection()) return -1;
+        Object trace = com.overdrive.app.diagnostics.DebugTrace.tripStart(true);
+        if (!ensureConnection()) {
+            if (trace != null) com.overdrive.app.diagnostics.DebugTrace.tripResult(trace, trip, null, -1);
+            return -1;
+        }
         tripsWriteGen++;
+        int outcome = 0;
+        Exception error = null;
 
         try (PreparedStatement pstmt = connection.prepareStatement(INSERT_TRIP_SQL, Statement.RETURN_GENERATED_KEYS)) {
             setTripParams(pstmt, trip);
@@ -556,13 +575,17 @@ public class TripDatabase {
                 if (keys.next()) {
                     long id = keys.getLong(1);
                     trip.id = id;
+                    outcome = 1;
                     logger.info("Inserted trip id=" + id);
                     return id;
                 }
             }
         } catch (Exception e) {
+            error = e;
             logger.error("Failed to insert trip", e);
             reconnect();
+        } finally {
+            if (trace != null) com.overdrive.app.diagnostics.DebugTrace.tripResult(trace, trip, error, outcome);
         }
         return -1;
     }
@@ -576,18 +599,28 @@ public class TripDatabase {
      *         may keep ignoring the result.
      */
     public synchronized boolean updateTrip(TripRecord trip) {
-        if (!ensureConnection()) return false;
+        Object trace = com.overdrive.app.diagnostics.DebugTrace.tripStart(false);
+        if (!ensureConnection()) {
+            if (trace != null) com.overdrive.app.diagnostics.DebugTrace.tripResult(trace, trip, null, -1);
+            return false;
+        }
         tripsWriteGen++;
+        int outcome = 0;
+        Exception error = null;
 
         try (PreparedStatement pstmt = connection.prepareStatement(UPDATE_TRIP_SQL)) {
             setTripParams(pstmt, trip);
             pstmt.setLong(TRIP_WRITE_COLUMNS.length + 1, trip.id);
             int rows = pstmt.executeUpdate();
+            outcome = rows;
             logger.debug("Updated trip id=" + trip.id + " (rows=" + rows + ")");
             return rows > 0;
         } catch (Exception e) {
+            error = e;
             logger.error("Failed to update trip id=" + trip.id, e);
             reconnect();
+        } finally {
+            if (trace != null) com.overdrive.app.diagnostics.DebugTrace.tripResult(trace, trip, error, outcome);
         }
         return false;
     }
@@ -642,20 +675,34 @@ public class TripDatabase {
      * older rows during a paging session.
      */
     public synchronized List<TripRecord> getTrips(int days, int limit, int offset) {
-        return getTrips(days, limit, offset, true);
+        return getTrips(days, limit, offset, true, false);
     }
 
-    private List<TripRecord> getTrips(int days, int limit, int offset, boolean includeMoments) {
-        if (!ensureConnection()) return new ArrayList<>();
+    /** {@link #getTripsWithoutMoments} that throws instead of returning an empty
+     *  list when the read fails, so an export cannot look like "no trips". */
+    public synchronized List<TripRecord> getTripsStrict(int days, int limit, int offset)
+            throws Exception {
+        return getTrips(days, limit, offset, false, true);
+    }
+
+    private List<TripRecord> getTrips(int days, int limit, int offset, boolean includeMoments,
+                                      boolean strict) {
+        if (!ensureConnection()) {
+            if (strict) throw new IllegalStateException("trips database unavailable");
+            return new ArrayList<>();
+        }
         long cutoff = System.currentTimeMillis() - ((long) days * 86400000L);
         // Half-open rows must not appear as zero-distance trips in the list.
         String sql = "SELECT " + tripColumns(includeMoments) + " FROM trips WHERE start_time >= ? " +
                 "AND end_time > 0 ORDER BY start_time DESC LIMIT ? OFFSET ?";
-        return readList(sql, pstmt -> {
+        QueryBinder binder = pstmt -> {
             pstmt.setLong(1, cutoff);
             pstmt.setInt(2, limit);
             pstmt.setInt(3, Math.max(0, offset));
-        }, this::readTripFromResultSet, "Failed to get trips", true);
+        };
+        return strict
+                ? readListStrict(sql, binder, this::readTripFromResultSet, "Failed to get trips")
+                : readList(sql, binder, this::readTripFromResultSet, "Failed to get trips", true);
     }
 
     /**
@@ -663,7 +710,7 @@ public class TripDatabase {
      * CLOB makes H2 copy it into a temporary LOB, a store write on every read.
      */
     public synchronized List<TripRecord> getTripsWithoutMoments(int days, int limit, int offset) {
-        return getTrips(days, limit, offset, false);
+        return getTrips(days, limit, offset, false, false);
     }
 
     /** {@link #getTrip(long)} with micro_moments_json read as NULL; see {@link #getTripsWithoutMoments}. */
@@ -690,27 +737,41 @@ public class TripDatabase {
      * recent trips. The {@code start_time} index makes the range scan cheap.
      */
     public synchronized List<TripRecord> getTripsBetween(long fromMs, long toMs, int limit, int offset) {
-        return getTripsBetween(fromMs, toMs, limit, offset, true);
+        return getTripsBetween(fromMs, toMs, limit, offset, true, false);
+    }
+
+    /** {@link #getTripsBetween} for exports: micro_moments_json reads as NULL, and a
+     *  failed read throws instead of looking like "no trips". */
+    public synchronized List<TripRecord> getTripsBetweenStrict(long fromMs, long toMs,
+                                                               int limit, int offset)
+            throws Exception {
+        return getTripsBetween(fromMs, toMs, limit, offset, false, true);
     }
 
     private List<TripRecord> getTripsBetween(long fromMs, long toMs, int limit, int offset,
-                                            boolean includeMoments) {
-        if (!ensureConnection()) return new ArrayList<>();
+                                            boolean includeMoments, boolean strict) {
+        if (!ensureConnection()) {
+            if (strict) throw new IllegalStateException("trips database unavailable");
+            return new ArrayList<>();
+        }
         long upper = toMs <= 0 ? System.currentTimeMillis() : toMs;
         long start = Math.min(fromMs, upper);
         long end = Math.max(fromMs, upper);
 
         // end_time > 0: exclude in-flight / not-yet-finalized rows (see getTrips).
         String sql = "SELECT " + tripColumns(includeMoments) + " FROM trips WHERE start_time >= ? " +
-                "AND start_time <= ? AND end_time > 0 ORDER BY start_time DESC LIMIT ?" +
-                (includeMoments ? " OFFSET ?" : "");
-        return readList(sql, pstmt -> {
+                "AND start_time <= ? AND end_time > 0 ORDER BY start_time DESC LIMIT ? OFFSET ?";
+        QueryBinder binder = pstmt -> {
             pstmt.setLong(1, start);
             pstmt.setLong(2, end);
             pstmt.setInt(3, limit);
-            if (includeMoments) pstmt.setInt(4, Math.max(0, offset));
-        }, this::readTripFromResultSet,
-                includeMoments ? "Failed to get trips in range" : "Failed to get trips for period totals", true);
+            pstmt.setInt(4, Math.max(0, offset));
+        };
+        String error = includeMoments || strict ? "Failed to get trips in range"
+                : "Failed to get trips for period totals";
+        return strict
+                ? readListStrict(sql, binder, this::readTripFromResultSet, error)
+                : readList(sql, binder, this::readTripFromResultSet, error, true);
     }
 
     /**
@@ -719,7 +780,7 @@ public class TripDatabase {
      * totals on GET /api/trips/summary.
      */
     public synchronized List<TripRecord> getTripsBetweenWithoutMoments(long fromMs, long toMs, int limit) {
-        return getTripsBetween(fromMs, toMs, limit, 0, false);
+        return getTripsBetween(fromMs, toMs, limit, 0, false, false);
     }
 
     /**
@@ -772,6 +833,99 @@ public class TripDatabase {
             reconnect();
         }
         return 0;
+    }
+
+    /** Read-only gate used before copying a telemetry file to another volume. */
+    public synchronized boolean canRepointTelemetryFilePath(String sourcePath, String destinationPath) {
+        if (sourcePath == null || sourcePath.isEmpty()
+                || destinationPath == null || destinationPath.isEmpty()
+                || recoveryInProgress.get() || !ensureConnection()) return false;
+
+        try {
+            boolean foundSource = false;
+            try (PreparedStatement select = connection.prepareStatement(
+                    "SELECT end_time, telemetry_file_path FROM trips WHERE telemetry_file_path=?")) {
+                select.setString(1, sourcePath);
+                try (ResultSet rows = select.executeQuery()) {
+                    while (rows.next()) {
+                        foundSource = true;
+                        if (rows.getLong("end_time") <= 0L
+                                || isImportedPath(rows.getString("telemetry_file_path"))) return false;
+                    }
+                }
+            }
+            if (foundSource) return true;
+
+            try (PreparedStatement select = connection.prepareStatement(
+                    "SELECT end_time, telemetry_file_path FROM trips WHERE telemetry_file_path=?")) {
+                select.setString(1, destinationPath);
+                try (ResultSet rows = select.executeQuery()) {
+                    return rows.next() && rows.getLong("end_time") > 0L
+                            && !isImportedPath(rows.getString("telemetry_file_path"));
+                }
+            }
+        } catch (Exception e) {
+            logger.error("Failed to check trip telemetry " + sourcePath + " -> " + destinationPath, e);
+            return false;
+        }
+    }
+
+    /**
+     * Repoint a finalized trip row after its telemetry file has been copied
+     * and verified on another volume. The caller keeps the source until this
+     * succeeds, then removes it. A missing row is left in place for disk
+     * recovery; an open or imported row is not safe to rewrite.
+     */
+    public synchronized boolean repointTelemetryFilePath(String sourcePath, String destinationPath) {
+        if (sourcePath == null || sourcePath.isEmpty()
+                || destinationPath == null || destinationPath.isEmpty()
+                || recoveryInProgress.get() || !ensureConnection()) return false;
+
+        try {
+            // The filename is not an identity: recovery can assign a fresh row id
+            // while retaining the original telemetry filename. Match the stored
+            // path first so a reused numeric id can never redirect another trip.
+
+            try (PreparedStatement select = connection.prepareStatement(
+                    "SELECT end_time, telemetry_file_path FROM trips WHERE telemetry_file_path=?")) {
+                select.setString(1, sourcePath);
+                try (ResultSet rows = select.executeQuery()) {
+                    while (rows.next()) {
+                        if (rows.getLong("end_time") <= 0L
+                                || isImportedPath(rows.getString("telemetry_file_path"))) return false;
+                    }
+                }
+            }
+            try (PreparedStatement update = connection.prepareStatement(
+                    "UPDATE trips SET telemetry_file_path=? WHERE telemetry_file_path=? AND end_time>0")) {
+                update.setString(1, destinationPath);
+                update.setString(2, sourcePath);
+                int changed = update.executeUpdate();
+                if (changed > 0) {
+                    tripsWriteGen++;
+                    logger.info("Repointed trip telemetry path to " + destinationPath
+                            + " (" + changed + " row(s))");
+                    return true;
+                }
+            }
+            // A previous pass may have updated a non-ID-named legacy row
+            // before the process stopped prior to deleting the internal copy.
+            try (PreparedStatement select = connection.prepareStatement(
+                    "SELECT end_time, telemetry_file_path FROM trips WHERE telemetry_file_path=?")) {
+                select.setString(1, destinationPath);
+                try (ResultSet rows = select.executeQuery()) {
+                    if (rows.next()) {
+                        return rows.getLong("end_time") > 0L
+                                && !isImportedPath(rows.getString("telemetry_file_path"));
+                    }
+                }
+            }
+            return false;
+        } catch (Exception e) {
+            logger.error("Failed to repoint trip telemetry " + sourcePath + " -> " + destinationPath, e);
+            reconnect();
+            return false;
+        }
     }
 
     /**
@@ -1303,12 +1457,14 @@ public class TripDatabase {
     public synchronized long resetAll() {
         if (!ensureConnection()) return -1;
         tripsWriteGen++;
+        // the fills go too, so a cached fill must not keep pricing the trip under way
+        fuelFillsGen++;
         long total = 0;
         // Order matters only weakly here (no FK constraints in the schema),
         // but child-like tables before parent feels right and matches the
         // create-order idiom used elsewhere in this file.
         String[] tables = {"consumption_buckets", "fuel_consumption_buckets", "range_calibration",
-                           "monthly_rollups", "weekly_rollups", "routes", "trips"};
+                           "fuel_fills", "monthly_rollups", "weekly_rollups", "routes", "trips"};
         try (Statement stmt = connection.createStatement()) {
             for (String t : tables) {
                 int n = stmt.executeUpdate("DELETE FROM " + t);
@@ -1427,6 +1583,11 @@ public class TripDatabase {
 
     private final java.util.concurrent.atomic.AtomicBoolean recoveryInProgress =
             new java.util.concurrent.atomic.AtomicBoolean(false);
+
+    /** True while disk recovery owns the trip-file set. */
+    public boolean isRecoveryInProgress() {
+        return recoveryInProgress.get();
+    }
 
     private RecoveryResult recoverTripsFromDiskLocked(java.util.List<java.io.File> tripsDirs) {
 
@@ -2631,6 +2792,193 @@ public class TripDatabase {
         }
     }
 
+    // ==================== FUEL FILLS ====================
+
+    /** Bumped by every fuel fill write, so a cached fill price knows to look again. */
+    private volatile long fuelFillsGen;
+
+    public long getFuelFillsGen() {
+        return fuelFillsGen;
+    }
+
+    private static final String FUEL_FILL_COLUMNS =
+            "id, filled_at, litres, total_cost, currency, odometer_km, full_tank";
+
+    private FuelFill readFuelFill(ResultSet rs) throws Exception {
+        FuelFill f = new FuelFill();
+        f.id = rs.getLong(1);
+        f.filledAt = rs.getLong(2);
+        f.litres = rs.getDouble(3);
+        f.totalCost = rs.getDouble(4);
+        f.currency = rs.getString(5) != null ? rs.getString(5) : "";
+        f.odometerKm = rs.getDouble(6);
+        f.fullTank = rs.getBoolean(7);
+        return f;
+    }
+
+    /** Newest fills first, at most {@code limit}. */
+    public synchronized List<FuelFill> getFuelFills(int limit) {
+        if (!ensureConnection()) return new ArrayList<>();
+        String sql = "SELECT " + FUEL_FILL_COLUMNS + " FROM fuel_fills ORDER BY filled_at DESC, id DESC LIMIT ?";
+        return readList(sql, pstmt -> pstmt.setInt(1, Math.max(1, limit)), this::readFuelFill,
+                "Failed to read fuel fills", true);
+    }
+
+    /** The latest fill at or before {@code timeMs}: the fuel a trip starting then was running on. */
+    public synchronized FuelFill getFuelFillAt(long timeMs) {
+        if (!ensureConnection()) return null;
+        String sql = "SELECT " + FUEL_FILL_COLUMNS + " FROM fuel_fills WHERE filled_at <= ? "
+                + "ORDER BY filled_at DESC, id DESC LIMIT 1";
+        return readFirst(sql, pstmt -> pstmt.setLong(1, timeMs), this::readFuelFill, null,
+                "Failed to read fuel fill", true);
+    }
+
+    /**
+     * Save a fill and price the finished hybrid trips it covers (from it to the next fill) at
+     * what it paid. Returns the saved fill with its id, or null when it could not be saved.
+     */
+    public synchronized FuelFill addFuelFill(FuelFill fill) {
+        if (fill == null || !ensureConnection()) return null;
+        String sql = "INSERT INTO fuel_fills (filled_at, litres, total_cost, currency, odometer_km, full_tank) "
+                + "VALUES (?, ?, ?, ?, ?, ?)";
+        try (PreparedStatement pstmt = connection.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
+            pstmt.setLong(1, fill.filledAt);
+            pstmt.setDouble(2, fill.litres);
+            pstmt.setDouble(3, fill.totalCost);
+            pstmt.setString(4, fill.currency);
+            pstmt.setDouble(5, fill.odometerKm);
+            pstmt.setBoolean(6, fill.fullTank);
+            pstmt.executeUpdate();
+            try (ResultSet keys = pstmt.getGeneratedKeys()) {
+                if (keys.next()) fill.id = keys.getLong(1);
+            }
+        } catch (Exception e) {
+            logger.error("Failed to save fuel fill", e);
+            reconnect();
+            return null;
+        }
+        fuelFillsGen++;
+        // The fill is stored from here on, so it is reported as saved whatever repricing does:
+        // answering "failed" would have the owner add the same fill a second time.
+        try {
+            int repriced = repriceFuel(fill.filledAt, nextFillAfter(fill.filledAt), fill.pricePerL(),
+                    fill.currency, fill.currency);
+            logger.info("Fuel fill saved id=" + fill.id + ", " + repriced + " trip(s) repriced");
+        } catch (Exception e) {
+            logger.error("Fuel fill id=" + fill.id + " saved, but repricing its trips failed", e);
+            reconnect();
+        }
+        return fill;
+    }
+
+    /**
+     * Delete a fill. The trips it priced go back to the fill before it, or to
+     * {@code fallbackPricePerL} (the configured price) when there is none.
+     * Returns the deleted fill, or null when there was no such fill.
+     */
+    public synchronized FuelFill deleteFuelFill(long id, double fallbackPricePerL, String fallbackCurrency) {
+        if (!ensureConnection()) return null;
+        FuelFill fill = readFirst("SELECT " + FUEL_FILL_COLUMNS + " FROM fuel_fills WHERE id = ?",
+                pstmt -> pstmt.setLong(1, id), this::readFuelFill, null, "Failed to read fuel fill", true);
+        if (fill == null) return null;
+        try (PreparedStatement pstmt = connection.prepareStatement("DELETE FROM fuel_fills WHERE id = ?")) {
+            pstmt.setLong(1, id);
+            pstmt.executeUpdate();
+        } catch (Exception e) {
+            logger.error("Failed to delete fuel fill id=" + id, e);
+            reconnect();
+            return null;
+        }
+        fuelFillsGen++;
+        // The fill is gone from here on, so it is reported as deleted whatever repricing does.
+        try {
+            FuelFill before = getFuelFillAt(fill.filledAt);
+            double price = before != null ? before.pricePerL() : fallbackPricePerL;
+            String currency = before != null ? before.currency : fallbackCurrency;
+            // the trips the deleted fill priced, in its currency, take the price that applies without it
+            repriceFuel(fill.filledAt, nextFillAfter(fill.filledAt), price, fill.currency, currency);
+        } catch (Exception e) {
+            logger.error("Fuel fill id=" + id + " deleted, but repricing its trips failed", e);
+            reconnect();
+        }
+        return fill;
+    }
+
+    /** When the next fill after {@code timeMs} was made, or Long.MAX_VALUE when none. */
+    private long nextFillAfter(long timeMs) {
+        Long next = readFirst("SELECT MIN(filled_at) FROM fuel_fills WHERE filled_at > ?",
+                pstmt -> pstmt.setLong(1, timeMs), rs -> {
+                    long v = rs.getLong(1);
+                    return rs.wasNull() ? null : v;
+                }, null, "Failed to read next fuel fill", false);
+        return next != null ? next : Long.MAX_VALUE;
+    }
+
+    /**
+     * Price the fuel leg of the finished hybrid trips that started in [fromMs, toMs) and were
+     * priced in {@code tripCurrency} at {@code pricePerL}, and move the weekly and monthly
+     * totals they were added to by the same difference. A price in another currency than the
+     * trip's cannot apply: those trips are left as they are.
+     */
+    private int repriceFuel(long fromMs, long toMs, double pricePerL, String tripCurrency,
+                            String priceCurrency) throws Exception {
+        String from = tripCurrency != null ? tripCurrency : "";
+        String to = priceCurrency != null ? priceCurrency : "";
+        if (!from.equals(to) && !from.isEmpty() && !to.isEmpty()) return 0;
+        double price = pricePerL > 0 && Double.isFinite(pricePerL) ? pricePerL : 0;
+        List<double[]> rows = readList("SELECT id, start_time, litres_used, fuel_cost FROM trips "
+                + "WHERE is_phev = TRUE AND litres_used > 0 AND end_time > 0 AND start_time >= ? AND start_time < ? "
+                + "AND (currency = ? OR (currency = '' AND electric_cost = 0))", pstmt -> {
+                    pstmt.setLong(1, fromMs);
+                    pstmt.setLong(2, toMs);
+                    pstmt.setString(3, from);
+                }, rs -> new double[]{rs.getLong(1), rs.getLong(2), rs.getDouble(3), rs.getDouble(4)},
+                "Failed to read trips to reprice", false);
+        int changed = 0;
+        String update = "UPDATE trips SET fuel_price_per_l = ?, fuel_cost = ?, trip_cost = electric_cost + ?, "
+                + "currency = ? WHERE id = ?";
+        try (PreparedStatement pstmt = connection.prepareStatement(update)) {
+            for (double[] row : rows) {
+                double fuelCost = row[2] * price;
+                double delta = fuelCost - row[3];
+                if (Math.abs(delta) < 1e-9) continue;
+                pstmt.setDouble(1, price);
+                pstmt.setDouble(2, fuelCost);
+                pstmt.setDouble(3, fuelCost);
+                pstmt.setString(4, from.isEmpty() ? to : from);
+                pstmt.setLong(5, (long) row[0]);
+                pstmt.executeUpdate();
+                addRollupCost((long) row[1], delta);
+                changed++;
+            }
+        }
+        if (changed > 0) tripsWriteGen++;
+        return changed;
+    }
+
+    /** Move the cost totals of the ISO week and month a trip started in, keyed as the rollup updates key them. */
+    private void addRollupCost(long startTime, double delta) throws Exception {
+        Calendar week = Calendar.getInstance(Locale.US);
+        week.setTimeInMillis(startTime);
+        week.setMinimalDaysInFirstWeek(4); // ISO week
+        week.setFirstDayOfWeek(Calendar.MONDAY);
+        Calendar month = Calendar.getInstance(Locale.US);
+        month.setTimeInMillis(startTime);
+        Object[][] keys = {
+                {"weekly_rollups", "week_number", week.get(Calendar.YEAR), week.get(Calendar.WEEK_OF_YEAR)},
+                {"monthly_rollups", "month_number", month.get(Calendar.YEAR), month.get(Calendar.MONTH) + 1}};
+        for (Object[] key : keys) {
+            String sql = "UPDATE " + key[0] + " SET total_cost = GREATEST(0, total_cost + ?) "
+                    + "WHERE \"year\" = ? AND " + key[1] + " = ?";
+            try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
+                pstmt.setDouble(1, delta);
+                pstmt.setInt(2, (Integer) key[2]);
+                pstmt.setInt(3, (Integer) key[3]);
+                pstmt.executeUpdate();
+            }
+        }
+    }
+
     /**
      * "count:maxId:km:lastEnd" of finalized trips started since {@code sinceMs}; any insert,
      * finalize, delete or reset changes it. Null when the table can't be read.
@@ -2685,6 +3033,23 @@ public class TripDatabase {
         } catch (Exception e) {
             logger.error(error, e);
             if (reconnectOnError) reconnect();
+        }
+        return rows;
+    }
+
+    /** {@link #readList} that propagates failures instead of returning partial rows. */
+    private <T> List<T> readListStrict(String sql, QueryBinder binder, RowReader<T> reader,
+            String error) {
+        List<T> rows = new ArrayList<>();
+        try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
+            binder.bind(pstmt);
+            try (ResultSet rs = pstmt.executeQuery()) {
+                while (rs.next()) rows.add(reader.read(rs));
+            }
+        } catch (Exception e) {
+            logger.error(error, e);
+            reconnect();
+            throw new IllegalStateException(error, e);
         }
         return rows;
     }

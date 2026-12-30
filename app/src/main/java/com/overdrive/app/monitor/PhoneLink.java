@@ -16,7 +16,8 @@ import java.util.Map;
  * A2DP source) are never a phone on a head unit; BYD's framework refuses even their proxies.
  *
  * <p>BYD's firmware also lists connected devices itself ({@code BluetoothAdapter.getConnectDevices()});
- * a device there counts as connected too. Paired devices with a live link are the last resort,
+ * a device there counts as connected too. So does a trusted phone that a parked car holds without
+ * calls or music, which no profile shows. Paired devices with a live link are the last resort,
  * read only when neither the profiles nor BYD's list can be read.
  */
 public final class PhoneLink {
@@ -47,6 +48,7 @@ public final class PhoneLink {
     public static final int MAX_NAME = 64;
 
     static final String VIA_BYD = "BYD connected list";
+    static final String VIA_PARKED = "parked link";
     static final String VIA_LINK = "paired link";
 
     private PhoneLink() {}
@@ -87,6 +89,8 @@ public final class PhoneLink {
         public final Map<Integer, List<Device>> proxies = new HashMap<>();
         /** BYD's own connected list. */
         public List<Device> byd;
+        /** Trusted phones on a proven link that a parked car keeps free of calls and music. */
+        public List<Device> parked;
         /** Paired devices with a live link. */
         public List<Device> linked;
         /** Paired device count, -1 when unread. */
@@ -113,6 +117,11 @@ public final class PhoneLink {
             this.connected = connected;
             this.device = device;
             this.via = via;
+        }
+
+        /** Calls or music can use this link. */
+        public boolean carriesAudio() {
+            return connected && !VIA_PARKED.equals(via);
         }
 
         /** btState's value. */
@@ -176,6 +185,10 @@ public final class PhoneLink {
         boolean bydShows = in.byd != null && !in.byd.isEmpty();
         if (pick == null && bydShows) pick = first(in.byd);
         if (via == null && bydShows) via = VIA_BYD;
+        if (via == null && in.parked != null && !in.parked.isEmpty()) {
+            pick = first(in.parked);
+            via = VIA_PARKED;
+        }
         if (via == null && !profilesRead && in.byd == null) {
             // Neither the profiles nor BYD's list answered: fall back to a live link to a paired device.
             if (in.linked == null) return unknown("no Bluetooth source readable");

@@ -614,6 +614,9 @@ public class GpuStreamScaler {
             if (uBsMergeModeLocation >= 0) {
                 GLES20.glUniform1i(uBsMergeModeLocation, bsMergeMode);
             }
+            if (uBsMergeModeLocation >= 0 && bsMergeMode == 0 && diLink5BothFallsBackToSide()) {
+                GLES20.glUniform1i(uBsMergeModeLocation, 1);
+            }
             // 3D curved-glass-card framing params. Gate margin to 0 on non-BS views
             // so the framing branch (only reached on 7/8 anyway) is fully inert
             // elsewhere; the rest are constant. uniformsDirty gates the upload so
@@ -1517,6 +1520,13 @@ public class GpuStreamScaler {
         if (m == this.bsMergeMode) return;
         this.bsMergeMode = m;
         this.uniformsDirty.set(true);
+    }
+
+    /** DiLink 5: "both" needs libod; without it the card would be transparent, so the side camera is drawn
+     *  instead (re-checked on each uniform upload; the stored mode is unchanged). */
+    private static boolean diLink5BothFallsBackToSide() {
+        return com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()
+                && !com.overdrive.app.od.Od.INSTANCE.isReady();
     }
 
     /**

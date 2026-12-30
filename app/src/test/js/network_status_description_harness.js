@@ -114,4 +114,70 @@ async function main() {
     console.log('Network status description and confirmation: all scenarios passed');
 }
 
-main().catch(error => { console.error(error); process.exitCode = 1; });
+// Exercise the dashboard's inline saved-network picker without booting unrelated widgets.
+async function savedWifi() {
+    const html = fs.readFileSync(path.join(__dirname, '../../main/assets/web/local/index.html'), 'utf8');
+    const start = html.indexOf('            wifiEnabled: null,');
+    const end = html.indexOf('            toggleWifiNote:', start);
+    assert.ok(start >= 0 && end > start);
+    const nodes = Object.fromEntries(['Ctrl', 'Toggle', 'Switch', 'InfoBtn', 'Note', 'Held', 'Saved',
+        'Picker', 'Networks', 'Connect', 'Cancel', 'Result'].map(name => ['dashWifi' + name,
+        { hidden: true, value: '', setAttribute() {}, appendChild(option) { this.options.push(option); }, options: [] }]));
+    let status = { success: true, enabled: true, manualJoinAvailable: true };
+    let requests = [];
+    const profiles = [{ id: 7, ssid: '"Home"', openOrLegacy: false, ambiguous: false, inRange: true },
+        { id: 8, ssid: '"Home"', openOrLegacy: true, ambiguous: true, inRange: true },
+        { id: 9, ssid: '"Away"', openOrLegacy: false, ambiguous: false, inRange: false },
+        { id: 10, ssid: '"Unknown"', openOrLegacy: false, ambiguous: false }];
+    const ctx = vm.createContext({ BYD: { i18n: { t: key => key } },
+        document: { getElementById: id => nodes[id], createElement: () => ({}) },
+        window: { confirm: () => true }, setTimeout, clearTimeout, AbortController,
+        fetch: async (url, options) => {
+            requests.push({ url, options });
+            return { ok: true, json: async () => url.endsWith('/saved') ? { success: true, networks: profiles }
+                : url.endsWith('/connect') ? { success: true } : status };
+        } });
+    const page = vm.runInContext('({' + html.slice(start, end) + '})', ctx);
+    await page.refreshWifi();
+    assert.strictEqual(nodes.dashWifiSaved.hidden, false);
+    await page.loadSavedWifi();
+    await page.refreshWifi();
+    assert.strictEqual(nodes.dashWifiPicker.hidden, false);
+    assert.strictEqual(nodes.dashWifiNetworks.options[1].disabled, true);
+    assert.match(nodes.dashWifiNetworks.options[1].textContent, /Same name as a secured/);
+    nodes.dashWifiNetworks.value = '1';
+    page.selectWifi();
+    assert.strictEqual(nodes.dashWifiConnect.disabled, true);
+    const count = requests.length;
+    await page.connectWifi();
+    assert.strictEqual(requests.length, count);
+    for (const index of [2, 3]) {
+        assert.strictEqual(nodes.dashWifiNetworks.options[index].disabled, true);
+        assert.match(nodes.dashWifiNetworks.options[index].textContent, /Not in recent Wi-Fi scan results/);
+        nodes.dashWifiNetworks.value = String(index);
+        page.selectWifi();
+        assert.strictEqual(nodes.dashWifiConnect.disabled, true);
+        await page.connectWifi();
+        assert.strictEqual(requests.length, count);
+    }
+    nodes.dashWifiNetworks.value = '0';
+    status = { success: true, enabled: null, manualJoinAvailable: true };
+    await page.refreshWifi();
+    assert.strictEqual(nodes.dashWifiPicker.hidden, false, 'unknown status preserves the picker');
+    assert.strictEqual(nodes.dashWifiNetworks.value, '0');
+    assert.strictEqual(nodes.dashWifiConnect.disabled, true);
+    status.enabled = true;
+    await page.refreshWifi();
+    assert.strictEqual(nodes.dashWifiConnect.disabled, false);
+    await page.connectWifi();
+    const request = requests.find(r => r.url.endsWith('/connect'));
+    assert.deepStrictEqual(JSON.parse(request.options.body), { id: 7, ssid: '"Home"', openOrLegacy: false });
+    await page.refreshWifi();
+    status.manualJoinAvailable = false;
+    await page.refreshWifi();
+    assert.strictEqual(nodes.dashWifiSaved.hidden, true);
+    assert.strictEqual(nodes.dashWifiPicker.hidden, true);
+    console.log('Saved Wi-Fi picker: all scenarios passed');
+}
+
+main().then(savedWifi).catch(error => { console.error(error); process.exitCode = 1; });

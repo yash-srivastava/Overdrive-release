@@ -40,6 +40,17 @@ public class GeoBackfillSweepTest {
     }
 
     @Test
+    public void sharedDirectoryIsVisitedOnlyOnce() {
+        File surveillance = new File("/storage/overdrive/surveillance");
+        File shared = new File("/storage/legacy");
+        File recordings = new File("/storage/overdrive/recordings");
+
+        assertEquals(Arrays.asList(surveillance, shared, recordings),
+                GeoBackfillSweep.uniqueDirectories(Arrays.asList(
+                        surveillance, shared, recordings, new File("/storage/legacy"))));
+    }
+
+    @Test
     public void backlogReadsOnlyEightNewestEvenWhenAllLookupsMiss() {
         List<GeoBackfillSweep.RecentSidecar> entries = new ArrayList<>();
         for (int i = 0; i < 10_000; i++) entries.add(entry(i + ".json", NOW - 10_000 + i));

@@ -34,7 +34,8 @@ interface CaptureEgo {
  * clock (ms), i64 start elapsedRealtimeNanos (the origin of record time), u32 tick ns, u32 flags, u32 budget minutes,
  * u32 cap KiB, 16 reserved bytes.
  *
- * Record: u32 time in ticks; the report's 6-byte header and first 8 payload bytes as received; u8 payload length;
+ * Record: u32 time in ticks; the report's 6-byte header and its first 8 CAN data bytes (after the clock prefix of a
+ * 12-byte payload, flagged CLOCK_PREFIX, #2337); u8 payload length as received;
  * u8 flags; u16 speed (0.01 km/h); i16 steering (0.1 deg); i16 yaw rate (0.01 deg/s); u8 gear; u8 ego age (10 ms);
  * u8 decode (filled by the writer from the same bytes); u8 reserved; u16 frames dropped so far (low bits).
  */
@@ -59,9 +60,13 @@ internal object CaptureFormat {
     const val DECODE = 28
     const val DROPS = 30
 
-    /** Record flags: the monitor owns the entry (its decoder saw the frame); an extra research slot. */
+    /**
+     * Record flags: the monitor owns the entry (its decoder saw the frame); an extra research slot; the payload
+     * carried the DiLink 5 clock prefix, which the record leaves out (CanKey.dataOffset).
+     */
     const val OWNED = 1
     const val EXTRA = 2
+    const val CLOCK_PREFIX = 4
 
     /** Header flags. */
     const val HEADER_EXTRA = 1
@@ -431,11 +436,14 @@ internal class CaptureSession(
         CaptureFormat.putInt(b, o + CaptureFormat.T, ((now - startNs) / CaptureFormat.TICK_NS).toInt())
         System.arraycopy(frame, 0, b, o + CaptureFormat.REPORT, CanKey.HEADER_BYTES)
         val length = frame.size - CanKey.HEADER_BYTES
-        val copied = if (length < AdasCanDecoder.PAYLOAD_BYTES) length else AdasCanDecoder.PAYLOAD_BYTES
-        System.arraycopy(frame, CanKey.HEADER_BYTES, b, o + CaptureFormat.PAYLOAD, copied)
+        val data = CanKey.dataOffset(frame)
+        val available = frame.size - data
+        val copied = if (available < AdasCanDecoder.PAYLOAD_BYTES) available else AdasCanDecoder.PAYLOAD_BYTES
+        System.arraycopy(frame, data, b, o + CaptureFormat.PAYLOAD, copied)
         for (i in copied until AdasCanDecoder.PAYLOAD_BYTES) b[o + CaptureFormat.PAYLOAD + i] = 0
         b[o + CaptureFormat.LENGTH] = (if (length > 255) 255 else length).toByte()
-        b[o + CaptureFormat.FLAGS] = ((if (owned) CaptureFormat.OWNED else 0) or (if (extraSlot(id, sel)) CaptureFormat.EXTRA else 0)).toByte()
+        b[o + CaptureFormat.FLAGS] = ((if (owned) CaptureFormat.OWNED else 0) or (if (extraSlot(id, sel)) CaptureFormat.EXTRA else 0) or
+            (if (data != CanKey.HEADER_BYTES) CaptureFormat.CLOCK_PREFIX else 0)).toByte()
         val e = egoNow
         CaptureFormat.putShort(b, o + CaptureFormat.SPEED, e.speed)
         CaptureFormat.putShort(b, o + CaptureFormat.STEERING, e.steering)
