@@ -188,6 +188,7 @@ var CHARGING = {
 
         this._showSkeleton();
         this._renderLocationFilterControl();
+        if (this._simpleInit) this._simpleInit();   // before the first read: it picks the period
         setTimeout(function () { self._syncTabPresentation(); }, 0);
         this._restartVisibleRefresh(true);
         try {
@@ -214,6 +215,7 @@ var CHARGING = {
             if (active) id = active.getAttribute('data-tab-target');
         }
         var title = this._t('charge.title', 'Charging');
+        if (this._simpleOn && this._simpleOn()) id = null;   // one page: no tab to name
         if (id === 'stats') title = this._t('charge.tab_stats', 'Stats');
         else if (id === 'settings') {
             title = this._t('charge.tab_settings', 'Settings');
@@ -300,7 +302,12 @@ var CHARGING = {
     _fetchJson: function (url, options) {
         return fetch(url, options).then(function (response) {
             if (!response.ok) throw new Error(url + ' ' + response.status);
-            return response.json();
+            // The phone's saved copy, not the car: the new interface claims nothing live from it.
+            if (!response.headers || response.headers.get('X-OverDrive-Offline') === null) return response.json();
+            return response.json().then(function (data) {
+                if (data) data.savedCopy = true;
+                return data;
+            });
         });
     },
 
@@ -436,6 +443,7 @@ var CHARGING = {
             // published, so one browser task installs one coherent live view.
             self._applySummary(summary, periodKey);
             self._applySessions(sessions, 0);
+            if (self._simpleRead) self._simpleRead(d, true);
             return true;
         }).catch(function () {
             if (generation !== self._liveLoadGeneration
@@ -450,6 +458,8 @@ var CHARGING = {
     },
 
     _failCloseLivePresentation: function () {
+        this._listFailed = true;
+        if (this._drawSimple) this._drawSimple();
         this._liveSession = null;
         if (this.summaryCache) {
             this.summaryCache.live = {
@@ -529,6 +539,7 @@ var CHARGING = {
             var sessions = self._payload(b.sessions, 'sessions', true, false);
             var followups = [];
             if (configGeneration === self._configGeneration) {
+                if (config !== null && data.savedCopy) config.savedCopy = true;
                 if (config !== null) self._applyConfig(config);
                 else followups.push(self.loadConfig());
             }
@@ -567,11 +578,13 @@ var CHARGING = {
                 if (b.tariffs && !b.tariffs.error
                         && b.tariffs.success !== false
                         && Array.isArray(b.tariffs.tariffs)) {
+                    if (data.savedCopy) b.tariffs.savedCopy = true;
                     self._applyTariffs(b.tariffs);
                 } else {
                     followups.push(self.loadTariffs());
                 }
             }
+            if (self._simpleRead && summary !== null && sessions !== null) self._simpleRead(data);
             return Promise.all(followups);
         }).catch(function () {
             if (bootstrapGeneration !== self._bootstrapGeneration
@@ -594,6 +607,7 @@ var CHARGING = {
                 if (generation !== self._configGeneration) return;
                 var config = self._payload(d, 'config', false, true);
                 if (config === null) throw new Error('invalid config payload');
+                if (d.savedCopy) config.savedCopy = true;
                 self._applyConfig(config);
             })
             .catch(function () {});
@@ -780,6 +794,7 @@ var CHARGING = {
         var dirtyBeforeResponse = this._configDirty;
         var incoming = {};
         if (cfg.enabled !== undefined) incoming.enabled = !!cfg.enabled;
+        if (cfg.enabled !== undefined) this._configCar = !cfg.savedCopy;
         if (cfg.electricityRate !== undefined) {
             this.electricityRate = Number(cfg.electricityRate) || 0;
             incoming.electricityRate = this.electricityRate;
@@ -824,6 +839,7 @@ var CHARGING = {
         // bootstrap before the tariff payload has landed.
         if ((this.tariffs || []).length) this.renderTariffs();
         else this._renderTariffFallbackNote();
+        if (this._drawSimple) this._drawSimple();
     },
 
     _applySummary: function (s, periodKey, forceRender) {
@@ -1029,6 +1045,7 @@ var CHARGING = {
 
         this._renderLiveTile(live, isCharging, liveKwh, liveRate, completion);
         this._renderSummaryCharts(s);
+        if (this._drawSimple) this._drawSimple();
     },
 
     // Sessions-tab "Charging now" tile. Shown only while a charge is in
@@ -1276,6 +1293,9 @@ var CHARGING = {
         else this.sessions = this.sessions.concat(sessions || []);
         this.currentOffset = offset;
         if (offset === 0) this._ensureLocationSessions();
+        this._rowsKey = this._sessionsPeriodKey;
+        this._listFailed = false;
+        if (this._drawSimple) this._drawSimple();
 
         // Track the open in-progress session (if any) so the stats period tiles
         // can classify its DC/AC tier without re-querying.
@@ -1325,6 +1345,7 @@ var CHARGING = {
         var grid = document.getElementById('sessionList');
         if (!grid) return;
         grid.innerHTML = '';
+        if (this._monthOn) return;   // hidden there: charging-simple.js draws the month
         var self = this;
         var displayedSessions = this._visibleSessions();
         displayedSessions.sort(function (a, b) {
@@ -2630,6 +2651,7 @@ var CHARGING = {
             this._refreshConfigDirty();
             return;
         }
+        if (body.enabled === false && this._simpleHoldSave && this._simpleHoldSave()) return;
         var generation = ++this._configSaveGeneration;
         var btn = document.getElementById('chargingApplyBtn');
         if (btn) { btn.disabled = true; btn.textContent = self._t('charge.applying', 'Applying…'); }
@@ -2795,6 +2817,7 @@ var CHARGING = {
                     }
                     self._renderSessionCards();
                     self._syncSessionEmptyForLocationFilter();
+                    if (self._drawSimple) self._drawSimple();
                     self._loadCurrentLivePair();
                 } else {
                     self._toast(self._t('charge.delete_failed', 'Could not delete session'), 'error');
@@ -2806,7 +2829,9 @@ var CHARGING = {
     clearHistory: function () {
         var self = this;
         var msg = this._t('charge.settings_clear_confirm', 'Delete all charging history? This cannot be undone.');
-        if (!window.confirm(msg)) return;
+        if (this._simpleOn && this._simpleOn()
+            ? this._simpleAsk('clear', function () { self.clearHistory(); })
+            : !window.confirm(msg)) return;
         // POST variant (some WebViews drop DELETE) — the daemon accepts both.
         fetch('/api/charging/history/clear', { method: 'POST' })
             .then(function (r) {
@@ -3815,6 +3840,8 @@ var CHARGING = {
         if (!list) return;
         var meta = d.meta || d;
         this.tariffs = list;
+        this._tariffsCar = !d.savedCopy;
+        if (this._drawSimple) this._drawSimple();
         this.defaultTariffId = meta.defaultTariffId || '';
         this.matchedTariffId = meta.matchedTariffId || '';
         this.maxTariffs = meta.maxTariffs || 40;
@@ -3959,7 +3986,7 @@ var CHARGING = {
         row.innerHTML =
             '<div class="tariff-info">' +
                 '<div class="tariff-name-row">' +
-                    '<span class="tariff-name">' + this._esc(label) + '</span>' + pills +
+                    '<span class="tariff-name" data-screenshot-private>' + this._esc(label) + '</span>' + pills +
                 '</div>' +
                 '<div class="tariff-meta">' + rateBits.join(' · ') + '</div>' +
                 '<div class="tariff-sub">' + subBits.join(' · ') + '</div>' +
@@ -4004,6 +4031,7 @@ var CHARGING = {
     openTariffEditor: function (t) {
         var editor = document.getElementById('tariffEditor');
         if (!editor) return;
+        if (this._simpleEditorBusy && this._simpleEditorBusy()) return;
         this._editingTariff = t || null;
         // Creating pins to the CURRENT position, so refresh the snapshot rather than
         // showing whatever fix happened to exist at page load. Async: the chip below
@@ -4027,6 +4055,7 @@ var CHARGING = {
         this._renderTariffLocChip();
         this._setTariffError('');
         editor.style.display = '';
+        if (this._simpleEditorOpen) this._simpleEditorOpen(t);
         var labelInput = document.getElementById('tariffLabelInput');
         if (labelInput) { try { labelInput.focus(); } catch (e) {} }
     },
@@ -4207,7 +4236,8 @@ var CHARGING = {
             acRate: acRate,
             dcRate: dcRate,
             radiusM: radiusM,
-            currency: this.currency || '$'
+            // The new interface keeps a place's own currency when it is edited.
+            currency: (this._simpleOn && this._simpleOn() && editing && editing.currency) || this.currency || '$'
         };
         if (editing) {
             body.id = editing.id;
@@ -4281,7 +4311,7 @@ var CHARGING = {
         };
         if (window.BYD && BYD.utils && typeof BYD.utils.confirmDialog === 'function') {
             BYD.utils.confirmDialog({
-                title: this._t('common.delete', 'Delete'),
+                title: this._simpleOn && this._simpleOn() ? this._cs('delete_price') : this._t('common.delete', 'Delete'),
                 body: ask,
                 confirmLabel: this._t('common.delete', 'Delete'),
                 cancelLabel: this._t('common.cancel', 'Cancel'),
@@ -4626,6 +4656,7 @@ var CHARGING = {
     // the caller's fallback is dead and the UI renders "charge.tariff_pill_here".
     // Reject the sentinel explicitly. `vars` forwards {placeholder} values.
     _t: function (key, fallback, vars) {
+        if (this._simpleKey) key = this._simpleKey(key);
         if (window.BYD && BYD.i18n && typeof BYD.i18n.t === 'function') {
             var v = BYD.i18n.t(key, vars);
             if (v && v !== key) return v;
