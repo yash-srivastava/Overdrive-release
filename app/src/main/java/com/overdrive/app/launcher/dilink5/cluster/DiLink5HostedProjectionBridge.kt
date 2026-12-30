@@ -14,6 +14,7 @@ import android.view.Display
 import android.view.Surface
 import com.overdrive.app.byd.VehicleActuatorBridge
 import com.overdrive.app.byd.dilink5.TrustedAppUidResolver
+import com.overdrive.app.camera.dilink5.ClusterTransport
 import com.overdrive.app.logging.DaemonLogger
 import com.overdrive.app.monitor.BoundedShell
 import com.overdrive.app.remoteaccess.KeyFobD50fExperiment
@@ -354,16 +355,21 @@ object DiLink5HostedProjectionBridge {
     }
 
     /**
-     * AMS knows no app behind the daemon's own context and refuses its service starts, so these go out as the shell. On a
-     * D50F only the owner's test switch lets a cast begin this way (#2716); one that did can always be ended.
+     * AMS knows no app behind the daemon's own context and refuses its service starts, so every HDMI-cluster head unit
+     * goes out as the shell, including a cast into the small map area. On a D50F only the owner's test switch lets a cast
+     * begin this way (#2716); one that did can always be ended.
      */
-    private fun startsAsShell(request: Intent, sealion7Hdmi: Boolean): Boolean = sealion7Hdmi ||
-        if (request.action == ACTION_PROBE_DISPLAY) D50fClusterDisplay.isAllowed() else KeyFobD50fExperiment.isD50f()
+    private fun startsAsShell(request: Intent, sealion7Hdmi: Boolean): Boolean = HostedProjectionBoundary.startsAsShell(
+        sealion7Hdmi = sealion7Hdmi,
+        d50f = KeyFobD50fExperiment.isD50f(),
+        d50fMayStart = request.action != ACTION_PROBE_DISPLAY || D50fClusterDisplay.isAllowed(),
+        aaosHdmi = ClusterTransport.isAaosHdmi(),
+    )
 
     private fun dispatchService(request: Intent, sealion7Hdmi: Boolean, sealionDiagnostic: String?): Boolean {
         val appContext = context ?: return false
         val viaShell = startsAsShell(request, sealion7Hdmi)
-        val diagnostic = sealionDiagnostic ?: if (viaShell) "D50F hosted ${request.action?.substringAfterLast('.')}" else null
+        val diagnostic = sealionDiagnostic ?: if (viaShell) "Hosted ${request.action?.substringAfterLast('.')}" else null
         val component = try {
             HostedProjectionBoundary.startService(
                 viaShell, android.os.Process.myUid(),
@@ -388,7 +394,9 @@ object DiLink5HostedProjectionBridge {
         }
         diagnostic?.let {
             if (component == null) logger.warn("$it startService returned null uid=${android.os.Process.myUid()}")
-            else logger.info("$it startService accepted")
+            else if (sealionDiagnostic != null || request.action != ACTION_PROBE_DISPLAY) {
+                logger.info("$it startService accepted")
+            }
         }
         return component != null
     }
@@ -844,6 +852,14 @@ object DiLink5HostedProjectionBridge {
 
 /** Pure admission/allocation seam used by the daemon Binder and lifecycle tests. */
 internal object HostedProjectionBoundary {
+    /** Whether this start goes out as the shell; a D50F follows its own switch. */
+    fun startsAsShell(
+        sealion7Hdmi: Boolean,
+        d50f: Boolean,
+        d50fMayStart: Boolean,
+        aaosHdmi: Boolean,
+    ): Boolean = sealion7Hdmi || if (d50f) d50fMayStart else aaosHdmi
+
     inline fun <T : Any> startService(
         sealion7Hdmi: Boolean, uid: Int, asShell: () -> T?, fromContext: () -> T?,
     ): T? {
