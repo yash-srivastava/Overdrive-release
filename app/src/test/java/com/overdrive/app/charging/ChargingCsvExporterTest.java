@@ -35,6 +35,11 @@ public class ChargingCsvExporterTest {
         s.put("startOdometerKm", 3000);
         s.put("kmSinceLastCharge", 210.5);
         s.put("tempAvg", 31.0);
+        s.put("stopSource", "edge-unplug");
+        s.put("lastBmsStateName", "finished");
+        s.put("lastPackVoltageV", 402.0);
+        s.put("lastPackCurrentA", -12.5);
+        s.put("lastPackPowerKw", 5.03);
         return s;
     }
 
@@ -48,7 +53,28 @@ public class ChargingCsvExporterTest {
         // Commas and quotes in text fields are CSV-escaped.
         assertTrue(lines[1].contains("\"Home, night\""));
         assertTrue(lines[1].contains("\"Garage \"\"A\"\"\""));
-        assertTrue(lines[1].endsWith(",14.599500,120.984200,3000,210.5,31.0"));
+        assertTrue(lines[1].endsWith(",14.599500,120.984200,3000,210.5,31.0,edge-unplug,finished,402.0,-12.5,5.03"));
+    }
+
+    @Test
+    public void everyStopSourceExportsAndNoCodeStaysEmpty() throws Exception {
+        String[] sources = {"edge-unplug", "v2l-export", "v2l-export-callback",
+                "completed-session-barrier", "l1-bms-negative",
+                "bms-terminal-callback"};
+        for (String source : sources) {
+            JSONObject s = finishedSession();
+            s.put("stopSource", source);
+            s.put("lastBmsStateName", JSONObject.NULL);
+            s.put("lastPackVoltageV", 402.0);
+            s.put("lastPackCurrentA", JSONObject.NULL);
+            s.put("lastPackPowerKw", JSONObject.NULL);
+            String row = ChargingCsvExporter.csv(new JSONArray().put(s)).split("\n")[1];
+            // No BMS code and no pack current/power: empty, never guessed.
+            assertTrue(source, row.endsWith(",31.0," + source + ",,402.0,,"));
+        }
+        assertTrue(ChargingCsvExporter.csvHeader().endsWith(
+                "stop_source,last_bms_state,last_pack_voltage_v,"
+                        + "last_pack_current_a,last_pack_power_kw\n"));
     }
 
     @Test

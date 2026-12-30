@@ -2017,6 +2017,8 @@
     "tariff_err_save": "Could not save tariff",
     "tariff_err_delete": "Could not delete tariff",
     "detail_tariff": "Tariff",
+    "detail_how_it_ended": "How it ended",
+    "no_bms_code": "no code reported",
     "tariff_err_rate_range": "Rates must be between 0 and 100000",
     "tariff_err_radius": "Match radius must be between 25 and 2000 m",
     "tariff_err_label": "Label is too long",

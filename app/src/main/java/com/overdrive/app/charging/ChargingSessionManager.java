@@ -333,6 +333,11 @@ public class ChargingSessionManager implements ChargingDetector.FusedStateListen
                     + " running so the taper tail is recorded");
             return;
         }
+        // Normal BMS finish / terminate arrives on this fused OFF edge, not
+        // the authoritative-stop callback (#2461). Snapshot before the close
+        // boundary; inferred sources are filtered inside. The taper branch
+        // above returns first, so a taper that resumes records nothing.
+        captureStopDiagnostics(source);
         if (socDb != null) {
             boolean boundaryDurable = socDb.hasDeferredPhysicalGenerations()
                     ? socDb.deferPhysicalChargingStop()
@@ -401,6 +406,7 @@ public class ChargingSessionManager implements ChargingDetector.FusedStateListen
         authoritativeStopPending = true;
         boolean analyticsEnabled = isAnalyticsRecordingReady();
         boolean hasOpenRow = socDb != null && socDb.getOpenChargingSessionStart() > 0;
+        captureStopDiagnostics(source);
         if (socDb != null) {
             boolean boundaryDurable = socDb.hasDeferredPhysicalGenerations()
                     ? socDb.deferPhysicalChargingStop(true)
@@ -442,6 +448,50 @@ public class ChargingSessionManager implements ChargingDetector.FusedStateListen
         logger.info("Authoritative charging stop (" + source + ") -- physical OFF; retaining the"
                 + " session row for " + (FINAL_COUNTER_GRACE_MS / 1000)
                 + "s to admit the final charged-energy callback");
+    }
+
+    /**
+     * Snapshot how this session ended (#2461) at the authoritative stop, while
+     * the last BMS state and pack sample are still the ones from charging.
+     * Data-only and best-effort: unknown values stay null, never guessed.
+     */
+    private void captureStopDiagnostics(String source) {
+        try {
+            if (socDb == null || !SocHistoryDatabase.isRecordableStopSource(source)) return;
+            long sessionStart = socDb.getChargingCloseTargetStart();
+            if (sessionStart <= 0) sessionStart = socDb.getOpenChargingSessionStart();
+            if (sessionStart <= 0) return;
+            Integer bmsCode = null;
+            Double packPowerKw = null;
+            VehicleDataMonitor vm = VehicleDataMonitor.getInstance();
+            ChargingStateData cs = vm != null ? vm.getChargingState() : null;
+            if (cs != null) {
+                // Only terminal-ish codes describe how it ended; a stale
+                // CHARGING read at unplug is not a BMS stop reason. READY and
+                // DISCHARGE_FINISHED are authoritative-off tokens, so they do
+                // map (see bmsStopStateName) and are recorded as-is.
+                if (!SocHistoryDatabase.bmsStopStateName(cs.stateCode).isEmpty()) {
+                    bmsCode = cs.stateCode;
+                }
+                if (!cs.isEstimated && Double.isFinite(cs.chargingPowerKW)
+                        && Math.abs(cs.chargingPowerKW) <= ChargingStateData.MAX_ABSOLUTE_POWER_KW) {
+                    packPowerKw = Math.abs(cs.chargingPowerKW);
+                }
+            }
+            Double packVoltageV = null;
+            Double packCurrentA = null;
+            BydVehicleData vd = vm != null ? vm.getVd() : null;
+            if (vd != null) {
+                if (Double.isFinite(vd.hvPackVoltage) && vd.hvPackVoltage > 0) {
+                    packVoltageV = vd.hvPackVoltage;
+                }
+                if (Double.isFinite(vd.hvPackCurrentAmps)) {
+                    packCurrentA = vd.hvPackCurrentAmps;
+                }
+            }
+            socDb.recordStopDiagnostics(sessionStart, source, bmsCode,
+                    packVoltageV, packCurrentA, packPowerKw);
+        } catch (Throwable ignored) {}
     }
 
     private boolean isPendingDatabaseEdge(boolean desired) {

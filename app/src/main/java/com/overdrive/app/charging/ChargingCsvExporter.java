@@ -22,7 +22,9 @@ public final class ChargingCsvExporter {
     public static String csvHeader() {
         return "date,start,end,duration_min,type,soc_start,soc_end,energy_kwh,energy_estimated,"
                 + "avg_power_kw,peak_power_kw,range_gained_km,cost,currency,electricity_rate,"
-                + "tariff,place,lat,lon,odometer_start_km,km_since_last_charge,temp_avg_c\n";
+                + "tariff,place,lat,lon,odometer_start_km,km_since_last_charge,temp_avg_c,"
+                + "stop_source,last_bms_state,last_pack_voltage_v,last_pack_current_a,"
+                + "last_pack_power_kw\n";
     }
 
     public static String csv(JSONArray sessions) {
@@ -60,6 +62,11 @@ public final class ChargingCsvExporter {
                 + "," + num(s, "startOdometerKm", 0)
                 + "," + num(s, "kmSinceLastCharge", 1)
                 + "," + num(s, "tempAvg", 1)
+                + "," + csv(optText(s, "stopSource"))
+                + "," + csv(optText(s, "lastBmsStateName"))
+                + "," + num(s, "lastPackVoltageV", 1)
+                + "," + num(s, "lastPackCurrentA", 1)
+                + "," + num(s, "lastPackPowerKw", 2)
                 + "\n";
     }
 

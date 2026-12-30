@@ -2440,6 +2440,24 @@ var CHARGING = {
             }
         }
 
+        // How it ended (#2461): only when a stop source was recorded.
+        // Unknown stays hidden; never guess car vs station.
+        var stopStat = document.getElementById('detailStopStat');
+        if (stopStat) {
+            if (s.stopSource) {
+                var stopParts = [s.stopSource];
+                if (s.lastBmsStateName) stopParts.push(s.lastBmsStateName);
+                else stopParts.push(this._t('charge.no_bms_code', 'no code reported'));
+                if (s.lastPackVoltageV != null) stopParts.push(this._num(s.lastPackVoltageV, 0) + ' V');
+                if (s.lastPackCurrentA != null) stopParts.push(this._num(s.lastPackCurrentA, 1) + ' A');
+                if (s.lastPackPowerKw != null) stopParts.push(this._num(s.lastPackPowerKw, 1) + ' kW');
+                this._setText('detailStop', stopParts.join(' · '));
+                stopStat.style.display = '';
+            } else {
+                stopStat.style.display = 'none';
+            }
+        }
+
         // Location row: place name (or coords) + a "view on map" button when we
         // have coordinates. Hidden entirely when no location was captured.
         // Remember coords for openSessionMap (the button routes through the
