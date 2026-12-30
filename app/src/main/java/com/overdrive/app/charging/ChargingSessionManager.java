@@ -458,35 +458,41 @@ public class ChargingSessionManager implements ChargingDetector.FusedStateListen
     private void captureStopDiagnostics(String source) {
         try {
             if (socDb == null || !SocHistoryDatabase.isRecordableStopSource(source)) return;
+            // A deferred newer generation means the close target is an older
+            // row still retrying; this stop must not land on it.
+            if (socDb.hasDeferredPhysicalGenerations()) return;
             long sessionStart = socDb.getChargingCloseTargetStart();
             if (sessionStart <= 0) sessionStart = socDb.getOpenChargingSessionStart();
             if (sessionStart <= 0) return;
             Integer bmsCode = null;
-            Double packPowerKw = null;
-            VehicleDataMonitor vm = VehicleDataMonitor.getInstance();
-            ChargingStateData cs = vm != null ? vm.getChargingState() : null;
-            if (cs != null) {
-                // Only terminal-ish codes describe how it ended; a stale
-                // CHARGING read at unplug is not a BMS stop reason. READY and
-                // DISCHARGE_FINISHED are authoritative-off tokens, so they do
-                // map (see bmsStopStateName) and are recorded as-is.
-                if (!SocHistoryDatabase.bmsStopStateName(cs.stateCode).isEmpty()) {
-                    bmsCode = cs.stateCode;
-                }
-                if (!cs.isEstimated && Double.isFinite(cs.chargingPowerKW)
-                        && Math.abs(cs.chargingPowerKW) <= ChargingStateData.MAX_ABSOLUTE_POWER_KW) {
-                    packPowerKw = Math.abs(cs.chargingPowerKW);
-                }
-            }
             Double packVoltageV = null;
             Double packCurrentA = null;
-            BydVehicleData vd = vm != null ? vm.getVd() : null;
+            Double packPowerKw = null;
+            VehicleDataMonitor vm = VehicleDataMonitor.getInstance();
+            VehicleDataMonitor.ChargingSnapshot snapshot =
+                    vm != null ? vm.getChargingSnapshot() : null;
+            BydVehicleData vd = snapshot != null ? snapshot.getVehicleData() : null;
             if (vd != null) {
-                if (Double.isFinite(vd.hvPackVoltage) && vd.hvPackVoltage > 0) {
+                // Raw BMS code, stored whenever reported (incl. V2L
+                // discharging 3/11); "no code" only when UNAVAILABLE.
+                if (vd.chargingState != BydVehicleData.UNAVAILABLE) {
+                    bmsCode = vd.chargingState;
+                }
+                if (Double.isFinite(vd.hvPackVoltage)
+                        && vd.hvPackVoltage >= 100 && vd.hvPackVoltage <= 1000) {
                     packVoltageV = vd.hvPackVoltage;
                 }
                 if (Double.isFinite(vd.hvPackCurrentAmps)) {
                     packCurrentA = vd.hvPackCurrentAmps;
+                }
+                // Measured pack power from the same snapshot (NaN when
+                // unknown), signed so V2L discharge keeps its sign. The
+                // derived charging power is a made-up 0.0 after the fused
+                // OFF edge, so it must not be used here.
+                if (Double.isFinite(vd.hvBatteryPowerKw)
+                        && Math.abs(vd.hvBatteryPowerKw)
+                                <= ChargingStateData.MAX_ABSOLUTE_POWER_KW) {
+                    packPowerKw = vd.hvBatteryPowerKw;
                 }
             }
             socDb.recordStopDiagnostics(sessionStart, source, bmsCode,

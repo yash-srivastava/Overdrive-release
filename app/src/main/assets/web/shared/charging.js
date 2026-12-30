@@ -2445,9 +2445,15 @@ var CHARGING = {
         var stopStat = document.getElementById('detailStopStat');
         if (stopStat) {
             if (s.stopSource) {
-                var stopParts = [s.stopSource];
-                if (s.lastBmsStateName) stopParts.push(s.lastBmsStateName);
-                else stopParts.push(this._t('charge.no_bms_code', 'no code reported'));
+                var stopKey = 'charge.stop_source_' + s.stopSource.replace(/-/g, '_');
+                var stopParts = [this._t(stopKey, s.stopSource)];
+                if (s.lastBmsStateName) {
+                    var bmsKey = 'charge.bms_state_' + s.lastBmsStateName.replace(/-/g, '_');
+                    stopParts.push(this._t(bmsKey, s.lastBmsStateName));
+                } else if (s.lastBmsStateCode != null) {
+                    stopParts.push(this._t('charge.bms_code', 'BMS code {code}',
+                        { code: s.lastBmsStateCode }));
+                } else stopParts.push(this._t('charge.no_bms_code', 'no code reported'));
                 if (s.lastPackVoltageV != null) stopParts.push(this._num(s.lastPackVoltageV, 0) + ' V');
                 if (s.lastPackCurrentA != null) stopParts.push(this._num(s.lastPackCurrentA, 1) + ' A');
                 if (s.lastPackPowerKw != null) stopParts.push(this._num(s.lastPackPowerKw, 1) + ' kW');

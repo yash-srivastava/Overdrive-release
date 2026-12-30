@@ -3022,6 +3022,9 @@ public class SocHistoryDatabase {
                         "UPDATE " + TABLE_CHARGING + " SET end_time = NULL, end_soc = NULL,"
                         + " energy_added_kwh = NULL, session_cost = -1, range_gained_km = -1,"
                         + " closed_by_sweep = 0, continuation_claimed = 0,"
+                        + " stop_source = '', last_bms_state_code = NULL,"
+                        + " last_bms_state_name = '', last_pack_voltage_v = NULL,"
+                        + " last_pack_current_a = NULL, last_pack_power_kw = NULL,"
                         + " integration_truncated = ?"
                         + " WHERE start_time = ?;")) {
                     upd.setInt(1, resumedIntegrationTruncated ? 1 : 0);
@@ -7077,15 +7080,24 @@ public class SocHistoryDatabase {
     }
 
     /**
-     * Stable English token for a BMS charging-state code (#2461), matching the
-     * vocabulary merged for the MQTT charging-stopped reason. Unknown codes and
-     * the no-code case stay empty: diagnostics must never guess a cause.
+     * Stable English token for a BMS charging-state code (#2461), covering
+     * every known code (cf. ChargingEventNotifier.stateLabel) so a reported
+     * code is never shown as "no code reported". Unknown codes and the
+     * no-code case stay empty: diagnostics must never guess a cause.
      */
     public static String bmsStopStateName(Integer code) {
         if (code == null) return "";
         switch (code) {
             case ChargingStateData.CHARGING_BATTERY_STATE_READY:
                 return "ready";
+            case ChargingStateData.CHARGING_BATTERY_STATE_CHARGING:
+                return "charging";
+            case ChargingStateData.CHARGING_BATTERY_STATE_DISCHARG:
+                return "discharging";
+            case ChargingStateData.CHARGING_BATTERY_STATE_DISCHARG_CBU:
+                return "discharging-cbu";
+            case ChargingStateData.CHARGING_BATTERY_STATE_IDLE:
+                return "idle";
             case ChargingStateData.CHARGING_BATTERY_STATE_DISCHARG_FINISH:
                 return "discharge-finished";
             case ChargingStateData.CHARGING_BATTERY_STATE_CHARG_FINISH:
@@ -7132,7 +7144,7 @@ public class SocHistoryDatabase {
      * retry must not overwrite the stop that actually ended the session.
      * Never throws; a diagnostics write must not break session close.
      */
-    public void recordStopDiagnostics(long sessionStart, String stopSource,
+    public synchronized void recordStopDiagnostics(long sessionStart, String stopSource,
             Integer bmsStateCode, Double packVoltageV, Double packCurrentA,
             Double packPowerKw) {
         try {
@@ -7144,7 +7156,7 @@ public class SocHistoryDatabase {
                             + " SET stop_source = ?, last_bms_state_code = ?,"
                             + " last_bms_state_name = ?, last_pack_voltage_v = ?,"
                             + " last_pack_current_a = ?, last_pack_power_kw = ?"
-                            + " WHERE start_time = ?"
+                            + " WHERE start_time = ? AND end_time IS NULL"
                             + " AND (stop_source IS NULL OR stop_source = '');")) {
                 p.setString(1, stopSource);
                 if (bmsStateCode != null) p.setInt(2, bmsStateCode);
@@ -10207,7 +10219,8 @@ public class SocHistoryDatabase {
         "range_gained_km, gun_state, is_dc, electricity_rate, currency, session_cost, time_to_full_min, " +
         "hv_temp_high, hv_temp_low, hv_temp_avg, start_lat, start_lng, place_label, start_odometer_km, " +
         "tariff_id, tariff_label, energy_source, energy_soc_kwh, energy_incomplete, " +
-        "counter_energy_kwh";
+        "counter_energy_kwh, stop_source, last_bms_state_code, last_bms_state_name, " +
+        "last_pack_voltage_v, last_pack_current_a, last_pack_power_kw";
 
     private static Object jsonSoc(double v) {
         return Double.isFinite(v) && v >= 0.0 && v <= 100.0
