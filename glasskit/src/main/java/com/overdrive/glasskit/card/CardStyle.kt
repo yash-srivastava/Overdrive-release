@@ -43,8 +43,9 @@ data class CardStyle(
  * reading's own), its [unit] (null: the car's own display units; else a CarValueFormat.unitChoices wire), its glyph
  * ([iconHidden]), a gauge or bar's own range ([min], [max], NaN: the catalog's) and the bounds past which it shows in
  * the warning colour ([warnBelow], [warnAbove], NaN: none), all in the reading's catalog unit; for a control what a
- * tap sends ([tap]: null toggles or steps through; "on", "off" or one of its choices sends just that) and [hold]: a
- * hold confirms every press (a risky control always needs one).
+ * tap sends ([tap]: null toggles or steps through; "on", "off" or one of its choices sends just that), [hold]: a
+ * hold confirms every press (a risky control always needs one) and [showLevels]: level bars under a seat
+ * heating/ventilation key (off by default).
  */
 data class CardTile(
     val style: String? = null,
@@ -59,6 +60,7 @@ data class CardTile(
     val warnBelow: Double = Double.NaN,
     val warnAbove: Double = Double.NaN,
     val tap: String? = null,
+    val showLevels: Boolean = false,
 ) {
     companion object {
         @JvmField val DEFAULT = CardTile()
