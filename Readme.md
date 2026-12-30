@@ -41,6 +41,8 @@ Download the latest APK from [GitHub Releases](https://github.com/yash-srivastav
 1. **Authorize ADB:** On first launch, accept the ADB authentication prompt on your device screen.
 2. **Background Persistence:** In Settings, ensure the **"Disable Autostart"** toggle is **unchecked**. This is critical for reliable background operation. On firmware with the BYD auto-start dialog, the setup guide's opt-in automatic recheck verifies the switch after an update (one pass, at most three attempts per install, when parked with the screen on). The WebUI dashboard shows the last observed switch state and time, not a live firmware reading. An unverified state may require an in-car check.
 
+3. In **Vehicle Setup**, ATTO 2 DM-i owners can select **Active (7.8 kWh)** or **Boost (18.0 kWh)**. The trim sets the battery capacity, and both use the existing ATTO 2 artwork.
+
 > ⚠️ **CRITICAL: Hard Reboot Required**
 > After the first installation and initial run, you must hard reboot the device:
 > Press and hold the **Volume Down** button for 5 seconds. Wait for the system to fully restart.

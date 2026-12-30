@@ -420,11 +420,12 @@ public class ModelsApiHandler {
         }
         JSONObject patch = new JSONObject();
         boolean modelSelectionChanged = false;
-        boolean selectedModelPhev = false;
+        final boolean selectedModelPhev;
+        JSONObject manifest = incoming.has("modelId") || incoming.optBoolean("clearModelSelection", false)
+                ? readManifest() : null;
         if (incoming.has("modelId")) {
             String id = incoming.optString("modelId");
             // Validate against manifest so a typo or stale client can't poison the config.
-            JSONObject manifest = readManifest();
             JSONObject selectedModel = manifest != null ? findModel(manifest, id) : null;
             if (manifest != null && selectedModel == null) {
                 HttpResponse.sendJsonError(out, Messages.get("errors.models_unknown_id_with_id", id));
@@ -436,13 +437,15 @@ public class ModelsApiHandler {
             selectedModelPhev =
                 selectedModel != null && selectedModel.optBoolean("phev", false);
         } else if (incoming.optBoolean("clearModelSelection", false)) {
-            JSONObject manifest = readManifest();
+            selectedModelPhev = false;
             String defaultId = manifest != null
                     ? manifest.optString("default", "seal")
                     : "seal";
             patch.put("modelId", defaultId);
             patch.put("modelSource", VehicleModelSelection.SOURCE_UNSET);
             modelSelectionChanged = true;
+        } else {
+            selectedModelPhev = false;
         }
         boolean nominalChangeRequested =
             incoming.has("nominalKwh") && !incoming.isNull("nominalKwh");
@@ -521,7 +524,7 @@ public class ModelsApiHandler {
             && patch.optString("modelId", "").equals(displayFallback(storedModelIdStrict(), readManifest(), null));
         final boolean changesModelSelection = modelSelectionChanged && !confirmsModel;
         final boolean changesNominal = nominalChangeRequested || nominalClearRequested;
-        final double replacementNominal = nominalClearRequested ? 0 : requestedNominalKwh;
+        final double replacementNominal = nominalChangeRequested ? requestedNominalKwh : 0;
         final double selectedModelNominal = changesModelSelection
             ? nominalKwhForModelId(patch.optString("modelId", ""))
             : 0;
@@ -566,10 +569,17 @@ public class ModelsApiHandler {
                     // Capture all config-derived estimator inputs before
                     // acquiring its mutation lock. The stable order is always
                     // config -> estimator.
-                    final double configuredUserNominal =
-                        changesNominal
-                            ? replacementNominal
-                            : UnifiedConfigManager.readVehicleNominalKwhStrict();
+                    boolean clearTrimNominal = !changesNominal && changesExplicitTrim(
+                        manifest, storedModelIdStrict(), patch.optString("modelId", ""));
+                    if (clearTrimNominal) {
+                        try {
+                            patch.put("nominalKwh", JSONObject.NULL);
+                        } catch (org.json.JSONException invalidPatch) {
+                            throw new IllegalStateException("Could not clear previous trim capacity", invalidPatch);
+                        }
+                    }
+                    final double configuredUserNominal = changesNominal || clearTrimNominal
+                        ? replacementNominal : UnifiedConfigManager.readVehicleNominalKwhStrict();
                     final boolean[] configSaved = {false};
                     estimator.runWithEstimatorLock(() -> {
                         if (!estimator.isInitializationReady()) {
@@ -587,7 +597,7 @@ public class ModelsApiHandler {
                             android.content.Context appCtx =
                                 com.overdrive.app.daemon.CameraDaemon.getAppContext();
                             estimator.autoDetectCarModelFromConfigSnapshot(
-                                appCtx, selectedModelNominal, selectedModelPacks);
+                                appCtx, selectedModelNominal, selectedModelPacks, selectedModelPhev);
                             estimator.seedInitialEstimate();
                         } catch (Throwable t) {
                             logger.warn(TAG + ": SOH re-seed after model change deferred: "
@@ -959,7 +969,7 @@ public class ModelsApiHandler {
         }
         openToApps(modelsDir);
 
-        File tmp = new File(modelsDir, fileName + ".tmp");
+        File tmp = null;
         File dest = new File(modelsDir, fileName);
 
         HttpURLConnection conn = null;
@@ -976,6 +986,8 @@ public class ModelsApiHandler {
             if (contentLength > 0) ds.totalBytes = contentLength;
 
             MessageDigest md = MessageDigest.getInstance("SHA-256");
+            // Several profile IDs may download the same mesh at the same time.
+            tmp = File.createTempFile(fileName + ".", ".tmp", modelsDir);
 
             try (InputStream in = conn.getInputStream();
                  FileOutputStream fos = new FileOutputStream(tmp)) {
@@ -995,7 +1007,6 @@ public class ModelsApiHandler {
                 ds.errorCode = "corrupt";
                 ds.state = "error";
                 ds.error = "Size mismatch (got " + tmp.length() + ", expected " + expectedSize + ")";
-                tmp.delete();
                 return;
             }
             if (expectedSha != null && !expectedSha.isEmpty()) {
@@ -1005,20 +1016,17 @@ public class ModelsApiHandler {
                     ds.state = "error";
                     ds.error = "SHA-256 mismatch";
                     logger.warn(TAG + ": hash mismatch for " + id + ": got=" + actualSha + " want=" + expectedSha);
-                    tmp.delete();
                     return;
                 }
             }
 
-            if (dest.exists()) dest.delete();
+            tmp.setReadable(true, false);
             if (!tmp.renameTo(dest)) {
                 ds.errorCode = "storage";
                 ds.state = "error";
                 ds.error = "Rename failed";
-                tmp.delete();
                 return;
             }
-            dest.setReadable(true, false);
             cachedModelValidations.clear();
             ds.state = "done";
             logger.info(TAG + ": downloaded " + id + " -> " + dest.getAbsolutePath() + " (" + dest.length() + " bytes)");
@@ -1028,8 +1036,8 @@ public class ModelsApiHandler {
             ds.state = "error";
             ds.error = e.getClass().getSimpleName() + ": " + e.getMessage();
             logger.warn(TAG + ": download failed for " + id + ": " + e.getMessage());
-            tmp.delete();
         } finally {
+            if (tmp != null) tmp.delete();
             if (conn != null) conn.disconnect();
         }
     }
@@ -1143,6 +1151,15 @@ public class ModelsApiHandler {
         if (model == null) return null;
         String name = model.optString("name", "").trim();
         return name.isEmpty() ? null : name;
+    }
+
+    // A different explicit trim has its own pack and must not inherit the previous car's override.
+    static boolean changesExplicitTrim(JSONObject manifest, String previousId, String selectedId) {
+        if (manifest == null || selectedId.equals(previousId)) return false;
+        JSONObject previous = findModel(manifest, previousId);
+        JSONObject selected = findModel(manifest, selectedId);
+        return (previous != null && !previous.optString("trim").isEmpty())
+            || (selected != null && !selected.optString("trim").isEmpty());
     }
 
     private static JSONObject findModel(JSONObject manifest, String id) {

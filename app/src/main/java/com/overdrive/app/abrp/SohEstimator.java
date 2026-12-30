@@ -301,6 +301,11 @@ public class SohEstimator {
      */
     private boolean setAutoNominalCapacityKwhLocked(
             double capacityKwh, String source) {
+        return setAutoNominalCapacityKwhLocked(capacityKwh, source, false);
+    }
+
+    private boolean setAutoNominalCapacityKwhLocked(
+            double capacityKwh, String source, boolean modelPhev) {
         if (initializationState != InitializationState.READY) {
             logger.warn("Auto nominal ignored while SOH initialization is "
                 + initializationState);
@@ -317,8 +322,9 @@ public class SohEstimator {
 
         // Drivetrain-aware floor. The flat BEV floor (15 kWh) made it impossible
         // for auto-detect to land a real PHEV pack.
-        double floor = isPhevForCapacityFloor()
-            ? MIN_PLAUSIBLE_KWH_PHEV : MIN_PLAUSIBLE_KWH;
+        boolean smallPhevPack = capacityKwh < MIN_PLAUSIBLE_KWH
+            && (modelPhev || isPhevForCapacityFloor());
+        double floor = smallPhevPack ? MIN_PLAUSIBLE_KWH_PHEV : MIN_PLAUSIBLE_KWH;
         if (capacityKwh < floor || capacityKwh > MAX_PLAUSIBLE_KWH) {
             logger.warn("Rejecting implausible nominal capacity: " + capacityKwh
                 + " kWh (valid range: " + floor + "-" + MAX_PLAUSIBLE_KWH + ")");
@@ -930,7 +936,8 @@ public class SohEstimator {
                 double modelKwh = readModelNominalFromManifest();
                 double[] modelPackKwh =
                     com.overdrive.app.server.ModelsApiHandler.packKwhForSelectedModel();
-                autoDetectCarModelFromConfigSnapshot(context, modelKwh, modelPackKwh);
+                boolean modelPhev = com.overdrive.app.server.ModelsApiHandler.isSelectedModelPhev();
+                autoDetectCarModelFromConfigSnapshot(context, modelKwh, modelPackKwh, modelPhev);
                 return null;
             });
         } catch (com.overdrive.app.server.ModelsApiHandler
@@ -941,23 +948,25 @@ public class SohEstimator {
     }
 
     /**
-     * Run detection from a model nominal and pack sizes captured while the
-     * caller held the stable config lock. This method never reads UnifiedConfig.
+     * Run detection from model capacity and drivetrain captured while the
+     * caller held the stable config lock.
      */
     public void autoDetectCarModelFromConfigSnapshot(
-            android.content.Context context, double modelKwh, double[] modelPackKwh) {
+            android.content.Context context, double modelKwh, double[] modelPackKwh,
+            boolean modelPhev) {
         synchronized (autoDetectLock) {
             if (initializationState != InitializationState.READY) {
                 logger.warn("autoDetectCarModel deferred while SOH initialization is "
                     + initializationState);
                 return;
             }
-            autoDetectCarModelInternal(context, modelKwh, modelPackKwh);
+            autoDetectCarModelInternal(context, modelKwh, modelPackKwh, modelPhev);
         }
     }
 
     private void autoDetectCarModelInternal(
-            android.content.Context context, double modelKwh, double[] modelPackKwh) {
+            android.content.Context context, double modelKwh, double[] modelPackKwh,
+            boolean modelPhev) {
         modelPackPending = false;
         // User override always wins — never let auto-detect demote it.
         if ("user".equals(nominalSource) && nominalCapacityKwh > 0) {
@@ -974,14 +983,15 @@ public class SohEstimator {
         // model variants exist (Seal 61.44 kWh vs 82.5 kWh). A model the
         // manifest lists with several pack sizes picks one from the car.
         try {
-            if (modelKwh >= MIN_PLAUSIBLE_KWH && modelKwh <= MAX_PLAUSIBLE_KWH) {
-                double[] packSizes = modelPackSizes(modelKwh, modelPackKwh);
+            double modelFloor = modelPhev ? MIN_PLAUSIBLE_KWH_PHEV : MIN_PLAUSIBLE_KWH;
+            if (modelKwh >= modelFloor && modelKwh <= MAX_PLAUSIBLE_KWH) {
+                double[] packSizes = modelPackSizes(modelKwh, modelPackKwh, modelFloor);
                 if (packSizes.length > 1) {
-                    if (applyModelPackSizeLocked(context, modelKwh, packSizes)) {
+                    if (applyModelPackSizeLocked(context, modelKwh, packSizes, modelPhev)) {
                         return;
                     }
                 } else if (setAutoNominalCapacityKwhLocked(
-                        modelKwh, SOURCE_USER_MODEL)) {
+                        modelKwh, SOURCE_USER_MODEL, modelPhev)) {
                     logger.info("autoDetectCarModel: nominal " + modelKwh
                         + " kWh from user-selected model");
                     return;
@@ -1145,14 +1155,15 @@ public class SohEstimator {
      * already in use) applies and the choice is retried.
      */
     private boolean applyModelPackSizeLocked(
-            android.content.Context context, double defaultKwh, double[] packSizes) {
+            android.content.Context context, double defaultKwh, double[] packSizes,
+            boolean modelPhev) {
         if (SOURCE_USER_MODEL_VARIANT.equals(nominalSource)
                 && isListedPackSize(nominalCapacityKwh, packSizes)) {
             return true;
         }
         double chosen = modelPackSizeFromCarLocked(context, packSizes);
         if (chosen > 0
-                && setAutoNominalCapacityKwhLocked(chosen, SOURCE_USER_MODEL_VARIANT)) {
+                && setAutoNominalCapacityKwhLocked(chosen, SOURCE_USER_MODEL_VARIANT, modelPhev)) {
             return true;
         }
         modelPackPending = true;
@@ -1162,7 +1173,7 @@ public class SohEstimator {
                 && isListedPackSize(nominalCapacityKwh, packSizes)) {
             return true;
         }
-        if (!setAutoNominalCapacityKwhLocked(defaultKwh, SOURCE_USER_MODEL)) return false;
+        if (!setAutoNominalCapacityKwhLocked(defaultKwh, SOURCE_USER_MODEL, modelPhev)) return false;
         logger.info("autoDetectCarModel: nominal " + defaultKwh
             + " kWh from user-selected model until a reading picks one of "
             + java.util.Arrays.toString(packSizes) + " kWh");
@@ -1244,12 +1255,12 @@ public class SohEstimator {
     }
 
     /** The model's pack sizes, ascending and with the default; one entry for a single-size model. */
-    static double[] modelPackSizes(double defaultKwh, double[] listedKwh) {
+    private static double[] modelPackSizes(double defaultKwh, double[] listedKwh, double floor) {
         java.util.TreeSet<Double> sizes = new java.util.TreeSet<>();
         sizes.add(defaultKwh);
         if (listedKwh != null) {
             for (double kwh : listedKwh) {
-                if (kwh >= MIN_PLAUSIBLE_KWH && kwh <= MAX_PLAUSIBLE_KWH) sizes.add(kwh);
+                if (kwh >= floor && kwh <= MAX_PLAUSIBLE_KWH) sizes.add(kwh);
             }
         }
         double[] out = new double[sizes.size()];
@@ -1933,7 +1944,7 @@ public class SohEstimator {
         double persistedNominal = Double.parseDouble(capacity);
         if (Double.isNaN(persistedNominal)
                 || Double.isInfinite(persistedNominal)
-                || persistedNominal < MIN_PLAUSIBLE_KWH
+                || persistedNominal < MIN_PLAUSIBLE_KWH_PHEV
                 || persistedNominal > MAX_PLAUSIBLE_KWH) {
             throw new IllegalArgumentException(
                 "persisted nominal outside plausible range: "

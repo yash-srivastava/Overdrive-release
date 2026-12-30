@@ -2421,6 +2421,8 @@ class DashboardFragment : Fragment() {
             "atto3", "atto-3" -> "BYD Atto 3"
             "atto3evo", "atto3-evo", "atto-3-evo" -> "BYD Atto 3 Evo"
             "atto2", "atto-2" -> "BYD Atto 2"
+            "atto2-dmi-7-8" -> "BYD ATTO 2 DM-i Active"
+            "atto2-dmi-18" -> "BYD ATTO 2 DM-i Boost"
             "atto1", "atto-1" -> "BYD Atto 1"
             "han" -> "BYD Han"
             "tang" -> "BYD Tang"
