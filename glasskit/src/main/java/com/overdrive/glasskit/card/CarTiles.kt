@@ -777,7 +777,7 @@ class ControlFace(ctx: Context, private val id: String) : CardFace(ctx) {
                         val st = stateFit.of(stateText, stateP, d * .62f)
                         c.drawText(st, 0, st.length, cx - stateFit.width / 2f, stateP.baselineFor(ny + nameP.textSize + 4f * u), stateP)
                     }
-                } else if (note.isNotEmpty() || !showGlyph) {
+                } else if (note.isNotEmpty() || (!showGlyph && seatBars() == null)) {
                     val line = if (note.isNotEmpty()) note else name
                     val p = if (note.isNotEmpty()) stateP else nameP
                     val st = stateFit.of(line, p, d * .8f)
