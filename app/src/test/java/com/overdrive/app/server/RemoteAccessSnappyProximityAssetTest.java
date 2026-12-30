@@ -66,7 +66,7 @@ public class RemoteAccessSnappyProximityAssetTest {
         assertFalse(html.contains("three consecutive"));
         assertTrue(html.contains("data-i18n=\"remote_access.timing_defaults_hint\">Defaults: 2 s unlock window, 1 s unlock confirmation, 6 s departure window, 2 s lock confirmation, 10 s cooldown."));
         assertTrue(html.contains("data-i18n=\"remote_access.grace_quiet_hint\">"));
-        assertEquals(1, count(html, "remote-access.js?v=56")); // 18 Oct bumped to 24; 19 Oct (fob trigger switch) to 25; 20 Oct (snappy locks) to 26; 22 Oct (car-on pause) to 27; 2 Nov (fob car-on pause; Hebrew i18n) to 28; 7 Nov (roster awaiting connection) to 29; 15 Nov (phone priority, key inside) to 30; 18 Nov (parked Bluetooth safe zones) to 31; 26 Nov (parked phone audio, #1084) to 32; 27 Nov (safe-zone Bluetooth after an unlocked walk-away) to 33; connectionless BLE probe to 34; nested server-text codes to 35; repeated BLE diagnostics to 36; key-fob-only BLE diagnostics to 37; key-fob-only setup to 38; localized request errors and key fob source to 40; event times in the app language to 41; D50F keyfob experiment (#1860) to 42; reconnect reasons and native-check plural to 43; label/value punctuation and key fob window sentence to 44; Sealion 7 walk-away option to 45; BYD100F cloud fallback switch stays live to 48; DiLink 5 keyfob detection test (#2370) to 50; save-before-load and unapplied-save guards to 52; one page in the new interface (#1944) to 53; DiLink 5 without parked keep-alive to 54; answers checked against a new read to 55; Sealion 7 powered Park (#2071) to 56
+        assertEquals(1, count(html, "remote-access.js?v=57")); // 18 Oct bumped to 24; 19 Oct (fob trigger switch) to 25; 20 Oct (snappy locks) to 26; 22 Oct (car-on pause) to 27; 2 Nov (fob car-on pause; Hebrew i18n) to 28; 7 Nov (roster awaiting connection) to 29; 15 Nov (phone priority, key inside) to 30; 18 Nov (parked Bluetooth safe zones) to 31; 26 Nov (parked phone audio, #1084) to 32; 27 Nov (safe-zone Bluetooth after an unlocked walk-away) to 33; connectionless BLE probe to 34; nested server-text codes to 35; repeated BLE diagnostics to 36; key-fob-only BLE diagnostics to 37; key-fob-only setup to 38; localized request errors and key fob source to 40; event times in the app language to 41; D50F keyfob experiment (#1860) to 42; reconnect reasons and native-check plural to 43; label/value punctuation and key fob window sentence to 44; Sealion 7 walk-away option to 45; BYD100F cloud fallback switch stays live to 48; DiLink 5 keyfob detection test (#2370) to 50; save-before-load and unapplied-save guards to 52; one page in the new interface (#1944) to 53; DiLink 5 without parked keep-alive to 54; answers checked against a new read to 55; Sealion 7 powered Park (#2071) to 56; Sealion 7 preconditioning unlock (#2073) to 57
     }
 
     @Test
@@ -180,6 +180,28 @@ public class RemoteAccessSnappyProximityAssetTest {
         // Neighbouring keys are still there.
         assertTrue(remoteAccess.has("cloud_fallback_desc"));
         assertTrue(remoteAccess.has("fast_unlock_defaults"));
+    }
+
+    @Test
+    public void preconditioningCloudUnlockIsAnIndependentRuleWithPrerequisites() throws Exception {
+        String html = readRepositoryFile(PAGE);
+        int primaryRule = html.indexOf("id=\"raPreheatRule\"");
+        int consentRule = html.indexOf("id=\"raPreheatCloudUnlockRule\" hidden", primaryRule);
+        assertTrue(primaryRule >= 0 && consentRule > primaryRule);
+        assertTrue(html.contains("id=\"raPreheatCloudUnlock\" aria-labelledby=\"raPreheatCloudUnlockTitle\" "
+                + "aria-describedby=\"raPreheatCloudUnlockDetail\" disabled>"));
+
+        JSONObject catalog = new JSONObject(readRepositoryFile(EN)).getJSONObject("remote_access");
+        for (String key : new String[] {"preheat_unlock_detail", "preheat_cloud_unlock", "preheat_cloud_unlock_detail"}) {
+            assertTrue(html.contains("data-i18n=\"remote_access." + key + "\">" + catalog.getString(key) + "<"));
+        }
+        assertTrue(catalog.getString("preheat_unlock_detail").contains("started by a cloud preset"));
+        assertTrue(catalog.getString("preheat_cloud_unlock_detail").contains("Cloud fallback and vehicle confirmation"));
+
+        String script = readRepositoryFile(SCRIPT);
+        assertTrue(script.contains("el('raPreheatCloudUnlock').checked = config.preheatCloudUnlock === true;"));
+        assertTrue(script.contains("if (state.preheatCloudUnlockEdited && !actionsLocked())"));
+        assertTrue(script.contains("config.preheatCloudUnlock = el('raPreheatCloudUnlock').checked;"));
     }
 
     @Test

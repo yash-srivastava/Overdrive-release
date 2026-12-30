@@ -47,6 +47,14 @@ public final class DiLink5DaemonPowerReader {
         return READER.readNow();
     }
 
+    static boolean preheatReconnectAllowed() {
+        synchronized (READER) {
+            Scope scope = currentScope();
+            return READER.preheatReconnect && scope != null && scope.same(READER.cachedScope)
+                    && fresh(READER.observedAtMs, SystemClock.elapsedRealtime());
+        }
+    }
+
     private static volatile int relayedDriverLock = -1;
     private static volatile long relayedDriverLockAtMs = -1L;
 
@@ -164,6 +172,7 @@ public final class DiLink5DaemonPowerReader {
         private Scope cachedScope;
         private long cachedAtMs = -1L;
         private long observedAtMs = -1L;
+        private boolean preheatReconnect;
         private int cachedPower = BydVehicleData.UNAVAILABLE;
 
         Reader(Clock clock, ScopeSource scopes, Transport transport,
@@ -227,6 +236,7 @@ public final class DiLink5DaemonPowerReader {
                 cachedScope = requestedScope;
                 cachedAtMs = completed;
                 observedAtMs = integral(payload.get("observedAtElapsedMs"));
+                preheatReconnect = !requestedScope.bodywork && Boolean.TRUE.equals(payload.opt("preheatReconnect"));
                 cachedPower = power;
                 int lock = payload.optInt("driverLock", -1);
                 relayedDriverLock = lock == 1 || lock == 2 ? lock : -1;
@@ -253,6 +263,7 @@ public final class DiLink5DaemonPowerReader {
         }
 
         private void clear() {
+            preheatReconnect = false;
             cachedScope = null;
             cachedAtMs = -1L;
             observedAtMs = -1L;

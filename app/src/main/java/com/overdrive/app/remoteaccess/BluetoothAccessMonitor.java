@@ -315,13 +315,14 @@ public final class BluetoothAccessMonitor {
             if (!persisted.optBoolean("keepBluetoothOn")) return "shared_bluetooth_off";
             if (UnifiedConfigManager.isVehicleOnOnlyMode()) return "vehicle_on_only";
             int power = VehiclePowerReader.readNow(context);
-            // Remote preconditioning only: keep sampling so an arrival can
-            // unlock. This runs in the app process, so the remote session is
-            // read from the daemon over the loopback channel (cached, see
-            // AcParkedProximity). A departure sampled here still cannot lock:
-            // dispatch keeps the strict power gate for locks.
+            if (power == 0) {
+                AcParkedProximity.observePoweredOffFromAppProcess();
+                return null;
+            }
+            if (persisted.optBoolean(Sealion7Preheat.SETTING) && Sealion7Preheat.selected()
+                    && DiLink5DaemonPowerReader.preheatReconnectAllowed()) return null;
             if (power > 0 && AcParkedProximity.allowsUnlockFromAppProcess(power)) return null;
-            return power == 0 ? null : power > 0 ? "vehicle_on" : "power_unknown";
+            return power > 0 ? "vehicle_on" : "power_unknown";
         } catch (Throwable unavailable) { return "settings_unavailable"; }
     }
 
@@ -362,7 +363,7 @@ public final class BluetoothAccessMonitor {
         private String lastDiagnostic;
         // This worker's latest camera-daemon safe-zone directive; never shared with another phone's worker.
         private boolean safeZoneBluetoothDisable;
-        private boolean poweredVisitActive;
+        private boolean fastObservation;
         private long safeZoneBluetoothDirectiveAtElapsedMs = -1L;
 
         private final DepartureScan departureScan;
@@ -498,9 +499,9 @@ public final class BluetoothAccessMonitor {
                 }
                 // Include native checks and reporting in both sample budgets.
                 // Connected phones need fresh samples for approach confirmation;
-                // keep powered visits and unproven links on the connected sampling cadence.
+                // watch powered visits, pending preheat connections, and unproven links at the connected cadence.
                 // reconnect.tick independently enforces the shared three-second retry spacing.
-                long intervalMs = connected || connectionProof.unprovenLink || poweredVisitActive ? CONNECTED_INTERVAL_MS
+                long intervalMs = connected || connectionProof.unprovenLink || fastObservation ? CONNECTED_INTERVAL_MS
                         : BluetoothPhoneReconnectController.RETRY_INTERVAL_MS;
                 long sleepMs = Math.max(100, intervalMs
                         - (SystemClock.elapsedRealtime() - cycleStartedMs));
@@ -604,7 +605,7 @@ public final class BluetoothAccessMonitor {
     private boolean publish(Integer raw, boolean connected, String reason, long observedAtElapsedMs,
             BluetoothConnectionStateReader.Snapshot connectionProof, Integer power) {
         HttpURLConnection connection = null;
-        poweredVisitActive = false;
+        fastObservation = false;
         try {
             JSONObject radio = SharedBluetoothKeepAliveController.runtime(context);
             JSONObject observation = new JSONObject().put("command", "remoteAccessObservation")
@@ -650,7 +651,7 @@ public final class BluetoothAccessMonitor {
                 response = new JSONObject(new String(bytesOut.toByteArray(), StandardCharsets.UTF_8));
             }
             if (!response.optBoolean("success")) return false;
-            poweredVisitActive = response.optBoolean("poweredVisitActive");
+            fastObservation = response.optBoolean("poweredVisitActive") || response.optBoolean("watchPreheatConnection");
             safeZoneBluetoothDisable = response.optBoolean("safeZoneBluetoothDisable", false);
             safeZoneBluetoothDirectiveAtElapsedMs = response.optLong("safeZoneBluetoothDirectiveAtElapsedMs", -1L);
             return safeZoneBluetoothDirectiveAtElapsedMs >= 0;

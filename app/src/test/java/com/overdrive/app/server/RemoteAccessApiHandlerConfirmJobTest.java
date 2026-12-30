@@ -190,8 +190,7 @@ public class RemoteAccessApiHandlerConfirmJobTest {
                 + "                    return;\n"
                 + "                }\n"
                 + "                pendingJob.supersede(action);\n"
-                + "            }\n"
-                + "            VehicleCommandRouter.VehicleCommand command = \"unlock\".equals(action)";
+                + "            }\n";
         assertEquals(1, count(decision, rule));
         assertEquals(1, count(handler, "\"Command already in progress\""));
         assertEquals("Command already in progress", DiLink5GateActuationPolicy.CONFIRM_JOB_IN_PROGRESS_TEXT);
@@ -200,7 +199,8 @@ public class RemoteAccessApiHandlerConfirmJobTest {
         int secondCooldown = decision.lastIndexOf("recordAction(action, \"blocked\", \"Cooldown active\");");
         int pending = decision.indexOf(rule);
         int dispatch = decision.indexOf("executeSdkOnly(command)");
-        assertTrue(secondCooldown > 0 && pending > secondCooldown && dispatch > pending);
+        int command = decision.indexOf("VehicleCommandRouter.VehicleCommand command =", pending);
+        assertTrue(secondCooldown > 0 && pending > secondCooldown && command > pending && dispatch > command);
         assertEquals(2, count(handler, "\"Cooldown active\""));
         // The reference is replaced under ACTION only; volatile for the gate's read.
         assertTrue(handler.contains("private static volatile ConfirmJob pendingConfirmJob;"));

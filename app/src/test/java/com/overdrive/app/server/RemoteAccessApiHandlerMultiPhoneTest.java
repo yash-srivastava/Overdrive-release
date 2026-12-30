@@ -76,6 +76,7 @@ public class RemoteAccessApiHandlerMultiPhoneTest {
                 + "                    phone.calibration.clear();\n"
                 + "                    phone.satisfiedEpisodeId = 0;\n"
                 + "                }\n"
+                + "                phone.preheatArrival.resetEvidence();\n"
                 + "                phone.poweredVisit.reset(\"collector_changed\");\n"
                 + "                phone.poweredEvaluator.reset();\n"
                 + "                phone.poweredProofMs = -1;\n"

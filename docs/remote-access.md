@@ -90,9 +90,44 @@ before walking away again. Keep the physical key with the tester.
 
 ## Climate preconditioning presets
 
-Ordinary proximity actions require confirmed vehicle power-off. A dashboard
-climate preset can otherwise issue a full local power-on, making proximity unlock
-ineligible even while the car is locked. On supported legacy platforms, when
+On an explicitly selected DiLink 5 Sealion 7, remote preconditioning can open an
+additional arrival window for a trusted phone. BYD app starts, OverDrive presets,
+automations and MQTT can all initiate a cloud climate session. The car must report an active
+remote-start session, Park, zero speed, a released brake, a locked door and closed doors
+and lids. The READY indicators can stay low during climate operation or rise together
+with heating. A brake event, an observed unlock or a cabin door opening during the
+session closes the window. A driver belt reminder, when available, also blocks unlock.
+The buckle can report fastened while remote heating runs in an empty car.
+OverDrive must already be observing the locked car and closed cabin doors when
+the remote session starts. If the collector restarts during heating or loses
+that observation, a new remote session is required for preconditioning unlock.
+With this option enabled, a trusted phone must show sustained weak connected Away readings
+before reaching Near. The minimum Away time is the configured Near dwell with a
+two-second floor. The approach can begin before heating starts. Ending heating while
+the phone stays beside the car does not create another arrival, and a short Bluetooth
+dropout on its own does not establish Away. With this option enabled, a pending Bluetooth
+reconnect is checked at the connected sampling interval during preconditioning or when
+the vehicle reading is unavailable. This does not shorten the retry interval, count a
+request as a connection or authorize an unlock with an expired reading.
+OverDrive records the used session before dispatch so restarting it cannot grant
+another unlock for the same session. Pairing, safe zones and Learning mode still apply.
+
+Local preconditioning unlock requires the OEM door-control permissions granted to
+the installed app, verified write polarity for this firmware and an unarmed alarm.
+Cloud unlock during preconditioning has a separate opt-in that defaults off, including
+for owners with an existing cloud fallback preference. It requires vehicle confirmation,
+enabled cloud fallback, and an authenticated account whose VIN matches the physical car.
+OverDrive reads the OEM session and its transition timestamp from a fresh car-service
+snapshot. During remote heating it also requires fresh adapter readings for Park,
+zero speed and a released brake. A heating-only session is eligible when it reports
+the same remote-start state. The setting starts off and only extends phone unlock. During the signed-build
+test, record the OEM vehicle state for a BYD app start, a local cabin start, and
+locking with climate already running. State changes appear in the proximity log.
+
+On other models, a router-confirmed remote climate session can also allow local
+proximity unlock while parked with the doors closed and no driver detected.
+A dashboard climate preset can issue a full local power-on, making proximity
+unlock ineligible even while the car is locked. On supported legacy platforms, when
 monitoring and automatic unlock are enabled outside Learning mode, a locked,
 confirmed-off vehicle prefers timed BYD cloud preconditioning if the cloud route
 is available and its existing safety checks pass. Local-only policies and normal
@@ -101,9 +136,8 @@ request is refused (including a rate limit), or the cloud attempt fails before
 OPENAIR could have been dispatched, the normal wake/routing path is restored.
 It may still power the vehicle on and proximity unlock may remain unavailable.
 A possibly dispatched OPENAIR is never followed by a local wake; cancellation
-also stops the fallback. Remote preconditioning must itself leave the vehicle reporting
-off for proximity to work; this varies by firmware. Optional local airflow, fan
-and seat settings may not be available during a remote session. Keep an independent
+also stops the fallback. Locks and ordinary cloud fallback still require confirmed
+power-off. Optional local airflow, fan and seat settings may not be available during a remote session. Keep an independent
 means of access and check the live power state and command route during acceptance.
 
 ## Calls, media and wireless phone projection while parked
