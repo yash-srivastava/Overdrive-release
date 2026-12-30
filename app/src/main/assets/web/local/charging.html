@@ -30,6 +30,7 @@
     <script src="../shared/app-tabs.js?v=6"></script>
     <link rel="stylesheet" href="../shared/styles.css?v=39">
     <link rel="stylesheet" href="../shared/revamp.css?v=4">
+    <link rel="stylesheet" href="../shared/one-page.css?v=2">
     <style>
         /* Chrome 58 (head-unit WebView) has no flex gap: spacing uses sibling
            margins, grids use grid-gap + gap. Colour, shape and type come from
@@ -1253,6 +1254,68 @@
             :root[data-android-embed="1"] .session-card { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 56px; }
         }
 
+        /* New interface (#1944): shared/one-page.css, charging-simple.js. */
+        :root[data-od-ui] body.charging-page.charging-page { --tabs-h: 0px; }
+        html[data-od-ui] #heroRow, html[data-od-ui] #chargeLiveTile, html[data-od-ui] .charging-stats-intro,
+        html[data-od-ui] .charging-page-heading p, html[data-od-ui] .cs-cfg:not(.is-read),
+        html[data-od-ui="simple"] .tariff-sub, html[data-od-ui="simple"] .tariff-pill.default,
+        html[data-od-ui="simple"] .tariff-icon-btn[data-act="default"], html[data-od-ui="simple"] #tariffFallbackNote,
+        html[data-od-ui="simple"] #chRadiusRow.is-default { display: none !important; }
+        html[data-od-ui] .tariff-icon-btn { min-width: 48px; min-height: 48px; }
+        html[data-od-ui] #sessionFilters { position: static; background: none; }
+        html[data-od-ui] #sessionListView { min-width: 0; }
+        html[data-od-ui] #sessionListView > .card.card { margin: 0 0 12px; }
+        html[data-od-ui] #sessionListView > .charging-session-list { margin-bottom: 12px; }
+        html[data-od-ui] .od-adv-tile > span:not(.toggle-switch) { padding: 8px 0; }
+        html[data-od-ui][data-android-embed="1"] .rec-new .btn { min-height: 56px; }
+        #chNow.card { padding: 12px 20px; }
+        #chNow .ts-open:disabled { cursor: default; }
+        #chNow .ts-open:disabled > svg { visibility: hidden; }
+        #chBattery.card { display: flex; flex-wrap: wrap; align-items: center; min-height: 56px; padding: 6px 2px 6px 20px; }
+        #chBattery > * { margin: 4px 18px 4px 0; color: var(--on-surface-variant); }
+        #chBattery > b { font-size: 20px; color: var(--on-surface); }
+        .cs-bar { width: 120px; height: 10px; overflow: hidden; border-radius: 5px; background: var(--well-2); }
+        .cs-bar > i { display: block; height: 100%; background: var(--primary); }
+        #chBattery > .cs-state { font-weight: 600; color: var(--on-surface); }
+        #chBattery > .is-plugged { color: var(--warning); }
+        #chBattery > .is-fault { color: var(--danger); }
+        .cs-month.card { margin-bottom: 12px; padding: 10px 20px 14px; }
+        .cs-head { display: flex; align-items: center; }
+        .cs-head h2 { flex: 1; min-width: 0; margin: 0; text-align: center; font-size: 18px; }
+        .cs-arrow { display: flex; flex: none; align-items: center; justify-content: center; width: 56px; height: 48px; padding: 0; border: 0; border-radius: 14px; background: var(--well); color: var(--on-surface); cursor: pointer; }
+        .cs-arrow:disabled { opacity: .35; cursor: default; }
+        .cs-arrow > svg { width: 22px; height: 22px; }
+        [dir="rtl"] .cs-arrow > svg { transform: scaleX(-1); }
+        .cs-figures { align-items: flex-end; }
+        .cs-figures .cs-total b { font-size: 32px; }
+        .cs-line { margin: 2px 0 0; color: var(--on-surface-variant); font-size: var(--fs-label); }
+        .cs-month .ts-empty { margin: 16px 0 8px; text-align: center; }
+        .cs-part { display: flex; align-items: center; margin-top: 6px; padding: 8px 14px; border-radius: 14px; background: var(--well); font-size: var(--fs-body); }
+        .cs-part > .cs-name { flex: 0 1 auto; min-width: 0; margin-right: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .cs-part > span { flex: 1 1 auto; min-width: 0; color: var(--on-surface-variant); }
+        .cs-part > b:last-child { flex: none; margin-left: 12px; }
+        .rec-new .day-header { margin: 16px 4px 8px; color: var(--on-surface-variant); font-size: var(--fs-label); font-weight: 700; }
+        .cs-place { flex: 0 0 240px; min-width: 0; margin-right: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .cs-what { flex: 1 1 0; min-width: 0; overflow: hidden; color: var(--on-surface-variant); text-overflow: ellipsis; white-space: nowrap; }
+        .ts-row > .cs-muted { color: var(--on-surface-variant); font-size: var(--fs-body); font-weight: 400; }
+        .cs-export { box-sizing: border-box; width: 100%; border: 0; background: none; font: inherit; text-align: start; cursor: pointer; }
+        [dir="rtl"] #chBattery.card { padding: 6px 20px 6px 2px; }
+        [dir="rtl"] #chBattery > * { margin: 4px 0 4px 18px; }
+        [dir="rtl"] .cs-part > .cs-name, [dir="rtl"] .cs-place { margin-right: 0; margin-left: 12px; }
+        [dir="rtl"] .cs-part > b:last-child { margin-left: 0; margin-right: 12px; }
+        @media (max-width: 768px) {
+            .cs-figures > .cs-total { flex: 0 0 100%; }
+            .cs-part { flex-wrap: wrap; }
+            .cs-part > .cs-name { flex: 1 1 0; }
+            .cs-part > span { order: 1; flex: 1 0 100%; font-size: var(--fs-label); }
+            /* Two lines: time, place and cost, then what came in. */
+            .cs-place { flex: 1 1 0; min-width: 96px; margin-right: 0; }
+            .rec-new .ts-row > .ts-cost { flex: 0 1 auto; text-align: end; }
+            .cs-what { order: 1; flex: 1 0 100%; padding-left: 84px; font-size: 14px; white-space: normal; }
+            #chNowCells > .ts-cell { flex: 1 0 auto; }
+            [dir="rtl"] .cs-what { padding-left: 0; padding-right: 84px; }
+        }
+
         @media (prefers-reduced-motion: reduce) {
             .session-live-dot, .ch-detail-live-dot, .ch-skeleton-card { animation: none; }
             .session-card, .ch-range-row, .filter-tab, .calendar-toggle, .calendar-day, .session-delete-btn { transition: none; }
@@ -1286,9 +1349,31 @@
                 </div>
             </header>
 
-            <div class="page-body">
+            <div class="page-body" data-ot-flat-simple="always">
                 <!-- ========== SESSION LIST VIEW ========== -->
                 <div id="sessionListView">
+
+                    <!-- New interface (#1944), charging-simple.js renderSimple(). In Advanced the month and its list are hidden. -->
+                    <div class="rec-new">
+                        <div class="card rec-fix ts-off" id="chNote" role="status"><span id="chNoteText"></span><button type="button" class="btn btn-primary" id="chNoteBtn"></button></div>
+                        <div class="card ts-off" id="chNow">
+                            <button type="button" class="ts-open" id="chNowBtn"><span><small id="chNowWhere"></small><b id="chNowTitle"></b></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
+                            <div class="ts-cells" id="chNowCells"></div>
+                        </div>
+                        <div class="card ts-off" id="chBattery"></div>
+                        <div class="ts-simple">
+                            <div class="card cs-month">
+                                <div class="cs-head">
+                                    <button type="button" class="cs-arrow" id="chPrev" onclick="CHARGING.simpleMonth(-1)" aria-label="Previous month" data-i18n-attr="aria-label:charge.simple.prev_month"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button>
+                                    <h2 id="chMonth" aria-live="polite"></h2>
+                                    <button type="button" class="cs-arrow" id="chNext" onclick="CHARGING.simpleMonth(1)" aria-label="Next month" data-i18n-attr="aria-label:charge.simple.next_month" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
+                                </div>
+                                <div id="chMonthBody"><div class="ch-skeleton-card"></div></div>
+                            </div>
+                            <div id="chList"></div>
+                            <div class="card ts-off" id="chAll"><div class="rec-row"><span class="rec-row-text" data-i18n="charge.simple.all_time">All time</span><span class="ts-figure" id="chAllValue"></span></div></div>
+                        </div>
+                    </div>
 
                     <section class="charging-stats-intro" data-tab="stats">
                         <div class="charging-stats-kicker" data-i18n="charge.stats_intro">Charging insights and usage trends</div>
@@ -1352,13 +1437,13 @@
                             </div>
                         </div>
                     </div>
-                    <details class="ch-estimate-disclosure" data-tab="stats" id="statsEstimateDisclosure" style="display:none;">
+                    <details class="ch-estimate-disclosure" data-tab="stats" id="statsEstimateDisclosure" data-advanced style="display:none;">
                         <summary data-i18n="charge.estimated_values">Estimated values</summary>
                         <p data-i18n="charge.estimated_explanation">OverDrive labels a value as estimated when the vehicle does not provide a direct reading. Estimated power is calculated from battery data; estimated energy and cost use battery level changes and the configured tariff. Peak power is shown only from real power samples.</p>
                     </details>
 
                     <!-- SoC over time (Stats tab) -->
-                    <div class="ch-card stats-soc-card app-surface-card" data-tab="stats">
+                    <div class="ch-card stats-soc-card app-surface-card" data-tab="stats" data-advanced>
                         <div class="ch-card-head">
                             <h3 class="stats-card-title">
                                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 1h6v3"/><path d="M9 14h6"/></svg>
@@ -1377,7 +1462,7 @@
                          completed charging sessions, so they're HIDDEN until at
                          least one session exists (JS toggles via these ids) — no
                          point showing empty chart frames. -->
-                    <div class="stats-lower-grid" data-tab="stats" id="statsLowerGrid" style="display:none;">
+                    <div class="stats-lower-grid" data-tab="stats" data-advanced id="statsLowerGrid" style="display:none;">
                         <div class="ch-card app-surface-card" id="efficiencyCard" style="display:none;">
                             <h3 class="stats-card-title">
                                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2 L4 14 h7 l-1 8 9-12 h-7 z"/></svg>
@@ -1399,7 +1484,7 @@
                             </div>
                         </div>
                     </div>
-                    <div class="stats-trend-grid" data-tab="stats" id="statsTrendGrid" style="display:none;">
+                    <div class="stats-trend-grid" data-tab="stats" data-advanced id="statsTrendGrid" style="display:none;">
                         <div class="ch-card app-surface-card" id="sohTrendCard" style="display:none;">
                             <h3 data-i18n="charge.chart_soh_title">Battery health trend</h3>
                             <canvas id="sohTrendChart"></canvas>
@@ -1412,7 +1497,7 @@
 
                     <!-- Empty-state for the Stats tab when no charging sessions
                          have been recorded yet (only the SoC chart + hero show). -->
-                    <div class="ch-card empty-state" data-tab="stats" id="statsEmptyState" style="display:none;">
+                    <div class="ch-card empty-state" data-tab="stats" data-advanced id="statsEmptyState" style="display:none;">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M13 2 L4 14 h7 l-1 8 9-12 h-7 z"/></svg>
                         <div id="statsEmptyMsg" data-i18n="charge.no_data_yet">No charging data yet</div>
                         <div style="font-size:13px;margin-top:6px;" data-i18n="charge.no_data_hint">Trends and totals appear after your first recorded charge</div>
@@ -1437,7 +1522,7 @@
                     </section>
 
                     <!-- Filters (Sessions tab) -->
-                    <div data-tab="sessions" id="sessionFilters">
+                    <div data-tab="sessions" id="sessionFilters" data-advanced>
                         <div class="filter-tabs charge-segmented-control charge-period-control">
                             <!-- Seg wrapper is presentational: charging.js finds the
                                  buttons with descendant selectors (.charge-period-control .filter-tab). -->
@@ -1460,7 +1545,7 @@
                     </div>
                     <!-- Custom date range (hidden until "Custom" is tapped); outside
                          #sessionFilters so the sticky shell stays compact. -->
-                    <div data-tab="sessions" id="chargeCustomRangeSlot">
+                    <div data-tab="sessions" id="chargeCustomRangeSlot" data-advanced>
                         <div class="ch-range-row" id="chargeRangeRow">
                             <div class="ch-range-dates">
                                 <button class="calendar-toggle" id="chargeFromToggle" onclick="CHARGING.openCalendar('from')">
@@ -1478,7 +1563,7 @@
                     </div>
 
                     <!-- Period summary (Sessions tab) -->
-                    <div data-tab="sessions" id="chargeSummary">
+                    <div data-tab="sessions" id="chargeSummary" data-advanced>
                         <div class="ch-summary-actions">
                             <button type="button" class="filter-tab ch-copy-summary-btn" onclick="CHARGING.exportCsv()" data-i18n="charge.export_csv">Export CSV</button>
                             <span id="chargeSummaryActions" style="display:none;">
@@ -1499,7 +1584,7 @@
                     </div>
 
                     <!-- Session list (Sessions tab) -->
-                    <div class="charging-session-list" data-tab="sessions">
+                    <div class="charging-session-list" data-tab="sessions" data-advanced>
                         <div class="session-list-head">
                             <h2 data-i18n="charge.sessions_title">Charging sessions</h2>
                             <label class="session-sort app-chip" for="sessionSort">
@@ -1526,18 +1611,18 @@
 
                     <!-- Settings tab: shared settings-kit sections (card head with
                          icon chip, .setting-row rows). -->
-                    <div class="card ch-settings-card" data-tab="settings">
+                    <div class="card ch-settings-card cs-cfg" data-tab="settings">
                         <div class="card-header">
-                            <h3 class="card-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 L4 14 h7 l-1 8 9-12 h-7 z"/></svg><span data-i18n="charge.settings_title">Charging Analytics</span></h3>
+                            <h3 class="card-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 L4 14 h7 l-1 8 9-12 h-7 z"/></svg><span class="rec-classic" data-i18n="charge.settings_title">Charging Analytics</span><span class="rec-new" data-i18n="charge.simple.settings">Price and recording</span></h3>
                         </div>
                         <div class="card-body">
                         <div class="setting-row">
                             <div class="setting-info">
-                                <div class="setting-name" data-i18n="charge.settings_auto_record">Automatically record charging sessions</div>
-                                <div class="setting-desc" data-i18n="charge.settings_auto_record_desc">Logs each charge as a session with power, cost and battery data</div>
+                                <div id="chRecord"><div class="setting-name rec-classic" data-i18n="charge.settings_auto_record">Automatically record charging sessions</div><div class="setting-name rec-new" data-i18n="charge.simple.record">Record my charges</div></div>
+                                <div class="setting-desc"><span class="rec-classic" data-i18n="charge.settings_auto_record_desc">Logs each charge as a session with power, cost and battery data</span><span class="rec-new" data-i18n="charge.simple.record_desc">Keeps the energy, cost and time of each charge.</span></div>
                             </div>
                             <div class="setting-control">
-                                <label class="toggle-switch"><input type="checkbox" id="chargingEnabled" checked onchange="CHARGING.showApplyNeeded()"><span class="toggle-slider"></span></label>
+                                <label class="toggle-switch"><input type="checkbox" id="chargingEnabled" aria-labelledby="chRecord" checked onchange="CHARGING.showApplyNeeded()"><span class="toggle-slider"></span></label>
                             </div>
                         </div>
                         <!-- Electricity Rate — currency + per-kWh price together in
@@ -1545,8 +1630,8 @@
                              read/write the same shared tripAnalytics rate/currency). -->
                         <div class="setting-row">
                             <div class="setting-info">
-                                <div class="setting-name" data-i18n="charge.settings_rate">Electricity Rate</div>
-                                <div class="setting-desc" data-i18n="charge.settings_rate_desc">Cost per kWh, shared with Trips</div>
+                                <div id="chRate"><div class="setting-name rec-classic" data-i18n="charge.settings_rate">Electricity Rate</div><div class="setting-name rec-new" data-i18n="charge.simple.price">Price per kWh</div></div>
+                                <div class="setting-desc"><span class="rec-classic" data-i18n="charge.settings_rate_desc">Cost per kWh, shared with Trips</span><span class="rec-new" data-i18n="charge.simple.price_desc">For new charges. Also used in Trips.</span></div>
                             </div>
                             <div class="setting-control ch-rate-control">
                                 <select id="currencySelect" class="select-input ch-currency" onchange="CHARGING.showApplyNeeded()">
@@ -1602,48 +1687,48 @@
                                         <option value="COL$">COL$ COP</option>
                                     </optgroup>
                                 </select>
-                                <label class="ch-field"><input type="number" id="rateInput" placeholder="0.00" step="0.01" min="0" onchange="CHARGING.showApplyNeeded()" aria-label="Electricity Rate" data-i18n-attr="aria-label:charge.settings_rate"><span class="ch-unit">/kWh</span></label>
+                                <label class="ch-field"><input type="number" id="rateInput" aria-labelledby="chRate" placeholder="0.00" step="0.01" min="0" onchange="CHARGING.showApplyNeeded()" aria-label="Electricity Rate" data-i18n-attr="aria-label:charge.settings_rate"><span class="ch-unit">/kWh</span></label>
                             </div>
                         </div>
                         <!-- DC rate is charging-specific (no Trips equivalent); kept
                              as its own row with the same currency/kWh framing. -->
                         <div class="setting-row">
                             <div class="setting-info">
-                                <div class="setting-name" data-i18n="charge.settings_dc_rate">DC Fast Rate (optional)</div>
-                                <div class="setting-desc" data-i18n="charge.settings_dc_rate_desc">Separate tariff for DC fast charging; leave 0 to use the base rate</div>
+                                <div id="chDcRate"><div class="setting-name rec-classic" data-i18n="charge.settings_dc_rate">DC Fast Rate (optional)</div><div class="setting-name rec-new" data-i18n="charge.simple.fast_price">Fast charger price (optional)</div></div>
+                                <div class="setting-desc"><span class="rec-classic" data-i18n="charge.settings_dc_rate_desc">Separate tariff for DC fast charging; leave 0 to use the base rate</span><span class="rec-new" data-i18n="charge.simple.fast_price_desc">0 = same as above</span></div>
                             </div>
                             <div class="setting-control ch-rate-control">
-                                <label class="ch-field"><input type="number" id="dcRateInput" placeholder="0.00" step="0.01" min="0" onchange="CHARGING.showApplyNeeded()" aria-label="DC Fast Rate (optional)" data-i18n-attr="aria-label:charge.settings_dc_rate"><span class="ch-unit">/kWh</span></label>
+                                <label class="ch-field"><input type="number" id="dcRateInput" aria-labelledby="chDcRate" placeholder="0.00" step="0.01" min="0" onchange="CHARGING.showApplyNeeded()" aria-label="DC Fast Rate (optional)" data-i18n-attr="aria-label:charge.settings_dc_rate"><span class="ch-unit">/kWh</span></label>
                             </div>
                         </div>
                         <div class="settings-button-row ch-apply-row">
                             <button class="btn btn-primary" id="chargingApplyBtn" onclick="CHARGING.saveSettings()" disabled data-i18n="common.apply_changes">Apply Changes</button>
                         </div>
-                        <div class="ch-note" data-i18n="charge.baking_note">Detailed metrics fill in as you complete new charges</div>
+                        <div class="ch-note rec-classic" data-i18n="charge.baking_note">Detailed metrics fill in as you complete new charges</div>
                         </div>
                     </div>
 
                     <!-- Location tariffs. Rows are built by CHARGING._tariffRow(), which
                          also attaches its own edit/delete/default handlers — only the
                          add/save/cancel buttons are wired inline here. -->
-                    <div class="card ch-settings-card" data-tab="settings">
+                    <div class="card ch-settings-card cs-cfg" data-tab="settings">
                         <div class="card-header">
-                            <h3 class="card-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-6-5.5-6-10a6 6 0 0 1 12 0c0 4.5-6 10-6 10z"/><circle cx="12" cy="11" r="2"/></svg><span data-i18n="charge.tariffs_title">Tariffs by Location</span></h3>
+                            <h3 class="card-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-6-5.5-6-10a6 6 0 0 1 12 0c0 4.5-6 10-6 10z"/><circle cx="12" cy="11" r="2"/></svg><span class="rec-classic" data-i18n="charge.tariffs_title">Tariffs by Location</span><span class="rec-new" data-i18n="charge.simple.places">Prices at places</span></h3>
                         </div>
                         <div class="card-body">
-                        <div class="ch-group-desc" data-i18n="charge.tariffs_desc">Save a rate for a place; charges near it are priced with it automatically.</div>
+                        <div class="ch-group-desc"><span class="rec-classic" data-i18n="charge.tariffs_desc">Save a rate for a place; charges near it are priced with it automatically.</span><span class="rec-new" data-i18n="charge.simple.places_desc">Charges there get this price by themselves.</span></div>
 
                         <div id="tariffList"></div>
 
                         <div id="tariffEmpty" style="display:none;">
-                            <div class="ch-note" data-i18n="charge.tariffs_empty">No location tariffs yet</div>
+                            <div class="ch-note"><span class="rec-classic" data-i18n="charge.tariffs_empty">No location tariffs yet</span><span class="rec-new" data-i18n="charge.simple.places_empty">No saved places yet</span></div>
                             <div class="ch-note" data-i18n="charge.tariffs_empty_hint">Add one while parked where you charge.</div>
                         </div>
 
                         <div id="tariffFallbackNote" class="ch-note" style="display:none;"></div>
 
                         <div class="settings-button-row ch-tariff-add-row">
-                            <button class="btn btn-secondary" id="tariffAddBtn" onclick="CHARGING.openTariffEditor()" data-i18n="charge.tariff_add_here">Add tariff for this location</button>
+                            <button class="btn btn-secondary" id="tariffAddBtn" onclick="CHARGING.openTariffEditor()"><span class="rec-classic" data-i18n="charge.tariff_add_here">Add tariff for this location</span><span class="rec-new" data-i18n="charge.simple.add_place">Add a place</span></button>
                         </div>
 
                         <!-- Editor. display:none is load-bearing: renderTariffs() reads
@@ -1651,41 +1736,41 @@
                         <div id="tariffEditor" style="display:none;">
                             <div class="setting-row">
                                 <div class="setting-info">
-                                    <div class="setting-name" data-i18n="charge.tariff_label">Label</div>
+                                    <div id="chPlaceName"><div class="setting-name rec-classic" data-i18n="charge.tariff_label">Label</div><div class="setting-name rec-new" data-i18n="charge.simple.name">Name</div></div>
                                 </div>
                                 <div class="setting-control">
-                                    <input type="text" id="tariffLabelInput" class="ch-text-field" maxlength="48" data-i18n-attr="placeholder:charge.tariff_label_placeholder;aria-label:charge.tariff_label" placeholder="Home" aria-label="Label">
+                                    <input type="text" id="tariffLabelInput" aria-labelledby="chPlaceName" class="ch-text-field" maxlength="48" data-i18n-attr="placeholder:charge.tariff_label_placeholder;aria-label:charge.tariff_label" placeholder="Home" aria-label="Label">
                                 </div>
                             </div>
                             <div class="setting-row">
                                 <div class="setting-info">
-                                    <div class="setting-name" data-i18n="charge.tariff_ac_rate">AC rate</div>
+                                    <div id="chPlaceRate"><div class="setting-name rec-classic" data-i18n="charge.tariff_ac_rate">AC rate</div><div class="setting-name rec-new" data-i18n="charge.simple.price">Price per kWh</div></div>
                                 </div>
                                 <div class="setting-control ch-rate-control">
-                                    <label class="ch-field"><input type="number" id="tariffAcRateInput" placeholder="0.00" step="0.01" min="0" aria-label="AC rate" data-i18n-attr="aria-label:charge.tariff_ac_rate"><span class="ch-unit">/kWh</span></label>
+                                    <label class="ch-field"><input type="number" id="tariffAcRateInput" aria-labelledby="chPlaceRate" placeholder="0.00" step="0.01" min="0" aria-label="AC rate" data-i18n-attr="aria-label:charge.tariff_ac_rate"><span class="ch-unit">/kWh</span></label>
                                 </div>
                             </div>
                             <div class="setting-row">
                                 <div class="setting-info">
-                                    <div class="setting-name" data-i18n="charge.tariff_dc_rate">DC rate (optional)</div>
-                                    <div class="setting-desc" data-i18n="charge.tariff_dc_rate_hint">Leave blank to use the AC rate for DC charges.</div>
+                                    <div id="chPlaceFast"><div class="setting-name rec-classic" data-i18n="charge.tariff_dc_rate">DC rate (optional)</div><div class="setting-name rec-new" data-i18n="charge.simple.fast_price">Fast charger price (optional)</div></div>
+                                    <div class="setting-desc"><span class="rec-classic" data-i18n="charge.tariff_dc_rate_hint">Leave blank to use the AC rate for DC charges.</span><span class="rec-new" data-i18n="charge.simple.same_price">Empty = same price</span></div>
                                 </div>
                                 <div class="setting-control ch-rate-control">
-                                    <label class="ch-field"><input type="number" id="tariffDcRateInput" placeholder="0.00" step="0.01" min="0" aria-label="DC rate (optional)" data-i18n-attr="aria-label:charge.tariff_dc_rate"><span class="ch-unit">/kWh</span></label>
+                                    <label class="ch-field"><input type="number" id="tariffDcRateInput" aria-labelledby="chPlaceFast" placeholder="0.00" step="0.01" min="0" aria-label="DC rate (optional)" data-i18n-attr="aria-label:charge.tariff_dc_rate"><span class="ch-unit">/kWh</span></label>
                                 </div>
                             </div>
-                            <div class="setting-row">
+                            <div class="setting-row" id="chRadiusRow">
                                 <div class="setting-info">
-                                    <div class="setting-name" data-i18n="charge.tariff_radius">Match radius</div>
-                                    <div class="setting-desc" data-i18n="charge.tariff_radius_hint">How close a charge must be to use this tariff.</div>
+                                    <div id="chPlaceRadius"><div class="setting-name rec-classic" data-i18n="charge.tariff_radius">Match radius</div><div class="setting-name rec-new" data-i18n="charge.simple.radius">Distance from the place</div></div>
+                                    <div class="setting-desc"><span class="rec-classic" data-i18n="charge.tariff_radius_hint">How close a charge must be to use this tariff.</span><span class="rec-new" data-i18n="charge.simple.radius_hint">How close a charge must be to get this price.</span></div>
                                 </div>
                                 <div class="setting-control ch-rate-control">
-                                    <label class="ch-field"><input type="number" id="tariffRadiusInput" step="5" min="25" max="2000" aria-label="Match radius" data-i18n-attr="aria-label:charge.tariff_radius"><span class="ch-unit">m</span></label>
+                                    <label class="ch-field"><input type="number" id="tariffRadiusInput" aria-labelledby="chPlaceRadius" step="5" min="25" max="2000" aria-label="Match radius" data-i18n-attr="aria-label:charge.tariff_radius"><span class="ch-unit">m</span></label>
                                 </div>
                             </div>
                             <div class="setting-row">
                                 <div class="setting-info">
-                                    <div class="setting-name" data-i18n="charge.tariff_location">Location</div>
+                                    <div id="chPlaceWhere"><div class="setting-name rec-classic" data-i18n="charge.tariff_location">Location</div><div class="setting-name rec-new" data-i18n="charge.simple.where">Where</div></div>
                                     <div class="setting-desc" id="tariffLocPickHint" style="display:none;" data-i18n="charge.tariff_loc_pick_desc">Or choose a place from charging history</div>
                                 </div>
                                 <div class="setting-control">
@@ -1694,6 +1779,7 @@
                                 </div>
                             </div>
                             <div id="tariffError" class="ch-note" style="display:none;color:var(--status-danger);"></div>
+                            <p class="ch-note rec-new" data-i18n="charge.simple.place_hint">Past charges near this place may be updated.</p>
                             <div class="settings-button-row ch-apply-row">
                                 <button class="btn btn-primary" id="tariffSaveBtn" onclick="CHARGING.saveTariff()" data-i18n="common.save">Save</button>
                                 <button class="btn btn-secondary" onclick="CHARGING.closeTariffEditor()" data-i18n="common.cancel">Cancel</button>
@@ -1702,7 +1788,7 @@
                         </div>
                     </div>
 
-                    <div class="card ch-settings-card ch-settings-card--data" data-tab="settings">
+                    <div class="card ch-settings-card ch-settings-card--data" data-tab="settings" data-advanced>
                         <div class="card-header">
                             <h3 class="card-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg><span data-i18n="charge.settings_data_title">Data</span></h3>
                         </div>
@@ -1719,6 +1805,10 @@
                         </div>
                     </div>
 
+                    <div class="rec-new ts-simple">
+                        <div class="card"><button type="button" class="rec-row cs-export" onclick="CHARGING.exportCsv()"><span class="rec-row-text" id="chExportText"></span><svg class="rec-row-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button></div>
+                    </div>
+                    <div data-od-advanced-slot></div>
                 </div>
 
                 <!-- ========== DETAIL DRILL-IN (no data-tab) ========== -->
@@ -1838,7 +1928,8 @@
     <script src="../shared/core.js?v=34"></script>
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/range-calendar.js?v=3"></script>
-    <script src="../shared/charging.js?v=64-stopdiag2"></script>
+    <script src="../shared/charging.js?v=64-stopdiag2-simple1"></script>
+    <script src="../shared/charging-simple.js?v=1"></script>
     <script>
         function toggleSidebar() {
             var sb = document.getElementById('sidebar');

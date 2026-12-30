@@ -75,6 +75,41 @@ html[data-od-ui="advanced"] .rec-group { display: block; margin: 12px 4px 10px; 
     .rec-fix { display: block; padding: 16px; }
     .rec-fix > button, [dir="rtl"] .rec-fix > button { width: 100%; margin: 12px 0 0; }
 }
+/* Cards, figures and rows of the pages that show information (Trips, Charging). */
+html[data-od-ui="advanced"] .ts-simple { display: none; }
+.rec-new .ts-off { display: none !important; }
+.ts-open { display: flex; align-items: center; width: 100%; min-height: 56px; padding: 0; border: 0; background: none; color: var(--on-surface); text-align: start; cursor: pointer; }
+.ts-open > span { flex: 1 1 auto; min-width: 0; }
+.ts-open small, .ts-hint { display: block; font-size: var(--fs-label); font-weight: 400; line-height: 1.35; color: var(--on-surface-variant); }
+.ts-open b { display: block; margin-top: 2px; font-size: 28px; font-weight: 700; line-height: 1.2; }
+.ts-open > svg, .ts-row > svg { flex: none; width: 22px; height: 22px; margin-left: 12px; color: var(--on-surface-variant); }
+.ts-cells { display: flex; flex-wrap: wrap; margin: 0 -8px; }
+.ts-cell { box-sizing: border-box; flex: 1 1 0; min-width: 0; padding: 8px; }
+.ts-cell b { display: block; font-size: 20px; line-height: 1.25; color: var(--on-surface); font-variant-numeric: tabular-nums; }
+.ts-cell small, .ts-row small { font-size: var(--fs-label); font-weight: 600; color: var(--on-surface-variant); white-space: nowrap; }
+.ts-cell span:not(.rtl-flip-arrow) { display: block; font-size: var(--fs-label); line-height: 1.35; color: var(--on-surface-variant); }
+.ts-day.card { margin: 0 0 12px; padding: 0; overflow: hidden; }
+.ts-row { display: flex; align-items: center; width: 100%; min-height: 60px; padding: 0 20px; border: 0; background: none; color: var(--on-surface); font: inherit; font-size: var(--fs-body); text-align: start; cursor: pointer; }
+.ts-row + .ts-row { box-shadow: inset 0 1px 0 var(--hairline); }
+/* The car's WebView draws the focus ring after a tap; :focus-visible (which it does not know) keeps it for keyboards. */
+.ts-row:focus, .ts-open:focus { outline: none; }
+.ts-row:focus-visible, .ts-open:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.ts-time { flex: 0 0 116px; color: var(--on-surface-variant); }
+.ts-cost { flex: none; margin-left: 12px; font-size: 18px; }
+.ts-empty { margin: 24px 4px; color: var(--on-surface-variant); font-size: var(--fs-body); }
+.ts-figure { color: var(--on-surface); font-size: 18px; font-weight: 600; white-space: nowrap; }
+[dir="rtl"] .ts-open > svg, [dir="rtl"] .ts-row > svg { margin-left: 0; margin-right: 12px; transform: scaleX(-1); }
+[dir="rtl"] .ts-cost { margin-left: 0; margin-right: 12px; }
+@media (max-width: 768px) {
+    .ts-cell b { font-size: 18px; }
+    .ts-cell small, .ts-row small { font-size: 12px; }
+    /* Two lines, then the chevron at the end of both. */
+    .ts-row { flex-wrap: wrap; min-height: 72px; padding: 10px 44px 10px 16px; position: relative; }
+    .ts-row > svg, [dir="rtl"] .ts-row > svg { position: absolute; right: 14px; top: 50%; margin: -11px 0 0; }
+    .ts-time { flex-basis: 84px; font-size: 14px; }
+    [dir="rtl"] .ts-row { padding: 10px 16px 10px 44px; }
+    [dir="rtl"] .ts-row > svg { right: auto; left: 14px; }
+}
 /* Car: the whole Simple page fits its 548px window, 56px targets kept. */
 html[data-od-ui][data-android-embed="1"] .main-content .page-body { padding-top: 12px; padding-bottom: 12px; }
 [data-android-embed="1"] .rec-row { min-height: 58px; }
