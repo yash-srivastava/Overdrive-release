@@ -2003,7 +2003,7 @@
     "rain_probability": "Rain Likelihood",
     "rain_probability_description": "Forecast chance of rain (%) over the next few hours, from the weather where the car is. Needs a GPS position and an internet connection.",
     "speak": "Speak Text",
-    "speak_description": "Speak a spoken message aloud (text-to-speech), e.g. \"Charging complete\". The text may include ${var:NAME} or ${signal:TYPE} placeholders, replaced with the live value when it fires.",
+    "speak_description": "Speak a spoken message aloud (text-to-speech), e.g. \"Charging complete\". The text may include ${var:NAME} or ${signal:TYPE} placeholders, replaced with the live value when it fires. Use ${greeting} for \"Good morning\", \"Good afternoon\" or \"Good evening\" by the car's clock, e.g. \"${greeting}, Alex. Welcome back!\". A user variable named greeting overrides it.",
     "speak_text": "Message to speak",
     "show_toast": "Show Brief Message",
     "show_toast_description": "Show a brief on-screen message that floats over the current app and fades on its own. Does not interrupt what's playing or take over the screen. The message may include ${var:NAME} or ${signal:TYPE} placeholders, replaced with the live value when it fires.",
