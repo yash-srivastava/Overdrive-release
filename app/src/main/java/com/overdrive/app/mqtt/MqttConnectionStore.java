@@ -181,6 +181,15 @@ public class MqttConnectionStore {
                     existing.password = pwd;
                 }
             }
+            // Same for the Access secret; without its id the token is gone, so the secret goes too.
+            if (updates.has("accessClientSecret")) {
+                String secret = updates.optString("accessClientSecret").trim();
+                if (!secret.isEmpty() && !secret.startsWith("••")) existing.accessClientSecret = secret;
+            }
+            if (updates.has("accessClientId")) {
+                existing.accessClientId = updates.optString("accessClientId").trim();
+                if (existing.accessClientId.isEmpty()) existing.accessClientSecret = "";
+            }
             if (updates.has("qos")) existing.qos = updates.optInt("qos");
             if (updates.has("enabled")) existing.enabled = updates.optBoolean("enabled");
             if (updates.has("publishIntervalSeconds")) existing.publishIntervalSeconds = updates.optInt("publishIntervalSeconds");

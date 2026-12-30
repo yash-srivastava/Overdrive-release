@@ -215,6 +215,9 @@ public class MqttPublisherService implements MqttCallback {
                 options.setPassword(config.password.toCharArray());
             }
 
+            java.util.Properties accessHeaders = config.accessHeaders();
+            if (accessHeaders != null) options.setCustomWebSocketHeaders(accessHeaders);
+
             // --- Protocol-Aware Socket Routing ---
             // SSL URIs (ssl://, wss://) require an SSLSocketFactory for the TLS handshake.
             // Applying a raw SocketFactory to an SSL connection causes Paho to send
@@ -290,7 +293,8 @@ public class MqttPublisherService implements MqttCallback {
                     + " (proxy=" + useProxy
                     + ", ssl=" + isSsl
                     + ", ws=" + isWebSocket
-                    + ", trustAll=" + config.trustAllCerts + ")");
+                    + ", trustAll=" + config.trustAllCerts
+                    + ", accessToken=" + (accessHeaders != null) + ")");
 
             // Props-sensitive connects hold SOCKS_PROPS_LOCK from the property mutation
             // through socket creation (inside connect()) so concurrent connects on other

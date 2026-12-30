@@ -224,6 +224,8 @@ const MQTT = {
         document.getElementById('formTopic').value = 'overdrive/vehicle/telemetry';
         document.getElementById('formUsername').value = '';
         document.getElementById('formPassword').value = '';
+        document.getElementById('formAccessClientId').value = '';
+        document.getElementById('formAccessClientSecret').value = '';
         document.getElementById('formClientId').value = '';
         document.getElementById('formQos').value = '0';
         document.getElementById('formMinInterval').value = '5';
@@ -259,6 +261,8 @@ const MQTT = {
         document.getElementById('formTopic').value = conn.topic || '';
         document.getElementById('formUsername').value = conn.username || '';
         document.getElementById('formPassword').value = '';  // Don't prefill password
+        document.getElementById('formAccessClientId').value = conn.accessClientId || '';
+        document.getElementById('formAccessClientSecret').value = '';  // nor this one
         document.getElementById('formClientId').value = conn.clientId || '';
         document.getElementById('formQos').value = conn.qos || 0;
         document.getElementById('formMinInterval').value = conn.minIntervalSeconds || conn.publishIntervalSeconds || 5;
@@ -339,6 +343,8 @@ const MQTT = {
             topic: document.getElementById('formTopic').value.trim(),
             username: document.getElementById('formUsername').value.trim(),
             password: document.getElementById('formPassword').value,
+            accessClientId: document.getElementById('formAccessClientId').value.trim(),
+            accessClientSecret: document.getElementById('formAccessClientSecret').value.trim(),
             clientId: document.getElementById('formClientId').value.trim(),
             qos: parseInt(document.getElementById('formQos').value) || 0,
             minIntervalSeconds: parseInt(document.getElementById('formMinInterval').value) || 5,
@@ -368,6 +374,7 @@ const MQTT = {
         if (this.editingId && data.password === '') {
             delete data.password;
         }
+        if (this.editingId && data.accessClientSecret === '') delete data.accessClientSecret;
 
         if (!data.name) { this.toast(BYD.i18n.t('mqtt.err_name_required'), 'error'); return; }
         if (!data.brokerUrl) { this.toast(BYD.i18n.t('mqtt.err_broker_required'), 'error'); return; }
