@@ -1052,6 +1052,7 @@ public class StorageManager {
         // Even with no in-memory queue, a prior daemon may have published SD
         // copies then died before its 30-minute internal retention expired.
         startSurveillanceFallbackWorker();
+        startRemovedVolumeWatch();
 
         // If config says SD/USB but it's not available, try to mount it on a
         // background thread. Even with the per-call timeouts in
@@ -4740,6 +4741,120 @@ public class StorageManager {
         return true;
     }
 
+    private static final long REMOVED_VOLUME_POLL_MS = 500L;
+    private static final long REMOVED_VOLUME_LOOKUP_MS = 5_000L;
+    private static final long REMOVED_VOLUME_RELEASE_MS = 15_000L;
+
+    /**
+     * Watches the block devices of the mounted SD card and USB drive. vold signals whoever has a file open there about
+     * three seconds after one is pulled out, sooner than failed writes or the 15 s watchdog show it.
+     */
+    private void startRemovedVolumeWatch() {
+        Thread t = new Thread(() -> {
+            String[] paths = new String[2];
+            String[] devices = new String[2];
+            long[] lookedAtMs = new long[2];
+            while (true) {
+                try {
+                    Thread.sleep(REMOVED_VOLUME_POLL_MS);
+                    for (int i = 0; i < 2; i++) {
+                        StorageType type = i == 0 ? StorageType.SD_CARD : StorageType.USB;
+                        String path = i == 0 ? sdCardPath : usbPath;
+                        if (path == null) {
+                            devices[i] = null;
+                        } else if (devices[i] == null || !path.equals(paths[i])) {
+                            long now = android.os.SystemClock.elapsedRealtime();
+                            if (path.equals(paths[i]) && now - lookedAtMs[i] < REMOVED_VOLUME_LOOKUP_MS) continue;
+                            lookedAtMs[i] = now;
+                            devices[i] = RemovedVolume.deviceToWatch(RemovedVolume.readMounts(),
+                                    new File(path).getName(), RemovedVolume::deviceExists);
+                        } else if (!RemovedVolume.deviceExists(devices[i])) {
+                            String gone = devices[i];
+                            devices[i] = null;
+                            // A volume mounted again since then has another device.
+                            if (isStillMountedFrom(gone, path)) onVolumeRemoved(type, path, gone);
+                        }
+                        paths[i] = path;
+                    }
+                } catch (InterruptedException e) {
+                    return;
+                } catch (Throwable e) {
+                    logWarn("Removed-volume watch: " + e.getMessage());
+                }
+            }
+        }, "RemovedVolumeWatch");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private static boolean isStillMountedFrom(String device, String path) {
+        return device.equals(RemovedVolume.mountedDevice(RemovedVolume.readMounts(), new File(path).getName()));
+    }
+
+    /**
+     * What is stored on the volume moves to internal storage. No file stays open on it while vold unmounts it, whether
+     * OverDrive stores anything there or not.
+     */
+    private void onVolumeRemoved(StorageType type, String path, String device) throws Exception {
+        long start = android.os.SystemClock.elapsedRealtime();
+        logWarn((type == StorageType.SD_CARD ? "SD card" : "USB drive") + " was removed while mounted (" + path
+            + ", device " + device + ")");
+        if (isStoredOn(type, recordingsStorageType, surveillanceStorageType, tripsStorageType)) {
+            latchRemovedVolume(type, path);
+        }
+        abortRecordingsOn(path);
+        String uuid = new File(path).getName();
+        // vold unmounts it within seconds; until then a file opened meanwhile is let go too.
+        do {
+            for (String file : RemovedVolume.letGoOwnFiles(uuid)) logInfo("Let go of " + file);
+            Thread.sleep(REMOVED_VOLUME_POLL_MS / 2);
+        } while (isStillMountedFrom(device, path)
+                && android.os.SystemClock.elapsedRealtime() - start < REMOVED_VOLUME_RELEASE_MS);
+        logInfo(path + (isStillMountedFrom(device, path) ? " is still mounted " : " was unmounted ")
+            + (android.os.SystemClock.elapsedRealtime() - start) + " ms after its removal was seen");
+    }
+
+    /** Whether any category is set to {@code type}. */
+    static boolean isStoredOn(StorageType type, StorageType... categories) {
+        for (StorageType category : categories) {
+            if (category == type) return true;
+        }
+        return false;
+    }
+
+    /** As a write fault: every category goes to internal, and the (re)mount hook re-tests the volume at once. */
+    private void latchRemovedVolume(StorageType type, String path) {
+        int i = type == StorageType.USB ? 1 : 0;
+        boolean again;
+        WriteFault f;
+        synchronized (writeFaultLock) {
+            if (isWriteFaulted(type)) return;
+            long now = android.os.SystemClock.elapsedRealtime();
+            again = writeFaultClearedAtMs[i] > 0 && now - writeFaultClearedAtMs[i] < WRITE_FAULT_FLAP_WINDOW_MS;
+            File dir = i == 0 ? sdCardRecordingsDir : usbRecordingsDir;
+            f = new WriteFault(path, dir != null ? dir : new File(path), now, WRITE_FAULT_RETEST_MIN_MS, again);
+            f.reason = "storage removed";
+            if (i == 0) sdWriteFault = f; else usbWriteFault = f;
+        }
+        markStorageDirty();
+        if (again) notifyWriteFault(type, f);  // it keeps dropping out: tell the driver
+    }
+
+    private void abortRecordingsOn(String path) {
+        try {
+            com.overdrive.app.surveillance.GpuSurveillancePipeline pipeline =
+                    com.overdrive.app.daemon.CameraDaemon.getGpuPipeline();
+            com.overdrive.app.surveillance.GpuMosaicRecorder rec = pipeline != null ? pipeline.getRecorder() : null;
+            com.overdrive.app.surveillance.HardwareEventRecorderGpu enc = rec != null ? rec.getEncoder() : null;
+            if (enc != null) enc.abortIfRecordingOn(path);
+            com.overdrive.app.camera.OemDashcamPipeline oem =
+                    com.overdrive.app.daemon.CameraDaemon.getOemDashcamPipeline();
+            if (oem != null) oem.abortIfRecordingOn(path);
+        } catch (Throwable t) {
+            logWarn("Could not end the recording on " + path + ": " + t.getMessage());
+        }
+    }
+
     /** True while {@code type}'s volume is latched as refusing writes. */
     public boolean isWriteFaulted(StorageType type) {
         WriteFault f = writeFaultFor(type);
@@ -6988,7 +7103,7 @@ public class StorageManager {
         return hidden.isEmpty() ? null : String.join(", ", hidden) + " cannot be inspected";
     }
 
-    private static boolean isOnVolume(String path, String needle) {
+    static boolean isOnVolume(String path, String needle) {
         return path != null && (path.contains(needle + "/") || path.endsWith(needle));
     }
 
