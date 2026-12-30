@@ -494,11 +494,12 @@ class ControlFace(ctx: Context, private val id: String) : CardFace(ctx) {
         val wasText = stateText
         val wasOn = on
         val wasEnabled = enabled()
+        val wasCaps = caps
         values = v; caps = cp; resting = rest; currency = v.currency
         if (!changed) return false
         refresh()
-        // redrawn only when what it shows changed
-        return stateText != wasText || on != wasOn || enabled() != wasEnabled
+        // redrawn only when what it shows changed; seat bars can change count when caps change (2 to 3 levels)
+        return stateText != wasText || on != wasOn || enabled() != wasEnabled || (wasCaps != caps && seatBars() != null)
     }
 
     // ── state ───────────────────────────────────────────────────────────────────────────
@@ -731,6 +732,29 @@ class ControlFace(ctx: Context, private val id: String) : CardFace(ctx) {
         if (control?.kind == CarControls.Kind.STEP) drawStep(c, nowMs, ink) else drawKey(c, nowMs, ink)
     }
 
+    /** Seat heating/ventilation level bars: the shown level and how many bars this car has (2, or 3 with a third level). */
+    private fun seatBars(): Pair<Int, Int>? {
+        if (!cardStyle.tile.showLevels) return null
+        val c = control ?: return null
+        if (c.kind != CarControls.Kind.CYCLE || !id.startsWith("seat_")) return null
+        val level = shownState()?.toInt() ?: -1
+        if (level < 0) return null
+        val maxBars = (caps.choices(c) - 1).coerceAtLeast(1)
+        return Pair(level.coerceIn(0, maxBars), maxBars)
+    }
+
+    private fun drawSeatBars(c: Canvas, cx: Float, cy: Float, ink: Int, level: Int, maxBars: Int) {
+        val barW = 10f * u
+        val gap = 4f * u
+        val barH = 6f * u
+        var x = cx - (maxBars * barW + (maxBars - 1) * gap) / 2f
+        for (i in 0 until maxBars) {
+            fill.color = if (i < level) ink else CardColor.fade(t.ink3, .5f)
+            c.drawRoundRect(x, cy - barH / 2f, x + barW, cy + barH / 2f, barH / 2f, barH / 2f, fill)
+            x += barW + gap
+        }
+    }
+
     private fun drawKey(c: Canvas, nowMs: Long, ink: Int) {
         drawFeedback(c, main, keyRadius, ID_MAIN, nowMs)
         drawHold(c, main, keyRadius, ID_MAIN, nowMs)
@@ -759,12 +783,15 @@ class ControlFace(ctx: Context, private val id: String) : CardFace(ctx) {
                     val st = stateFit.of(line, p, d * .8f)
                     val y = if (showGlyph) cy + s * .5f + p.textSize else cy
                     c.drawText(st, 0, st.length, cx - stateFit.width / 2f, p.baselineFor(y), p)
+                } else {
+                    seatBars()?.let { (level, maxBars) -> drawSeatBars(c, cx, cy + s * .5f + 8f * u, ink, level, maxBars) }
                 }
             }
             shape == GlassShape.PILL && cols <= 1 -> {
                 // one cell: the glyph and the name (lit while on); a note takes the name's place for a moment
                 val s = min(30f * u, min(w, h) * .4f)
                 if (showGlyph) glyph.drawCentered(c, w / 2f, h * .42f, s, icon)
+                if (note.isEmpty()) seatBars()?.let { (level, maxBars) -> drawSeatBars(c, w / 2f, h * .68f, ink, level, maxBars) }
                 val line = if (note.isNotEmpty()) note else name
                 val p = if (note.isNotEmpty()) stateP else nameP
                 val st = stateFit.of(line, p, w - pad)
