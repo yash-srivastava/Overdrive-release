@@ -85,6 +85,9 @@ abstract class GlassWidgetView(
      */
     var blurBehind = false
         set(v) { if (field != v) { field = v; syncBlur() } }
+    /** Draws its own glass (shadows, body, front glass, fog, sheen). Off: only its content, clipped to the shell. */
+    var drawsGlass = true
+        set(v) { if (field != v) { field = v; if (!v) sheenStart = -1L; layersChanged(); syncBlur() } }
     private var plate: GlassBlurPlate? = null
     private val plateLoc = IntArray(2)
     private val syncBlurNow = Runnable { syncBlur() }
@@ -142,7 +145,7 @@ abstract class GlassWidgetView(
 
     private var sheenStart = -1L
     // a flat card has no sheen to sweep
-    private val startSheen = Runnable { if (!env.hidden && env.theme.sheenA > 0f) { sheenStart = SystemClock.uptimeMillis(); ticker.kick() } }
+    private val startSheen = Runnable { if (!env.hidden && drawsGlass && env.theme.sheenA > 0f) { sheenStart = SystemClock.uptimeMillis(); ticker.kick() } }
     private val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val sheenMode = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
     private val sweepEase = PathInterpolator(0.35f, 0.1f, 0.25f, 1f)
@@ -275,10 +278,9 @@ abstract class GlassWidgetView(
         updateShellPath()
         ensureShaders()
         if (shaping) {
-            drawShadows(c)
-            drawBody(c)
+            if (drawsGlass) { drawShadows(c); drawBody(c) }
             drawContent(c, 0f, 0f, now)
-            drawFrontGlass(c)
+            if (drawsGlass) drawFrontGlass(c)
         } else {
             ensureLayers(now)
             back?.let { c.drawBitmap(it, 0f, 0f, bitmapPaint) }
@@ -291,8 +293,8 @@ abstract class GlassWidgetView(
             }
             front?.let { c.drawBitmap(it, layerX.toFloat(), layerY.toFloat(), bitmapPaint) }
         }
-        if (stale) drawFog(c)
-        if (sheenStart >= 0) drawSheen(c, now)
+        if (drawsGlass && stale) drawFog(c)
+        if (drawsGlass && sheenStart >= 0) drawSheen(c, now)
     }
 
     /** Clip to the shell and switch to design units; ([ox], [oy]) is the canvas origin in view px. */
@@ -332,8 +334,7 @@ abstract class GlassWidgetView(
 
         back = reuse(back, width, height).also { bmp ->
             val c = Canvas(bmp)
-            drawShadows(c)
-            drawBody(c)
+            if (drawsGlass) { drawShadows(c); drawBody(c) }
             if (stale) drawContent(c, 0f, 0f, now) else inShell(c, 0f, 0f) { drawBack(it) }
         }
         // mid and front only cover the shell, from a whole-pixel origin so they blit without resampling
@@ -346,7 +347,7 @@ abstract class GlassWidgetView(
         front = reuse(front, lw, lh).also { bmp ->
             val c = Canvas(bmp)
             if (!stale) inShell(c, ox, oy) { drawFront(it) }
-            c.save(); c.translate(-ox, -oy); drawFrontGlass(c); c.restore()
+            if (drawsGlass) { c.save(); c.translate(-ox, -oy); drawFrontGlass(c); c.restore() }
         }
     }
 
@@ -562,7 +563,7 @@ abstract class GlassWidgetView(
      */
     private fun syncBlur() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
-        val radius = if (blurBehind) env.blurPx else 0
+        val radius = if (blurBehind && drawsGlass) env.blurPx else 0
         if (radius <= 0 || !isAttachedToWindow) {
             plate?.release(); plate = null
             return
