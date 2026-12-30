@@ -9,6 +9,7 @@ import java.io.FileDescriptor;
 import java.io.FileReader;
 import java.io.IOException;
 import java.util.List;
+import java.util.function.Predicate;
 
 /**
  * An SD card or USB drive that leaves the bus while it is mounted. vold then unmounts it, and a few seconds later signals
@@ -31,6 +32,15 @@ final class RemovedVolume {
             if (dev != null) return dev[0] + ":" + dev[1];
         }
         return null;
+    }
+
+    /**
+     * The device to watch for volume {@code uuid}, or null while there is none. One that does not exist now can't be seen
+     * going away: a mount left over from a removed card, or firmware where /sys/dev/block is not readable.
+     */
+    static String deviceToWatch(List<String> mounts, String uuid, Predicate<String> exists) {
+        String device = mountedDevice(mounts, uuid);
+        return device != null && exists.test(device) ? device : null;
     }
 
     static List<String> readMounts() {

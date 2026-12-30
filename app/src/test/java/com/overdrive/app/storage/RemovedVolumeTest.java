@@ -1,6 +1,7 @@
 package com.overdrive.app.storage;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -28,6 +29,27 @@ public class RemovedVolumeTest {
         assertNull(RemovedVolume.mountedDevice(MOUNTS, ""));
         assertNull(RemovedVolume.mountedDevice(MOUNTS, null));
         assertNull(RemovedVolume.mountedDevice(new ArrayList<>(), "4A21-0000"));
+    }
+
+    @Test
+    public void watchesOnlyADeviceThatExists() {
+        List<String> asked = new ArrayList<>();
+        assertEquals("8:97", RemovedVolume.deviceToWatch(MOUNTS, "4A21-0000", device -> asked.add(device)));
+        assertEquals(Arrays.asList("8:97"), asked);
+        assertNull("a mount left over from a removed card",
+                RemovedVolume.deviceToWatch(MOUNTS, "4A21-0000", device -> false));
+        assertNull("not mounted", RemovedVolume.deviceToWatch(MOUNTS, "1234-ABCD", device -> true));
+    }
+
+    @Test
+    public void aVolumeWithNothingStoredOnItIsNotTreatedAsFaulty() {
+        StorageManager.StorageType sd = StorageManager.StorageType.SD_CARD;
+        StorageManager.StorageType usb = StorageManager.StorageType.USB;
+        StorageManager.StorageType internal = StorageManager.StorageType.INTERNAL;
+        assertFalse("a music stick", StorageManager.isStoredOn(usb, sd, sd, internal));
+        assertTrue(StorageManager.isStoredOn(sd, sd, internal, internal));
+        assertTrue(StorageManager.isStoredOn(sd, internal, sd, internal));
+        assertTrue("trips only", StorageManager.isStoredOn(usb, internal, internal, usb));
     }
 
     @Test

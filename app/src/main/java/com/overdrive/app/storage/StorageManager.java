@@ -4761,8 +4761,8 @@ public class StorageManager {
                             long now = android.os.SystemClock.elapsedRealtime();
                             if (path.equals(paths[i]) && now - lookedAtMs[i] < REMOVED_VOLUME_LOOKUP_MS) continue;
                             lookedAtMs[i] = now;
-                            devices[i] = RemovedVolume.mountedDevice(
-                                    RemovedVolume.readMounts(), new File(path).getName());
+                            devices[i] = RemovedVolume.deviceToWatch(RemovedVolume.readMounts(),
+                                    new File(path).getName(), RemovedVolume::deviceExists);
                         } else if (!RemovedVolume.deviceExists(devices[i])) {
                             String gone = devices[i];
                             devices[i] = null;
@@ -4786,12 +4786,17 @@ public class StorageManager {
         return device.equals(RemovedVolume.mountedDevice(RemovedVolume.readMounts(), new File(path).getName()));
     }
 
-    /** Everything moves to internal storage, and no file stays open on the volume while vold unmounts it. */
+    /**
+     * What is stored on the volume moves to internal storage. No file stays open on it while vold unmounts it, whether
+     * OverDrive stores anything there or not.
+     */
     private void onVolumeRemoved(StorageType type, String path, String device) throws Exception {
         long start = android.os.SystemClock.elapsedRealtime();
         logWarn((type == StorageType.SD_CARD ? "SD card" : "USB drive") + " was removed while mounted (" + path
-            + ", device " + device + ") — recording goes on in internal storage");
-        latchRemovedVolume(type, path);
+            + ", device " + device + ")");
+        if (isStoredOn(type, recordingsStorageType, surveillanceStorageType, tripsStorageType)) {
+            latchRemovedVolume(type, path);
+        }
         abortRecordingsOn(path);
         String uuid = new File(path).getName();
         // vold unmounts it within seconds; until then a file opened meanwhile is let go too.
@@ -4802,6 +4807,14 @@ public class StorageManager {
                 && android.os.SystemClock.elapsedRealtime() - start < REMOVED_VOLUME_RELEASE_MS);
         logInfo(path + (isStillMountedFrom(device, path) ? " is still mounted " : " was unmounted ")
             + (android.os.SystemClock.elapsedRealtime() - start) + " ms after its removal was seen");
+    }
+
+    /** Whether any category is set to {@code type}. */
+    static boolean isStoredOn(StorageType type, StorageType... categories) {
+        for (StorageType category : categories) {
+            if (category == type) return true;
+        }
+        return false;
     }
 
     /** As a write fault: every category goes to internal, and the (re)mount hook re-tests the volume at once. */
