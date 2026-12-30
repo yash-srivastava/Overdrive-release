@@ -9686,6 +9686,13 @@ public class StorageManager {
         return false;
     }
 
+    /** The bare thumbnail prefix is narrowed by its parsed owner stem in shared roots. */
+    private static boolean thumbnailMatchesCategoryPrefix(String name, String namePrefix) {
+        if (namePrefix == null || !name.startsWith("thumb_")) return true;
+        String ownerStem = auxOwnerStem(name, "thumb_");
+        return ownerStem != null && ownerStem.startsWith(namePrefix);
+    }
+
     /**
      * Sum primary + sidecar files across the given dirs, deduplicating by
      * filename (so a clip mirrored on internal + SD-card isn't counted twice).
@@ -9726,7 +9733,8 @@ public class StorageManager {
             for (File f : files) {
                 String name = f.getName();
                 if (namePrefix != null
-                        && !nameMatchesCategoryPrefix(name, namePrefix, auxPrefixes)) continue;
+                        && (!nameMatchesCategoryPrefix(name, namePrefix, auxPrefixes)
+                        || !thumbnailMatchesCategoryPrefix(name, namePrefix))) continue;
 
                 boolean isPrimary = name.endsWith(primaryExt);
                 boolean isSidecar = false;
@@ -12644,10 +12652,12 @@ public class StorageManager {
                 for (File f : files) {
                     String name = f.getName();
                     // Sidecar candidates may match the primary prefix
-                    // (event_xxx.json) OR an aux prefix (thumb_event_xxx_a17.jpg);
-                    // both must be considered, hence nameMatchesCategoryPrefix.
+                    // (event_xxx.json) OR an aux prefix (thumb_event_xxx_a17.jpg).
+                    // The bare thumb_ prefix is narrowed by its parsed owner stem
+                    // so a shared-root cam_/proximity_ thumbnail is never reaped here.
                     if (namePrefix != null
-                            && !nameMatchesCategoryPrefix(name, namePrefix, auxPrefixes)) continue;
+                            && (!nameMatchesCategoryPrefix(name, namePrefix, auxPrefixes)
+                            || !thumbnailMatchesCategoryPrefix(name, namePrefix))) continue;
 
                     String stem = null;
                     // Aux-prefix sibling first, since a thumb_event_xxx_a*.jpg
