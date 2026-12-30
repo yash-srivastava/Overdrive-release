@@ -406,7 +406,7 @@ class MusicFace(ctx: Context) : CardFace(ctx) {
     }
 
     override fun describe(): CharSequence =
-        labelText + " " + rawTitle + " " + rawArtist + if (albumLine.isNotEmpty()) " " + albumLine else ""
+        labelText + " " + rawTitle + " " + rawArtist + if (showAlbumLine && !s?.album.isNullOrBlank()) " " + s!!.album else ""
 
     override fun onTap(id: Int) {
         val m = s
@@ -503,9 +503,9 @@ class MusicFace(ctx: Context) : CardFace(ctx) {
         const val CHIP = 3
         /** The second chip's. */
         const val CHIP2 = 4
-        /** True when the row fits title, artist, album line and track; decided once per layout. */
-        fun albumOwnLine(rowH: Float, titleSize: Float, artistSize: Float, albumGap: Float,
+        /** True when the art square fits title, artist, album line and track; decided once per layout. */
+        fun albumOwnLine(artH: Float, titleSize: Float, artistSize: Float, albumGap: Float,
                 trackGap: Float, trackH: Float, compact: Boolean, u: Float): Boolean =
-            rowH >= titleSize * 1.2f + 4f * u + artistSize * 1.2f + albumGap + trackGap + (if (compact) trackH else 18f * u)
+            artH >= titleSize * 1.2f + 4f * u + artistSize * 1.2f + albumGap + trackGap + (if (compact) trackH else 18f * u)
     }
 }
