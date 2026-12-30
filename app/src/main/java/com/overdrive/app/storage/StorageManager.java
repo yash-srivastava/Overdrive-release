@@ -7529,8 +7529,8 @@ public class StorageManager {
         return isSdFallbackClip(mp4, "surveillance");
     }
 
-    // Only clips finalized in the internal fallback directory are eligible.
-    // Existing files are never discovered by walking an internal directory.
+    // Finalized clip names are category-gated before either queued fallback
+    // recovery or the periodic older-internal scan can rehome them.
     static String rehomeCategoryForClipName(String name) {
         if (name == null || !name.endsWith(".mp4")) return null;
         if (name.startsWith("event_")) return "surveillance";
@@ -7573,10 +7573,33 @@ public class StorageManager {
     }
 
     private String rehomeCategoryForSource(File source) {
-        if (source == null) return null;
+        if (source == null || source.getParentFile() == null) return null;
         String category = rehomeCategoryForClipName(source.getName());
-        return category != null && samePath(internalDirForCategory(category),
-                source.getParentFile()) ? category : null;
+        return category != null && isInternalClipDirectory(category, source.getParentFile())
+                ? category : null;
+    }
+
+    /** All registered category roots, restricted to internal storage. */
+    private List<File> internalClipDirsForCategory(String category) {
+        List<File> candidates;
+        switch (category) {
+            case "recordings":
+                candidates = new ArrayList<>(getAllRecordingsDirs());
+                break;
+            case "surveillance":
+                candidates = new ArrayList<>(getAllSurveillanceDirs());
+                break;
+            case "proximity":
+                candidates = new ArrayList<>(getAllProximityDirs());
+                break;
+            default:
+                return new ArrayList<>();
+        }
+        return internalScopedDirs(candidates);
+    }
+
+    private boolean isInternalClipDirectory(String category, File directory) {
+        return directory != null && containsPath(internalClipDirsForCategory(category), directory);
     }
 
     private File sdCardDirForCategory(String category) {
@@ -7616,10 +7639,9 @@ public class StorageManager {
 
     /** A marker AND matching physical twin are required; name matches alone mean nothing. */
     private boolean isPublishedSdFallbackInternalCopy(File source, String category) {
-        File internal = internalDirForCategory(category);
         File sd = sdCardDirForCategory(category);
-        return source != null && internal != null && sd != null
-                && samePath(internal, source.getParentFile())
+        return source != null && sd != null
+                && isInternalClipDirectory(category, source.getParentFile())
                 && hasPublishedSurveillanceMarker(source)
                 && matchesPublishedSurveillanceCopy(source, new File(sd, source.getName()));
     }
@@ -7811,10 +7833,12 @@ public class StorageManager {
                 || !hasRoomForOlderClips(getSdCardFreeSpace(), getSdCardTotalSpace())) return;
         for (String category : new String[]{"surveillance", "recordings", "proximity"}) {
             if (storageTypeForCategory(category) != StorageType.SD_CARD) continue;
-            File dir = internalDirForCategory(category);
-            File[] files = dir == null ? null : dir.listFiles((d, name) -> isMigratableClipName(category, name));
-            if (files == null) continue;
-            java.util.Arrays.sort(files, Collections.reverseOrder());
+            List<File> files = new ArrayList<>();
+            for (File dir : internalClipDirsForCategory(category)) {
+                File[] found = dir.listFiles((d, name) -> isMigratableClipName(category, name));
+                if (found != null) Collections.addAll(files, found);
+            }
+            files.sort(Comparator.comparing(File::getName).reversed());
             for (File file : files) {
                 if (pendingSurveillanceFallbacks.size() >= OLDER_CLIPS_AT_ONCE) return;
                 String path = file.getAbsolutePath();
@@ -7839,76 +7863,83 @@ public class StorageManager {
         if (now - lastSurveillanceRetainedScanMs < 60_000L) return;
         lastSurveillanceRetainedScanMs = now;
         for (String category : new String[]{"surveillance", "recordings", "proximity"}) {
-            File dir = internalDirForCategory(category);
             File sd = sdCardDirForCategory(category);
-            if (dir == null || !dir.isDirectory() || !canRecoverRetainedCategory(sd)) continue;
-            File[] markers = dir.listFiles((parent, name) ->
-                    name.startsWith(".surv-retained-") && name.endsWith(".mp4.marker"));
-            if (markers == null) continue;
-            for (File markerFile : markers) {
-                String name = markerFile.getName();
-                File source = new File(dir, name.substring(".surv-retained-".length(),
-                        name.length() - ".marker".length()));
-                String path = source.getAbsolutePath();
-                if (!category.equals(rehomeCategoryForSource(source))) {
-                    markerFile.delete();
-                    retainedSurveillanceSources.remove(path);
-                    continue;
-                }
-                SurveillanceMarker marker = readSurveillanceMarker(source);
-                if (marker == null || !sameSurveillanceSource(source, marker)) {
-                    // An invalid marker, or a new clip reusing the filename, must
-                    // never suppress its index row or authorize its deletion.
-                    markerFile.delete();
-                    retainedSurveillanceSources.remove(path);
-                    continue;
-                }
-                File destination = new File(sd, source.getName());
-                boolean twinPresent = matchesPublishedSurveillanceCopy(source, destination);
-                // A changed storage setting must not discard a publish that already
-                // reached the card; only an un-copied pending request is abandoned.
-                if (shouldDiscardPendingRehomeMarker(
-                        marker.published, twinPresent, storageTypeForCategory(category))) {
-                    markerFile.delete();
-                    pendingSurveillanceFallbacks.remove(path);
-                    continue;
-                }
-                if (!marker.published) {
-                    if (!twinPresent) {
-                        // Durable pending intent: resume only within this category's
-                        // retry window. Never treat an absent SD as a lost clip.
-                        long age = Math.max(0L, now - marker.markedAt);
-                        if (age >= rehomeMaxWaitMs(category)) {
-                            markerFile.delete();
-                            pendingSurveillanceFallbacks.remove(path);
-                        } else if (pendingSurveillanceFallbacks.size() < SURV_REHOME_MAX_QUEUE) {
-                            pendingSurveillanceFallbacks.putIfAbsent(path,
-                                    android.os.SystemClock.elapsedRealtime() - age);
+            if (!canRecoverRetainedCategory(sd)) continue;
+            for (File dir : internalClipDirsForCategory(category)) {
+                if (dir == null || !dir.isDirectory()) continue;
+                File[] markers = dir.listFiles((parent, name) ->
+                        name.startsWith(".surv-retained-") && name.endsWith(".mp4.marker"));
+                if (markers == null) continue;
+                for (File markerFile : markers) {
+                    String name = markerFile.getName();
+                    File source = new File(dir, name.substring(".surv-retained-".length(),
+                            name.length() - ".marker".length()));
+                    String path = source.getAbsolutePath();
+                    String sourceCategory = rehomeCategoryForSource(source);
+                    if (sourceCategory == null) {
+                        markerFile.delete();
+                        retainedSurveillanceSources.remove(path);
+                        continue;
+                    }
+                    // A shared root may be visited for more than one category. Leave
+                    // another category's marker for its own pass.
+                    if (!category.equals(sourceCategory)) continue;
+
+                    SurveillanceMarker marker = readSurveillanceMarker(source);
+                    if (marker == null || !sameSurveillanceSource(source, marker)) {
+                        // An invalid marker, or a new clip reusing the filename, must
+                        // never suppress its index row or authorize its deletion.
+                        markerFile.delete();
+                        retainedSurveillanceSources.remove(path);
+                        continue;
+                    }
+                    File destination = new File(sd, source.getName());
+                    boolean twinPresent = matchesPublishedSurveillanceCopy(source, destination);
+                    // A changed storage setting must not discard a publish that already
+                    // reached the card; only an un-copied pending request is abandoned.
+                    if (shouldDiscardPendingRehomeMarker(
+                            marker.published, twinPresent, storageTypeForCategory(category))) {
+                        markerFile.delete();
+                        pendingSurveillanceFallbacks.remove(path);
+                        continue;
+                    }
+                    if (!marker.published) {
+                        if (!twinPresent) {
+                            // Durable pending intent: resume only within this category's
+                            // retry window. Never treat an absent SD as a lost clip.
+                            long age = Math.max(0L, now - marker.markedAt);
+                            if (age >= rehomeMaxWaitMs(category)) {
+                                markerFile.delete();
+                                pendingSurveillanceFallbacks.remove(path);
+                            } else if (pendingSurveillanceFallbacks.size() < SURV_REHOME_MAX_QUEUE) {
+                                pendingSurveillanceFallbacks.putIfAbsent(path,
+                                        android.os.SystemClock.elapsedRealtime() - age);
+                            }
+                            continue;
                         }
-                        continue;
+                        try {
+                            // A pending intent may be several days old: start the
+                            // retention clock at recovery of the successful publish.
+                            writeSurveillanceMarker(source, true, now);
+                        } catch (java.io.IOException e) {
+                            logWarn("SD rehome: could not finalize marker: " + e.getMessage());
+                            continue;
+                        }
                     }
-                    try {
-                        // A pending intent may be several days old: start the
-                        // *retention* clock at recovery of the successful publish.
-                        writeSurveillanceMarker(source, true, now);
-                    } catch (java.io.IOException e) {
-                        logWarn("SD rehome: could not finalize marker: " + e.getMessage());
-                        continue;
+                    long markedAt = marker.published && marker.markedAt > 0L ? marker.markedAt : now;
+                    retainedSurveillanceSources.putIfAbsent(path, new RetainedSurveillanceSource(
+                            category, destination, clipSidecars(source, category),
+                            markedAt + SURV_REHOME_RETAIN_MS));
+                    // Rebuild the SD index row if a daemon died before its transition.
+                    // The destination may legitimately have been deleted on the card;
+                    // the retention pass will handle that once the mount is verified.
+                    if (twinPresent) try {
+                        com.overdrive.app.server.RecordingsIndex idx =
+                                com.overdrive.app.server.RecordingsIndex.getInstance();
+                        if (idx.upsert(destination)) idx.removeByPath(path);
+                    } catch (Throwable t) {
+                        logWarn("SD rehome: index recovery deferred: " + t.getMessage());
                     }
-                }
-                long markedAt = marker.published && marker.markedAt > 0L ? marker.markedAt : now;
-                retainedSurveillanceSources.putIfAbsent(path, new RetainedSurveillanceSource(
-                        category, destination, clipSidecars(source, category),
-                        markedAt + SURV_REHOME_RETAIN_MS));
-                // Rebuild the SD index row if a daemon died before its transition.
-                // The destination may legitimately have been deleted on the card;
-                // the retention pass will handle that once the mount is verified.
-                if (twinPresent) try {
-                    com.overdrive.app.server.RecordingsIndex idx =
-                            com.overdrive.app.server.RecordingsIndex.getInstance();
-                    if (idx.upsert(destination)) idx.removeByPath(path);
-                } catch (Throwable t) {
-                    logWarn("SD rehome: index recovery deferred: " + t.getMessage());
                 }
             }
         }
@@ -8000,7 +8031,7 @@ public class StorageManager {
 
     private boolean isSdRehomeGraceProtected(File file, String category) {
         if (file == null || category == null
-                || !samePath(internalDirForCategory(category), file.getParentFile())) return false;
+                || !isInternalClipDirectory(category, file.getParentFile())) return false;
         RetainedSurveillanceSource retained = retainedSurveillanceSources.get(file.getAbsolutePath());
         if (retained != null) return System.currentTimeMillis() < retained.eligibleAtMs;
         SurveillanceMarker marker = readSurveillanceMarker(file);
