@@ -555,6 +555,9 @@ final class Enqueuer {
                     ti.encrypted = enc;
                     ti.metaJson = meta(t);
                     if (e.ledger.insertIfAbsent(ti) > 0) created++;
+                    if (e.ledger.hasOpenRowForPath(ti.localPath)) {
+                        e.retention.pin(ti.localPath, ti.sizeBytes, now);
+                    }
                 }
             }
         }

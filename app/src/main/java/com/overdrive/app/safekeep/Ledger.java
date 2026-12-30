@@ -451,7 +451,21 @@ public final class Ledger {
     }
 
     public boolean hasOpenRowForPath(String path) {
-        return path != null && countWhere("local_path=? AND state IN ('" + PENDING + "','" + ACTIVE + "')", path) > 0;
+        if (path == null) return false;
+        synchronized (lock) {
+            if (conn == null) return true;
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "SELECT 1 FROM sync_item WHERE local_path=? AND state IN ('"
+                            + PENDING + "','" + ACTIVE + "') LIMIT 1")) {
+                ps.setString(1, path);
+                try (ResultSet rows = ps.executeQuery()) {
+                    return rows.next();
+                }
+            } catch (Throwable t) {
+                logger.warn("Could not check open SafeKeep row for " + path + ": " + t.getMessage());
+                return true;
+            }
+        }
     }
 
     public void markDone(long id, String remoteRef, String md5, String sha256, long now) {
@@ -695,7 +709,7 @@ public final class Ledger {
     public List<Item> pendingWithLocalFiles() {
         return query("SELECT * FROM sync_item WHERE state IN ('" + PENDING + "','" + ACTIVE + "')"
                 + " AND local_path IS NOT NULL AND kind IN ('EVENT_CLIP','EVENT_SIDECAR','PROXIMITY_CLIP',"
-                + "'REPLAY_CLIP','CLIP_SIDECAR','LOOP_CLIP','DVR_CLIP')", 20000);
+                + "'REPLAY_CLIP','CLIP_SIDECAR','LOOP_CLIP','DVR_CLIP','TRIP_TELEMETRY')", 20000);
     }
 
     /** Newest generation of an object on a destination, or null. */
