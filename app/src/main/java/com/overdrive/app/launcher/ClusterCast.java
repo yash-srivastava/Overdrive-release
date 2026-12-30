@@ -1015,6 +1015,13 @@ public final class ClusterCast {
         if (com.overdrive.app.camera.dilink5.ClusterTransport.usesHostedProjectionService()) {
             return DiLink5ClusterCast.start(pkg, explicitSelection);
         }
+        if (pkg != null && !castStopInProgress) {
+            String requested = pkg.trim();
+            if (!requested.isEmpty() && requested.equals(castPkg) && isActive()) {
+                logger.info("cluster cast: " + requested + " already cast");
+                return true;
+            }
+        }
         ACCEPTED_GENERATION.remove();
         castIntentEpoch++;
         if (ClusterProjectionController
