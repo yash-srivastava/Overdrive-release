@@ -1017,9 +1017,29 @@ public final class ClusterCast {
         }
         if (pkg != null && !castStopInProgress) {
             String requested = pkg.trim();
-            if (!requested.isEmpty() && requested.equals(castPkg) && isActive()) {
-                logger.info("cluster cast: " + requested + " already cast");
-                return true;
+            if (!requested.isEmpty() && requested.equals(castPkg) && isActive()
+                    && (castDisplayId <= 0
+                    || !Boolean.FALSE.equals(ClusterFreeformWindow.packageTaskOnDisplay(
+                            requested, castDisplayId)))) {
+                if (explicitSelection) {
+                    try {
+                        if (!ClusterProjectionController.getInstance().acquireSustained(TOKEN)) {
+                            // Fall through to the normal path, which refuses properly.
+                        } else {
+                            logger.info("cluster cast: " + requested + " already cast");
+                            castIntentEpoch++;
+                            ACCEPTED_GENERATION.set(castSessionGeneration);
+                            return true;
+                        }
+                    } catch (Throwable t) {
+                        logger.warn("cluster cast: explicit re-acquire failed: " + t.getMessage());
+                    }
+                } else {
+                    logger.info("cluster cast: " + requested + " already cast");
+                    castIntentEpoch++;
+                    ACCEPTED_GENERATION.set(castSessionGeneration);
+                    return true;
+                }
             }
         }
         ACCEPTED_GENERATION.remove();
