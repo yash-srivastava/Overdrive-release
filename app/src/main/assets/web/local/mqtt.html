@@ -252,6 +252,14 @@
                                 <input type="password" id="formPassword" placeholder="Leave empty if not required" data-i18n-attr="placeholder:mqtt.opt_placeholder">
                             </div>
                             <div class="form-group">
+                                <label data-i18n="mqtt.field_access_id">Cloudflare Access client ID (optional)</label>
+                                <input type="text" id="formAccessClientId" autocomplete="off" placeholder="Only for a wss:// broker behind Access" data-i18n-attr="placeholder:mqtt.access_placeholder">
+                            </div>
+                            <div class="form-group">
+                                <label data-i18n="mqtt.field_access_secret">Cloudflare Access client secret (optional)</label>
+                                <input type="password" id="formAccessClientSecret" autocomplete="off" placeholder="Only for a wss:// broker behind Access" data-i18n-attr="placeholder:mqtt.access_placeholder">
+                            </div>
+                            <div class="form-group">
                                 <label data-i18n="mqtt.field_client_id">Client ID (auto if empty)</label>
                                 <input type="text" id="formClientId" placeholder="Auto-generated" data-i18n-attr="placeholder:mqtt.auto_gen">
                             </div>
@@ -408,7 +416,7 @@
     <script src="../shared/auth.js?v=20"></script>
     <script src="../shared/core.js?v=34"></script>
     <script src="../shared/update-flow.js?v=8"></script>
-    <script src="../shared/mqtt.js?v=10"></script>
+    <script src="../shared/mqtt.js?v=11"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');
