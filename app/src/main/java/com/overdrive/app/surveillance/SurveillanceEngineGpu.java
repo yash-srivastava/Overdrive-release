@@ -4437,12 +4437,13 @@ public class SurveillanceEngineGpu {
                                 shouldSuppress = false;
                                 logger.info(String.format(
                                     "Close-zone override: %s in-zone %s motion %.1fs "
-                                    + "(track=%s) — recording on motion evidence",
+                                    + "(track=%s) — hold cleared, final AI gate still pending (salience=%s)",
                                     probeProx.tier.name(),
                                     (effectiveThreat >= MotionPipelineV2.THREAT_HIGH
                                         ? "HIGH" : "MEDIUM"),
                                     motionDuration / 1000.0,
-                                    trackActive ? "person-in-zone" : "none"));
+                                    trackActive ? "person-in-zone" : "none",
+                                    salienceExempts ? "exempts" : "no-confirm"));
                             }
                         }
                     }
