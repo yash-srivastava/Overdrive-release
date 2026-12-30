@@ -41,6 +41,7 @@
 
     // The Surveillance page counts these settings in its "Custom settings active" note.
     function changed() {
+        if (window.ParkingSimple) ParkingSimple.draw();
         try { if (window.SurvSettings) SurvSettings.reportCustomized(); } catch (e) { /* must not break the card */ }
     }
 
@@ -65,6 +66,13 @@
             hint.style.marginTop = '8px';
         }
         changed();
+    }
+
+    /** A write failed: the switches go back to what the car last confirmed, even when it cannot be asked again. */
+    function revert() {
+        paint(ParkingSettings.config, null);
+        setChecked('parkingGeocodingEnabled', geo.enabled);
+        setChecked('parkingGeocodingOnline', geo.allowOnline);
     }
 
     function loadGeocoding() {
@@ -136,16 +144,16 @@
          * explicit save carries the inherited allowOnline value over instead of
          * silently resetting it to off.
          */
-        saveGeocoding: function (key, value) {
+        saveGeocoding: function (key, value, withOnline) {
             return geoLoad.then(function (ok) { return ok || loadGeocoding(); }).then(function (ok) {
                 if (!ok) {
                     toast(t('parking.enable_failed'), 'error');
-                    setChecked('parkingGeocodingEnabled', geo.enabled);
-                    setChecked('parkingGeocodingOnline', geo.allowOnline);
+                    revert();
                     return;
                 }
                 var next = { enabled: geo.enabled, allowOnline: geo.allowOnline };
                 next[key] = !!value;
+                if (withOnline) next.allowOnline = true;
                 if (!next.enabled) next.allowOnline = false;
                 return fetch('/api/settings/geocoding', {
                     method: 'POST',
@@ -157,10 +165,12 @@
                         toast(t('parking.settings_saved'), 'success');
                     } else {
                         toast(t('parking.enable_failed'), 'error');
+                        revert();
                         loadGeocoding();
                     }
                 }).catch(function () {
                     toast(t('parking.enable_failed'), 'error');
+                    revert();
                     loadGeocoding();
                 });
             });
@@ -180,10 +190,12 @@
                     }
                 } else {
                     toast(t('parking.enable_failed'), 'error');
+                    revert();
                     ParkingSettings.init();
                 }
             }).catch(function () {
                 toast(t('parking.enable_failed'), 'error');
+                revert();
                 ParkingSettings.init();
             });
         }
