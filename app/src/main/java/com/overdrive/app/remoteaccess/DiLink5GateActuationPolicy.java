@@ -527,4 +527,55 @@ public final class DiLink5GateActuationPolicy {
                         : sdkAccepted ? "door_lock_unconfirmed" : null;
         return new DoorLockVerdict("failed", MANUAL_PATH_LOCAL_THEN_CLOUD, "cloud_failed", suffix, suffixKey, false);
     }
+
+    /** {@code ANTI_THEFT_STATUS_R} value meaning the factory alarm is armed. */
+    public static final int ANTI_THEFT_ARMED = 2;
+    /** How long the dashboard waits for the alarm to arm after a cloud-first DiLink 5 lock. */
+    public static final long ANTI_THEFT_POLL_WINDOW_MS = 5_000L;
+
+    /**
+     * DiLink 5 lock goes cloud-first only from a remote caller with the car
+     * confirmed off and a usable cloud transport; car-screen, in-process and
+     * unknown-ACC locks keep today's local-first order.
+     */
+    public static boolean cloudFirstLockGate(boolean lock, boolean diLink5, boolean cloudFallbackOn,
+            boolean remoteCaller, boolean accConfirmedOff, boolean transportAvailable) {
+        return lock && diLink5 && cloudFallbackOn && remoteCaller && accConfirmedOff && transportAvailable;
+    }
+
+    /**
+     * Polls {@code ANTI_THEFT_STATUS_R} until it reads {@code 2} or the window
+     * ends. Returns {@code 2} when armed, the last non-null reading when the
+     * window ends or the sleep is interrupted, or {@code null} when nothing was read.
+     */
+    public static Integer pollAntiTheftStatus(java.util.function.Supplier<Integer> reader, Sleeper sleeper,
+            java.util.function.LongSupplier clock, long windowMs) {
+        long deadline = clock.getAsLong() + windowMs;
+        Integer last = null;
+        while (true) {
+            Integer value;
+            try {
+                value = reader.get();
+            } catch (Exception ignored) {
+                value = null;
+            }
+            if (value != null && value == ANTI_THEFT_ARMED) return ANTI_THEFT_ARMED;
+            if (value != null) last = value;
+            if (clock.getAsLong() >= deadline) return last;
+            try {
+                sleeper.sleep(CONFIRMATION_POLL_MS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return last;
+            }
+        }
+    }
+
+    /** Message key for the report-only alarm reading after a confirmed DiLink 5 lock. */
+    public static String alarmSuffixKey(Integer antiTheft) {
+        if (antiTheft == null) return "door_lock_alarm_unknown";
+        if (antiTheft == ANTI_THEFT_ARMED) return "door_lock_alarm_armed";
+        if (antiTheft.intValue() == 0) return "door_lock_alarm_unarmed";
+        return "door_lock_alarm_unknown";
+    }
 }
