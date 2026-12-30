@@ -2125,7 +2125,33 @@
         [dir="rtl"] .ts-period { padding: 8px 8px 8px 20px; }
         [dir="rtl"] .ts-period > .ts-cells { margin: 0 16px 0 0; }
         [dir="rtl"] .ts-cost { margin-left: 0; margin-right: 12px; }
+        /* One trip: the figures and the map; "More details" opens the rest under them. */
+        html[data-od-ui="simple"] #tripDetail:not(.ts-more-open) > *:not(.detail-header):not(#detailSummary):not(.map-card):not(#tsMore):not(#detailDeleteBtn),
+        html[data-od-ui="simple"] #tripDetail:not(.ts-more-open) #detailExportBtn, html[data-od-ui="simple"] #tripDetail:not(.ts-more-open) #costBreakdown,
+        html[data-od-ui="simple"] #tripDetail:not(.ts-more-open) .map-speed-legend, html[data-od-ui="simple"] #tripDetail:not(.ts-more-open) #tsFacts,
+        html[data-od-ui="simple"] #detailGradientPill, html[data-od-ui="simple"] #tripWatchDriveLink, html[data-od-ui="simple"] #tripDetail > .map-card > .card-title { display: none !important; }
+        .ts-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+        .ts-stats small { font-size: var(--fs-label); font-weight: 600; color: var(--on-surface-variant); white-space: nowrap; }
+        /* By id: one-page.css spaces the blocks of a .rec-new. */
+        #tsUsual { margin: 10px 0 0; }
+        #tsStats { margin: 14px 0 0; }
+        #tsMoreBtn { margin: 0; }
+        .ts-line { font-size: var(--fs-body); font-weight: 600; color: var(--on-surface-variant); }
+        .ts-line.is-better { color: var(--success); }
+        #tsMore.card { margin: 0 0 var(--card-gap); padding: 4px 20px; }
+        #tsMoreBtn > span > span { display: block; font-size: var(--fs-body); font-weight: 600; }
+        .ts-open > svg { transition: transform .15s; }
+        .ts-more-open #tsMoreBtn > svg { transform: rotate(180deg); }
+        #tsFacts { margin: 0 -8px; padding-bottom: 12px; }
+        #tsFacts .ts-cell { flex: 0 0 25%; }
         @media (max-width: 768px) {
+            .ts-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+            #tsFacts .ts-cell { flex-basis: 50%; }
+            .ts-stats small { font-size: 11px; }
+            /* Arrows alone, so the row stays on one line; the names stay for screen readers. */
+            html[data-od-ui="simple"] .detail-pager-btn > span, html[data-od-ui="simple"] #detailExportBtn > span { font-size: 0; }
+            html[data-od-ui="simple"] #detailExportBtn { min-width: 48px; padding: 0; justify-content: center; }
+            html[data-od-ui="simple"] .detail-pager-btn { min-width: 48px; justify-content: center; }
             .ts-last, .ts-period { display: block; }
             .ts-map { min-height: 0; height: 180px; }
             .ts-period, [dir="rtl"] .ts-period { padding: 12px; }
@@ -2600,7 +2626,12 @@
                     <div class="detail-summary" id="detailSummary">
                         <div style="font-size:18px;font-weight:600;color:var(--text-primary);" id="detailTitle">--</div>
                         <div style="font-size:13px;color:var(--text-muted);margin-top:4px;" id="detailSubtitle">--</div>
-                        <div class="detail-summary-grid">
+                        <!-- New interface, Simple: trips-simple.js simpleDetail(). -->
+                        <div class="rec-new ts-simple">
+                            <p class="ts-line" id="tsUsual"></p>
+                            <div class="detail-summary-grid ts-stats" id="tsStats"></div>
+                        </div>
+                        <div class="detail-summary-grid" data-advanced>
                             <div class="detail-stat"><div class="detail-stat-value" id="detailDistance">--</div><div class="detail-stat-label" id="detailDistanceLabel">km</div></div>
                             <div class="detail-stat"><div class="detail-stat-value" id="detailDuration">--</div><div class="detail-stat-label" data-i18n="trip.detail.duration">Duration</div></div>
                             <div class="detail-stat"><div class="detail-stat-value" id="detailSocDelta">--</div><div class="detail-stat-label" data-i18n="trip.detail.soc_used">Battery used</div></div>
@@ -2674,6 +2705,10 @@
                         </div>
                     </div>
 
+                    <div class="card rec-new ts-simple" id="tsMore">
+                        <button type="button" class="ts-open" id="tsMoreBtn" aria-expanded="false" aria-controls="tsFacts" onclick="TRIPS.simpleMore()"><span><span data-i18n="trip.simple.more">More details</span><small data-i18n="trip.simple.more_hint">Charts, altitude, odometer and more</small></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+                        <div class="ts-cells" id="tsFacts"></div>
+                    </div>
 
                     <!-- Speed & Pedal Timeline -->
                     <div class="chart-card">
@@ -2850,8 +2885,8 @@
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/storage-budget.js?v=9"></script>
     <script src="../shared/range-calendar.js?v=3"></script>
-    <script src="../shared/trips.js?v=routebatch1-calendar1-ratesave2-metrics1-cdrstorage1-i18nlabels1-rangei18n1-signagei18n1-numfmt1-decimals1-batt1-tripdata1-csvexport1-fuelfills2-livecost2-periodavg1-simple1-editedfields1"></script>
-    <script src="../shared/trips-simple.js?v=1"></script>
+    <script src="../shared/trips.js?v=routebatch1-calendar1-ratesave2-metrics1-cdrstorage1-i18nlabels1-rangei18n1-signagei18n1-numfmt1-decimals1-batt1-tripdata1-csvexport1-fuelfills2-livecost2-periodavg1-simple2-editedfields1"></script>
+    <script src="../shared/trips-simple.js?v=2"></script>
     <script>
         // ES5-only — Chrome 58 / Android 7.1 head-unit floor.
         // Per-trip GPX / KML / CSV download (served on demand; no background work).

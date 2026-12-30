@@ -193,6 +193,10 @@ const TRIPS = {
 
     // trips-simple.js draws the new interface's blocks from the state below.
     _drawSimple() {},
+    simpleDetail() {},
+    simpleMore() {},
+    _simpleUsual() {},
+    _againstUsual() {},
 
     _enqueueWrite(task) {
         const run = () => task();
@@ -3335,6 +3339,8 @@ const TRIPS = {
         // Assigning width resets pixels plus the complete Canvas2D state and is
         // supported by the legacy WebView.
         canvas.width = canvas.width;
+        // Drawn while hidden, it kept a fixed size: the next trip measures its card again.
+        canvas.style.width = canvas.style.height = '';
     },
 
     _clearDetailTimer(name) {
@@ -3428,6 +3434,8 @@ const TRIPS = {
     },
 
     _resetDetailViewState() {
+        this.simpleDetail(null);
+        this.simpleMore(false);
         this._resetDetailTelemetryState();
         this._resetRouteComparisonState();
 
@@ -3545,7 +3553,7 @@ const TRIPS = {
                 : await fetch(tripUrl);
             const tripData = await tripResp.json();
             if (!this._isCurrentDetailRequest(detailRequest)) return;
-            if (!tripData.success || !tripData.trip) return;
+            if (!tripData.success || !tripData.trip) { this.simpleDetail(null, true); return; }
             const trip = tripData.trip;
 
             const recovered = this.isRecoveredTrip(trip);
@@ -3735,6 +3743,7 @@ const TRIPS = {
             // click can never observe trip B's summary with trip A's ID.
             this.currentTripId = trip.id != null ? trip.id : tripId;
             summaryBound = true;
+            this.simpleDetail(trip);
             const deleteBtn = document.getElementById('detailDeleteBtn');
             if (deleteBtn) deleteBtn.disabled = false;
 
@@ -3823,7 +3832,7 @@ const TRIPS = {
         } catch (e) {
             if (!this._isCurrentDetailRequest(detailRequest) || this._isAbortError(e)) return;
             if (summaryBound) this._resetDetailTelemetryState(detailRequest);
-            else this._resetDetailViewState();
+            else { this._resetDetailViewState(); this.simpleDetail(null, true); }
             console.warn('[Trips] Detail load failed:', e);
         }
     },
@@ -4144,6 +4153,7 @@ const TRIPS = {
             card.style.display = 'block';
             const stats = data.stats;
             const similar = data.similar || [];
+            this._simpleUsual(trip, similar);
             const tripEnergy = trip.energyUsedKwh || trip.energy_used_kwh || 0;
             const tripCost = trip.tripCost || trip.trip_cost || 0;
             const avgCost = stats.avgCost || 0;
@@ -4159,6 +4169,9 @@ const TRIPS = {
                 if (e > 0) { sumEnergy += e; energyCount++; }
             });
             var avgEnergy = energyCount > 0 ? sumEnergy / energyCount : 0;
+            // The new interface has one "usual", shared with the line above the map.
+            const usual = this._againstUsual(trip, similar);
+            if (usual !== undefined) avgEnergy = usual ? usual.kwh : 0;
 
             // Route rank
             var rank = 1;
@@ -4188,14 +4201,14 @@ const TRIPS = {
             // Summary banner
             var energyDelta = tripEnergy - avgEnergy;
             var energyPct = avgEnergy > 0 ? Math.abs(energyDelta / avgEnergy * 100).toFixed(0) : 0;
-            var isBetter = energyDelta < 0;
+            var isBetter = usual ? usual.pct < 0 : energyDelta < 0;
 
             if (avgEnergy > 0 && tripEnergy > 0) {
                 html += '<div class="rc-banner' + (isBetter ? ' is-better' : '') + '">'
-                    + ico(isBetter
+                    + (usual && usual.pct === 0 ? '' : ico(isBetter
                         ? '<path d="m22 17-8.5-8.5-5 5L2 7"/><path d="M16 17h6v-6"/>'
-                        : '<path d="m22 7-8.5 8.5-5-5L2 17"/><path d="M16 7h6v6"/>')
-                    + '<div><div class="rc-banner-title">' + esc(isBetter
+                        : '<path d="m22 7-8.5 8.5-5-5L2 17"/><path d="M16 7h6v6"/>'))
+                    + '<div><div class="rc-banner-title">' + esc(usual ? usual.text : isBetter
                         ? tr('trip.route_compare.less_energy', 'Used {pct}% less energy than usual', { pct: energyPct })
                         : tr('trip.route_compare.more_energy', 'Used {pct}% more energy than usual', { pct: energyPct }))
                     + '</div><div class="rc-banner-sub">'
@@ -4251,6 +4264,7 @@ const TRIPS = {
             if (similar.length >= 2) {
                 var energyPoints = similar.slice().reverse().map(function(t) { return t.energyUsedKwh || t.energy_used_kwh || 0; });
                 energyPoints.push(tripEnergy);
+                this._routeEnergyPoints = energyPoints;
                 this._routeSparklineTimer = setTimeout(function() {
                     TRIPS._routeSparklineTimer = null;
                     if (!TRIPS._isCurrentDetailRequest(detailRequest)) return;
@@ -5777,10 +5791,12 @@ const TRIPS = {
 
     async deleteTrip(tripId) {
         if (!confirm(BYD.i18n.t('trip.delete_confirm'))) return;
+        let deleted = false;
         try {
             const resp = await fetch('/api/trips/' + tripId, { method: 'DELETE' });
             const data = await resp.json();
             if (data.success) {
+                deleted = true;
                 this._invalidateListRequests();
                 this.currentCursor = null;
                 const deletedKey = this._tripIdKey({ id: tripId });
@@ -5806,6 +5822,7 @@ const TRIPS = {
                 }
             }
         } catch (e) { console.warn('[Trips] Delete failed:', e); }
+        if (!deleted && BYD.utils && BYD.utils.toast) BYD.utils.toast(BYD.i18n.t('trip.delete_failed'), 'error');
     },
 
     deleteCurrentTrip() {

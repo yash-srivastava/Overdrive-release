@@ -25,7 +25,9 @@ Object.assign(TRIPS, {
         this._nameAdvancedTile();
         // The car app has its texts before the menu script has made the switch.
         document.addEventListener('app-shell:ready', () => this._nameAdvancedTile());
+        if (this._simpleOn()) this._simpleOrder();
         window.addEventListener('od:ui-mode', () => {
+            this._simpleOrder();
             // The radar sizes itself from its box, hidden until now; the tabs show it in a listener of their own.
             requestAnimationFrame(() => {
                 const radar = document.getElementById('radarChart');
@@ -33,13 +35,16 @@ Object.assign(TRIPS, {
                 radar.style.width = radar.style.height = '';
                 this.renderRadar(radar, this.radarScoresCache);
             });
+            // Drawn while hidden, in Simple: classic shows them at once.
+            if (document.body.classList.contains('trip-detail-open')) this._simpleCharts();
+            this._redrawTrip();
             if (!this._simpleOn()) return;
             // Simple only offers 7 and 30 days: a window picked in Advanced would show without its name.
             if (document.documentElement.getAttribute('data-od-ui') === 'simple' && this._hydrated
                     && (this.rangeFromMs != null || (this.currentDays !== 7 && this.currentDays !== 30))) this.filterByDays(7);
             this._drawSimple();
         });
-        if (BYD.i18n.onChange) BYD.i18n.onChange(() => this._drawSimple());
+        if (BYD.i18n.onChange) BYD.i18n.onChange(() => { this._redrawTrip(); this._drawSimple(); });
         this._drawSimple();
     },
 
@@ -356,5 +361,117 @@ Object.assign(TRIPS, {
         document.getElementById('tsScoreRow').classList.toggle('ts-off', !score);
         document.getElementById('tsRangeRow').classList.toggle('ts-off', !km);
         document.getElementById('tsDriving').classList.toggle('ts-off', !score && !km);
+    },
+
+    // ==================== ONE TRIP ====================
+
+    _simpleStat(value, unit, label) {
+        return '<div class="detail-stat"><div class="detail-stat-value">' + value + (unit ? ' <small>' + this.esc(unit) + '</small>' : '')
+            + '</div><div class="detail-stat-label">' + this.esc(label) + '</div></div>';
+    },
+
+    /** The interface or the language changed: the figures again, and the route card, which says "usual" by its interface's rule. */
+    _redrawTrip() {
+        if (!this._simpleTrip) return;
+        this.simpleDetail(this._simpleTrip);
+        this.loadRouteComparison(this._simpleTrip, this._activeDetailRequest);
+    },
+
+    /** Simple's figures of the open trip; null empties them, `failed` when it could not be read. */
+    simpleDetail(t, failed) {
+        // Kept: the interface can change while the trip is open.
+        this._simpleTrip = t;
+        const stats = document.getElementById('tsStats'), line = document.getElementById('tsUsual');
+        if (!stats) return;
+        line.classList.remove('is-better');
+        line.textContent = failed ? this._ts('trip_failed') : '';
+        stats.innerHTML = document.getElementById('tsFacts').innerHTML = '';
+        document.getElementById('tsMore').classList.toggle('ts-off', !t);
+        if (!t || !this._simpleOn()) return;
+        const u = BYD.units, i = BYD.i18n, energy = this.simpleEnergy(t), petrol = this.simplePetrol(t), cost = this.simpleCost(t), cells = [];
+        const add = (value, unit, label) => cells.push(this._simpleStat(value, unit, label));
+        add(this.esc(this._simpleDist(t.distanceKm || 0)), '', i.t('trip.live.distance'));
+        add(this.esc(this.formatDuration(t.durationSeconds || 0)), '', i.t('trip.detail.duration'));
+        if (energy) add(this.esc(energy[0]), energy[1], this._ts(energy[2]));
+        if (petrol) add(this.esc(petrol[0]), petrol[1], this._ts('petrol'));
+        if (cost) add(this.esc(cost[0]), '', this._ts(cost[1]));
+        if (this.hasSocPair(t)) add(this.simpleBattery(t.socStart, t.socEnd), '', this._ts('battery'));
+        if (energy && energy[2] === 'consumption') add(this.esc(u.num(t.energyUsedKwh, 1)), 'kWh', this._ts('electricity'));
+        if (t.avgSpeedKmh > 0) add(this.esc(u.num(u.speedVal(t.avgSpeedKmh), 0)), u.speedLabel(), this._ts('avg_speed'));
+        if (this.hasScoreData(t)) add(this.getAvgScore(t), '/100', this._ts('score'));
+        stats.innerHTML = cells.join('');
+        if (!energy && !cost) line.textContent = this._ts('not_recorded');
+        this._simpleFacts(t);
+    },
+
+    _simpleFacts(t) {
+        const u = BYD.units, cells = [], energy = this.simpleEnergy(t);
+        const add = (value, unit, key) => cells.push(this.simpleCell(value, unit, this._ts(key)));
+        const arrow = '<span class="rtl-flip-arrow"> → </span>';
+        if (t.maxSpeedKmh > 0) add(this.esc(u.num(u.speedVal(t.maxSpeedKmh), 0)), u.speedLabel(), 'max_speed');
+        if (t.extTempC) add(this.esc(u.num(t.extTempC, 0)), '°C', 'outside');   // 0 is also "not read"
+        if (t.elevationGainM > 0) add(this.esc(u.num(t.elevationGainM, 0)), 'm', 'climb');
+        if (t.elevationLossM > 0) add(this.esc(u.num(t.elevationLossM, 0)), 'm', 'descent');
+        if (t.odometerStartKm > 0 && t.odometerEndKm > 0) {
+            // Not distVal(): it rounds, and a decimal after that is made up.
+            const conv = (km) => u.mode === 'mi' ? km * u.KM_TO_MI : km, d = conv(t.odometerEndKm - t.odometerStartKm) < 10 ? 1 : 0;
+            add(this.esc(u.num(conv(t.odometerStartKm), d)) + arrow + this.esc(u.num(conv(t.odometerEndKm), d)), u.distLabel(), 'odometer');
+        }
+        if (energy && energy[2] === 'consumption') add(this.esc(u.num(u.effVal(t.distanceKm / t.energyUsedKwh), 1)), u.efficiencyLabel(), 'per_kwh');
+        if (t.fuelPctStart >= 0 && t.fuelPctEnd >= 0) add(this.simpleBattery(t.fuelPctStart, t.fuelPctEnd), '', 'tank');
+        if (t.electricityRate > 0) add(this.esc(u.money(t.electricityRate, t.currency || this.currency || '$', 2)), '/kWh', 'rate');
+        const watch = document.getElementById('tripWatchDriveLink');
+        if (watch && watch.style.display !== 'none') {
+            cells.push('<div class="ts-cell"><a class="btn btn-secondary" href="' + this.esc(watch.getAttribute('href')) + '">' + this.esc(watch.textContent) + '</a></div>');
+        }
+        document.getElementById('tsFacts').innerHTML = cells.join('');
+    },
+
+    /** The one rule for "usual", for the route card too: two other trips about as long, none with the engine; null without them. */
+    _againstUsual(t, similar) {
+        if (!this._simpleOn()) return undefined;
+        const known = (x) => this._simpleEngine(x) === false && x.energyUsedKwh > 0 && x.distanceKm >= this.SIMPLE_MIN_AVG_KM;
+        if (!known(t)) return null;
+        // Same start and end is not the same trip: a round trip from home can be any length.
+        const others = similar.filter((x) => known(x) && Math.abs(x.distanceKm / t.distanceKm - 1) <= 0.2);
+        if (others.length < 2) return null;
+        const kwh = others.reduce((sum, x) => sum + x.energyUsedKwh, 0) / others.length;
+        const pct = Math.round((t.energyUsedKwh / kwh - 1) * 100);
+        return { kwh, pct, text: BYD.i18n.t('trip.route_compare.' + (pct === 0 ? 'same_energy' : pct < 0 ? 'less_energy' : 'more_energy'), { pct: Math.abs(pct) }) };
+    },
+
+    _simpleUsual(t, similar) {
+        const line = document.getElementById('tsUsual'), usual = this._againstUsual(t, similar);
+        if (!line || !usual) return;
+        line.classList.toggle('is-better', usual.pct < 0);
+        line.textContent = usual.text;
+    },
+
+    /** Simple opens the rest under the map. Moved in the page, not with CSS, so that Tab follows what is seen. */
+    _simpleOrder() {
+        const simple = document.documentElement.getAttribute('data-od-ui') === 'simple';
+        document.getElementById(simple ? 'tsMore' : 'detailSummary')
+            .after(document.getElementById('detailRecoveredBanner'), document.getElementById('timelineSliderCard'));
+    },
+
+    /** Open or close the rest of the trip. The charts drawn while hidden had no size: draw them again. */
+    simpleMore(open) {
+        const box = document.getElementById('tripDetail');
+        const on = open === undefined ? !box.classList.contains('ts-more-open') : open;
+        box.classList.toggle('ts-more-open', on);
+        document.getElementById('tsMoreBtn').setAttribute('aria-expanded', on ? 'true' : 'false');
+        if (on) this._simpleCharts();
+    },
+
+    _simpleCharts() {
+        if (document.getElementById('routeSparkline')) this.drawRouteSparkline(this._routeEnergyPoints || []);
+        if (!this.telemetryCache) return;
+        [['timelineChart', 'renderTimeline'], ['speedHistogram', 'renderSpeedHistogram']].forEach((c) => {
+            const canvas = document.getElementById(c[0]);
+            // Reduced motion gives everything a 0.01 ms transition: the width would be read before it changed.
+            canvas.style.setProperty('transition', 'none', 'important');
+            canvas.style.width = canvas.style.height = '';
+            try { this[c[1]](canvas, this.telemetryCache); } catch (e) { console.error('[Trips] ' + c[1] + ' failed:', e.message || e); }
+        });
     }
 });
