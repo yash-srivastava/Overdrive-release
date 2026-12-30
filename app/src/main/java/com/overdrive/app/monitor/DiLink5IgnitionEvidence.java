@@ -69,6 +69,11 @@ public final class DiLink5IgnitionEvidence {
             return accOn;
         }
 
+        /** Driver pedal evidence in this READY episode, using the ignition judge's native clock. */
+        public boolean hasCurrentDriverInput() {
+            return Boolean.TRUE.equals(accOn) && brakeEvidenceAfter(0) > 0;
+        }
+
         long brakeEvidenceAfter(long parkedAtElapsedMs) {
             if (brakeActionNanos <= 0 || brakeActionNanos > sampledAtNanos) {
                 return 0L;

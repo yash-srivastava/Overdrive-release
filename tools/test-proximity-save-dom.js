@@ -218,12 +218,21 @@ async function refresh(page) {
         await walkAwayPage.evaluate(() => { window.__saveFixture.capabilities.sealion7WalkAwaySupported = true; });
         await refresh(walkAwayPage);
         assert.deepStrictEqual(await walkAwayState(), { visible: true, checked: false, disabled: false });
+        assert.strictEqual(await walkAwayPage.$eval('#raPoweredParked', e => e.checked), false);
+        await walkAwayPage.click('#raPoweredParkedRule strong');
         await walkAwayPage.click(walkAwayRule + ' strong');
         await edit(walkAwayPage, 'raAdvancedMode', false);
         assert.deepStrictEqual(await walkAwayState(), { visible: true, checked: true, disabled: false });
         await submit(walkAwayPage);
-        await walkAwayPage.waitForFunction(() => window.__saveFixture.config.sealion7RequireAwayBeforeDisconnect === true
+        await walkAwayPage.waitForFunction(() => window.__saveFixture.config.sealion7PoweredParked === true
+            && window.__saveFixture.config.sealion7RequireAwayBeforeDisconnect === true
             && !document.getElementById('raSaveBtn').disabled);
+        for (const [access, message] of [['seat_permission', 'Android Settings'], ['door_permission', 'door-control']]) {
+            await walkAwayPage.evaluate(access => { window.__saveFixture.capabilities.poweredCabinAccess = access; }, access);
+            await refresh(walkAwayPage);
+            assert(await walkAwayPage.$eval('#raPoweredParkedUnavailable', (el, message) =>
+                !el.hidden && el.textContent.includes(message), message));
+        }
         await walkAwayPage.evaluate(() => { window.__saveFixture.capabilities.sealion7WalkAwaySupported = false; });
         await refresh(walkAwayPage);
         assert.deepStrictEqual(await walkAwayState(), { visible: false, checked: true, disabled: true });
@@ -231,6 +240,7 @@ async function refresh(page) {
         await walkAwayPage.waitForFunction(() => window.__saveFixture.posts.length === 2
             && !document.getElementById('raSaveBtn').disabled);
         assert(await walkAwayPage.evaluate(() => window.__saveFixture.config.sealion7RequireAwayBeforeDisconnect === true
+            && !Object.prototype.hasOwnProperty.call(window.__saveFixture.posts[1], 'sealion7PoweredParked')
             && !Object.prototype.hasOwnProperty.call(window.__saveFixture.posts[1], 'sealion7RequireAwayBeforeDisconnect')));
         assert.deepStrictEqual(walkAway.errors, [], 'No walk-away settings browser runtime errors');
         checks.push('Sealion 7 opt-in saves in Normal mode and is omitted when hidden on other vehicles');

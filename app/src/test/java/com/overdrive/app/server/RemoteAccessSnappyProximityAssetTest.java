@@ -66,7 +66,31 @@ public class RemoteAccessSnappyProximityAssetTest {
         assertFalse(html.contains("three consecutive"));
         assertTrue(html.contains("data-i18n=\"remote_access.timing_defaults_hint\">Defaults: 2 s unlock window, 1 s unlock confirmation, 6 s departure window, 2 s lock confirmation, 10 s cooldown."));
         assertTrue(html.contains("data-i18n=\"remote_access.grace_quiet_hint\">"));
-        assertEquals(1, count(html, "remote-access.js?v=55")); // 18 Oct bumped to 24; 19 Oct (fob trigger switch) to 25; 20 Oct (snappy locks) to 26; 22 Oct (car-on pause) to 27; 2 Nov (fob car-on pause; Hebrew i18n) to 28; 7 Nov (roster awaiting connection) to 29; 15 Nov (phone priority, key inside) to 30; 18 Nov (parked Bluetooth safe zones) to 31; 26 Nov (parked phone audio, #1084) to 32; 27 Nov (safe-zone Bluetooth after an unlocked walk-away) to 33; connectionless BLE probe to 34; nested server-text codes to 35; repeated BLE diagnostics to 36; key-fob-only BLE diagnostics to 37; key-fob-only setup to 38; localized request errors and key fob source to 40; event times in the app language to 41; D50F keyfob experiment (#1860) to 42; reconnect reasons and native-check plural to 43; label/value punctuation and key fob window sentence to 44; Sealion 7 walk-away option to 45; BYD100F cloud fallback switch stays live to 48; DiLink 5 keyfob detection test (#2370) to 50; save-before-load and unapplied-save guards to 52; one page in the new interface (#1944) to 53; DiLink 5 without parked keep-alive to 54; answers checked against a new read to 55
+        assertEquals(1, count(html, "remote-access.js?v=56")); // 18 Oct bumped to 24; 19 Oct (fob trigger switch) to 25; 20 Oct (snappy locks) to 26; 22 Oct (car-on pause) to 27; 2 Nov (fob car-on pause; Hebrew i18n) to 28; 7 Nov (roster awaiting connection) to 29; 15 Nov (phone priority, key inside) to 30; 18 Nov (parked Bluetooth safe zones) to 31; 26 Nov (parked phone audio, #1084) to 32; 27 Nov (safe-zone Bluetooth after an unlocked walk-away) to 33; connectionless BLE probe to 34; nested server-text codes to 35; repeated BLE diagnostics to 36; key-fob-only BLE diagnostics to 37; key-fob-only setup to 38; localized request errors and key fob source to 40; event times in the app language to 41; D50F keyfob experiment (#1860) to 42; reconnect reasons and native-check plural to 43; label/value punctuation and key fob window sentence to 44; Sealion 7 walk-away option to 45; BYD100F cloud fallback switch stays live to 48; DiLink 5 keyfob detection test (#2370) to 50; save-before-load and unapplied-save guards to 52; one page in the new interface (#1944) to 53; DiLink 5 without parked keep-alive to 54; answers checked against a new read to 55; Sealion 7 powered Park (#2071) to 56
+    }
+
+    @Test
+    public void poweredParkedReturnIsAnIndependentRuleWithPassengerAndReturnContext() throws Exception {
+        String html = readRepositoryFile(PAGE);
+        int primaryRule = html.indexOf("id=\"raPoweredParkedRule\"");
+        int consentRule = html.indexOf("id=\"raPoweredReturnUnlockRule\" hidden", primaryRule);
+        assertTrue(primaryRule >= 0 && consentRule > primaryRule);
+        assertTrue(html.contains("id=\"raPoweredReturnUnlock\" aria-labelledby=\"raPoweredReturnUnlockTitle\" "
+                + "aria-describedby=\"raPoweredReturnUnlockDetail\" disabled>"));
+
+        JSONObject catalog = new JSONObject(readRepositoryFile(EN)).getJSONObject("remote_access");
+        for (String key : new String[] {"powered_parked_desc", "powered_return_unlock", "powered_return_unlock_desc"}) {
+            assertTrue(html.contains("data-i18n=\"remote_access." + key + "\">" + catalog.getString(key) + "<"));
+        }
+        assertTrue(catalog.getString("powered_parked_desc").contains("Only the driver seat is monitored"));
+        assertTrue(catalog.getString("powered_parked_desc").contains("Passengers or pets may still be inside"));
+        assertTrue(catalog.getString("powered_return_unlock_desc").contains("confirmed departure lock during the same visit"));
+        assertTrue(catalog.getString("powered_return_unlock_desc").contains("Relaying the Bluetooth signal could trigger unlock"));
+
+        String script = readRepositoryFile(SCRIPT);
+        assertTrue(script.contains("el('raPoweredReturnUnlock').checked = config.poweredParkedReturnUnlock === true;"));
+        assertTrue(script.contains("if (state.poweredReturnUnlockEdited && !actionsLocked())"));
+        assertTrue(script.contains("config.poweredParkedReturnUnlock = el('raPoweredReturnUnlock').checked;"));
     }
 
     @Test
