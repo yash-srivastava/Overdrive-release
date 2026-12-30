@@ -247,6 +247,17 @@ public class Di3ProjectionTransportContractTest {
                 "ticket = StartTicket(nextGeneration)");
     }
 
+    @Test
+    public void sameAppRestartKeepsLiveCastAndUpgradesAutomaticHold() throws IOException {
+        String cast = readRepositoryFile(
+                "app/src/main/java/com/overdrive/app/launcher/ClusterCast.java");
+        assertOrdered(cast, "private static boolean startAdmitted(String pkg, boolean explicitSelection)",
+                "requested.equals(castPkg) && isActive()",
+                "ClusterFreeformWindow.packageTaskOnDisplay(",
+                "ACCEPTED_GENERATION.set(castSessionGeneration)");
+        assertTrue(cast.contains("ClusterProjectionController.getInstance().acquireSustained(TOKEN)"));
+    }
+
     private static String section(
             String source, String startNeedle, String endNeedle) {
         int start = source.indexOf(startNeedle);
