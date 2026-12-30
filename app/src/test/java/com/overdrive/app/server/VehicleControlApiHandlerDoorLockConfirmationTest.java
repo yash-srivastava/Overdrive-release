@@ -74,10 +74,11 @@ public class VehicleControlApiHandlerDoorLockConfirmationTest {
         String helper = method(source, "private static JSONObject routeDoorLockWithLocalConfirmation(");
         int sdkLeg = helper.indexOf("router.executeSdkOnly(cmd)");
         int blocked = helper.indexOf("VehicleCommandRouter.Outcome.BLOCKED_DRIVING");
-        int firstWindow = helper.indexOf("confirmDoorLockLocally(");
-        int setting = helper.indexOf("boolean cloudLegDue = cloudFirst == null && (");
-        int cloudLeg = helper.indexOf("cloud = cloudCommand.get();");
-        int secondWindow = helper.indexOf("cloudFallbackSecondWindowMs(");
+        // Search past the cloud-first block (before the SDK leg) for the local-leg window.
+        int firstWindow = helper.indexOf("confirmDoorLockLocally(", blocked);
+        int setting = helper.indexOf("boolean cloudLegDue = cloudFirst == null && !cloudFirstAttempted", firstWindow);
+        int cloudLeg = helper.indexOf("cloud = cloudCommand.get();", setting);
+        int secondWindow = helper.indexOf("cloudFallbackSecondWindowMs(", cloudLeg);
         int verdict = helper.indexOf("manualDoorLockVerdict(", secondWindow);
         assertTrue(sdkLeg >= 0 && blocked > sdkLeg && firstWindow > blocked && setting > firstWindow
                 && cloudLeg > setting && secondWindow > cloudLeg && verdict > secondWindow);
@@ -86,10 +87,12 @@ public class VehicleControlApiHandlerDoorLockConfirmationTest {
         // Exactly ONE cloud leg per request, through the router's additive cloud-only entry point.
         assertEquals(1, count(source, "executeCloudOnly("));
         assertEquals(1, count(helper, "executeSdkOnly("));
-        assertEquals(2, count(helper, "confirmDoorLockLocally("));
+        // Three confirmation windows: cloud-first, first (local leg), second (cloud fallback).
+        assertEquals(3, count(helper, "confirmDoorLockLocally("));
         // The cloud leg is due after a refused local leg whatever the setting, and after an accepted
-        // but unconfirmed one only with the switch on; never after a local confirmation.
-        assertTrue(helper.contains("boolean cloudLegDue = cloudFirst == null && (!sdkAccepted || (cloudFallbackOn\n"
+        // but unconfirmed one only with the switch on; never after a local confirmation, and never
+        // twice after a cloud-first attempt.
+        assertTrue(helper.contains("boolean cloudLegDue = cloudFirst == null && !cloudFirstAttempted && (!sdkAccepted || (cloudFallbackOn\n"
                 + "                && first != com.overdrive.app.remoteaccess.DiLink5GateActuationPolicy.Confirmation.CONFIRMED));"));
         assertTrue(helper.contains("} else if (cloudLegDue) {\n            cloud = cloudCommand.get();"));
         // The second window only follows an acknowledged cloud command and is cut to the decision budget.
@@ -108,6 +111,57 @@ public class VehicleControlApiHandlerDoorLockConfirmationTest {
         String online = method(source, "private static String cloudOnlineStateLabel()");
         assertTrue(online.contains(".optString(\"onlineState\", \"unknown\")"));
         assertEquals(1, count(source, "\"onlineState\""));
+    }
+
+    @Test
+    public void aDiLink5RemoteLockGoesCloudFirstOnlyWhenTheGatePassesAndNeverRunsCloudTwice() throws IOException {
+        String helper = method(readRepositoryFile(HANDLER),
+                "private static JSONObject routeDoorLockWithLocalConfirmation(");
+        int gate = helper.indexOf("DiLink5GateActuationPolicy.cloudFirstLockGate(lock, diLink5,");
+        int sdkLeg = helper.indexOf("router.executeSdkOnly(cmd)");
+        assertTrue(gate >= 0 && gate < sdkLeg);
+        // Gate inputs: remote (non car-screen, HTTP caller present), ACC confirmed off, usable
+        // cloud transport. The cloud leg runs once; an unconfirmed cloud-first falls through
+        // to the local leg and cloudLegDue excludes a second cloud leg.
+        // Short-circuit: cheap inputs first, then ACC refresh, then transport; the gate
+        // itself is pure, evaluated once all inputs are known.
+        assertTrue(helper.contains("if (lock && diLink5 && cloudFallbackOn) {"));
+        assertTrue(helper.contains("HttpServer.CallerFacts facts = HttpServer.callerFacts();"));
+        assertTrue(helper.contains("boolean remoteCaller = facts != null && !StepUpGate.fromCarScreen(facts);"));
+        // Gate order: cheap inputs, ACC refresh, transport, pure gate, cloud leg, local leg.
+        int gateIf = helper.indexOf("if (lock && diLink5 && cloudFallbackOn) {");
+        int remote = helper.indexOf("boolean remoteCaller = facts != null");
+        int accRefresh = helper.indexOf("com.overdrive.app.monitor.AccMonitor.confirmDiLink5StateForSafety();");
+        int accOff = helper.indexOf("accConfirmedOff = DrivingSafetyGuard.isAccConfirmedOff();");
+        int transport = helper.indexOf("transportAvailable = router.proximityCloudFallbackTransportSkipReason(cmd) == null;");
+        int pureGate = helper.indexOf("DiLink5GateActuationPolicy.cloudFirstLockGate(lock, diLink5,");
+        int cloudLeg = helper.indexOf("CommandResult cloud = cloudCommand.get();");
+        int attempted = helper.indexOf("cloudFirstAttempted = true;");
+        int confirmed = helper.indexOf("if (cloudFirstSecond == com.overdrive.app.remoteaccess.DiLink5GateActuationPolicy.Confirmation.CONFIRMED)");
+        int earlyReturn = helper.indexOf("return doorLockResponse(verdict, cloud, action, latencyMs, alarm, true);");
+        assertTrue(gateIf >= 0 && gateIf < remote && remote < accRefresh && accRefresh < accOff && accOff < transport
+                && transport < pureGate && pureGate < cloudLeg && cloudLeg < attempted && attempted < confirmed
+                && confirmed < earlyReturn && earlyReturn < sdkLeg);
+        assertTrue(helper.contains("Confirmation second = cloudFirstSecond;"));
+        assertTrue(helper.contains("com.overdrive.app.monitor.AccMonitor.confirmDiLink5StateForSafety();"));
+        assertTrue(helper.contains("accConfirmedOff = DrivingSafetyGuard.isAccConfirmedOff();"));
+        assertTrue(helper.contains("transportAvailable = router.proximityCloudFallbackTransportSkipReason(cmd) == null;"));
+        assertTrue(helper.contains("cloud first gate=off reason="));
+        assertTrue(helper.contains("CarSvcTelemetry.INSTANCE.dumpsysText()"));
+        assertTrue(helper.contains("CarSvcTelemetry.cachedAntiTheftStatus()"));
+        assertTrue(helper.contains("cloudFirstAttempted = true;"));
+        assertTrue(helper.contains("CommandResult cloud = cloudFirstAttempted ? cloudFirstResult"));
+        // A confirmed cloud-first lock polls the factory alarm (5 s) and reports it; it never
+        // changes the verdict, which comes from manualDoorLockVerdict with a local confirmation.
+        assertTrue(helper.contains("DiLink5GateActuationPolicy.pollAntiTheftStatus("));
+        assertTrue(helper.contains("CarSvcTelemetry.parseAntiTheftStatus("));
+        assertTrue(helper.contains("DiLink5GateActuationPolicy.ANTI_THEFT_POLL_WINDOW_MS"));
+        // A confirmed local-first DiLink 5 lock reads the alarm once.
+        assertTrue(helper.contains("boolean alarmChecked = lock && diLink5 && verdict.success;"));
+        String response = method(readRepositoryFile(HANDLER), "private static JSONObject doorLockResponse(");
+        assertTrue(response.contains("DiLink5GateActuationPolicy.alarmSuffixKey(alarmArmed)"));
+        assertTrue(response.contains("resp.put(\"alarmArmed\", alarmArmed == com.overdrive.app.remoteaccess.DiLink5GateActuationPolicy.ANTI_THEFT_ARMED"));
+        assertTrue(response.contains("alarmArmed != null && alarmArmed == 0 ? Boolean.FALSE : JSONObject.NULL"));
     }
 
     @Test
