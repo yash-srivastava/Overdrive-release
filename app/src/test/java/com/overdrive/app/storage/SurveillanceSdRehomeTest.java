@@ -62,6 +62,23 @@ public class SurveillanceSdRehomeTest {
     }
 
     @Test
+    public void proximityRehomeIncludesEveryClipSidecarAndHeroThumbnail() throws Exception {
+        File internal = temporary.newFolder("proximity-internal");
+        File clip = new File(internal, "proximity_20261227_090000.mp4");
+        write(clip, "video");
+        write(new File(internal, "proximity_20261227_090000.json"), "{}");
+        write(new File(internal, "proximity_20261227_090000.srt"), "captions");
+        write(new File(internal, "proximity_20261227_090000.jpg"), "hero");
+
+        List<String> names = StorageManager.clipSidecars(clip, "proximity").stream()
+                .map(File::getName).sorted().collect(Collectors.toList());
+        assertEquals(3, names.size());
+        assertTrue(names.contains("proximity_20261227_090000.json"));
+        assertTrue(names.contains("proximity_20261227_090000.srt"));
+        assertTrue(names.contains("proximity_20261227_090000.jpg"));
+    }
+
+    @Test
     public void stagingUsesSweptPrefixAndKeepsRecentMtimeUntilPublish() throws Exception {
         File internal = temporary.newFolder("staging-internal");
         File sd = temporary.newFolder("staging-sd");
