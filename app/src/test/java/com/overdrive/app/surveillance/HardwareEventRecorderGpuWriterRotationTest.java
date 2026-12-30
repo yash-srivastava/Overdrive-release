@@ -597,20 +597,22 @@ public class HardwareEventRecorderGpuWriterRotationTest {
         assertTrue(tmp.createNewFile());
         setField(recorder, "muxer", allocate(android.media.MediaMuxer.class));
         setField(recorder, "muxerStarted", true);
+        // Forward slashes, as the car passes /storage/<uuid>: the check matches root + "/".
+        String root = volume.getPath().replace('\\', '/');
         setField(recorder, "tempFile", tmp);
-        setField(recorder, "outputPath", clip.getAbsolutePath());
+        setField(recorder, "outputPath", clip.getAbsolutePath().replace('\\', '/'));
         setField(recorder, "recordingGeneration", 7L);
         try {
             setField(recorder, "isWritingToFile", false);
-            assertFalse("nothing is recording", recorder.abortIfRecordingOn(volume.getPath()));
+            assertFalse("nothing is recording", recorder.abortIfRecordingOn(root));
             setField(recorder, "isWritingToFile", true);
-            assertFalse("another volume", recorder.abortIfRecordingOn(volume.getPath() + "2"));
+            assertFalse("another volume", recorder.abortIfRecordingOn(root + "2"));
             assertFalse(recorder.isWriterAborted());
 
-            assertTrue(recorder.abortIfRecordingOn(volume.getPath()));
+            assertTrue(recorder.abortIfRecordingOn(root));
             assertTrue(recorder.isWriterAborted());
             assertEquals("the owner is told about this recording", 7L, getField(recorder, "abortGenerationAtLatch"));
-            assertFalse("once", recorder.abortIfRecordingOn(volume.getPath()));
+            assertFalse("once", recorder.abortIfRecordingOn(root));
 
             Method m = HardwareEventRecorderGpu.class.getDeclaredMethod("quarantineAbortedMuxer");
             m.setAccessible(true);
