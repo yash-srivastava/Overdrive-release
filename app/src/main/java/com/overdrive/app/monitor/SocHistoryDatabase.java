@@ -772,7 +772,19 @@ public class SocHistoryDatabase {
                 "soh_calibration_estimator_generation BIGINT DEFAULT NULL",
                 "soh_calibration_reset_model_epoch BIGINT DEFAULT NULL",
                 "soh_calibration_prior_at_ms BIGINT DEFAULT NULL",
-                "soh_calibration_rejected INTEGER DEFAULT 0"
+                "soh_calibration_rejected INTEGER DEFAULT 0",
+                // v8 (#2461): how the session ended, recorded at close for diagnostics.
+                // stop_source is the fused stop vocabulary (edge-unplug / v2l-export /
+                // bms-terminal-callback / ...); empty on every pre-v8 row and on closes
+                // with no authoritative source (sweep/stale), which must stay unknown
+                // rather than guessed. BMS code/name and last pack sample are NULL
+                // when nothing was reported.
+                "stop_source VARCHAR(32) DEFAULT ''",
+                "last_bms_state_code INTEGER DEFAULT NULL",
+                "last_bms_state_name VARCHAR(32) DEFAULT ''",
+                "last_pack_voltage_v DOUBLE DEFAULT NULL",
+                "last_pack_current_a DOUBLE DEFAULT NULL",
+                "last_pack_power_kw DOUBLE DEFAULT NULL"
             };
             for (String col : newChargingCols) {
                 try {
@@ -3010,6 +3022,9 @@ public class SocHistoryDatabase {
                         "UPDATE " + TABLE_CHARGING + " SET end_time = NULL, end_soc = NULL,"
                         + " energy_added_kwh = NULL, session_cost = -1, range_gained_km = -1,"
                         + " closed_by_sweep = 0, continuation_claimed = 0,"
+                        + " stop_source = '', last_bms_state_code = NULL,"
+                        + " last_bms_state_name = '', last_pack_voltage_v = NULL,"
+                        + " last_pack_current_a = NULL, last_pack_power_kw = NULL,"
                         + " integration_truncated = ?"
                         + " WHERE start_time = ?;")) {
                     upd.setInt(1, resumedIntegrationTruncated ? 1 : 0);
@@ -7064,6 +7079,106 @@ public class SocHistoryDatabase {
         }
     }
 
+    /**
+     * Stable English token for a BMS charging-state code (#2461), covering
+     * every known code (cf. ChargingEventNotifier.stateLabel) so a reported
+     * code is never shown as "no code reported". Unknown codes and the
+     * no-code case stay empty: diagnostics must never guess a cause.
+     */
+    public static String bmsStopStateName(Integer code) {
+        if (code == null) return "";
+        switch (code) {
+            case ChargingStateData.CHARGING_BATTERY_STATE_READY:
+                return "ready";
+            case ChargingStateData.CHARGING_BATTERY_STATE_CHARGING:
+                return "charging";
+            case ChargingStateData.CHARGING_BATTERY_STATE_DISCHARG:
+                return "discharging";
+            case ChargingStateData.CHARGING_BATTERY_STATE_DISCHARG_CBU:
+                return "discharging-cbu";
+            case ChargingStateData.CHARGING_BATTERY_STATE_IDLE:
+                return "idle";
+            case ChargingStateData.CHARGING_BATTERY_STATE_DISCHARG_FINISH:
+                return "discharge-finished";
+            case ChargingStateData.CHARGING_BATTERY_STATE_CHARG_FINISH:
+                return "finished";
+            case ChargingStateData.CHARGING_BATTERY_STATE_CHARG_TERMINATE:
+                return "terminated";
+            case ChargingStateData.CHARGING_BATTERY_STATE_BREAKDOWN_C10:
+            case ChargingStateData.CHARGING_BATTERY_STATE_BREAKDOWN_CHARGING_GUN:
+            case ChargingStateData.CHARGING_BATTERY_STATE_BREAKDOWN_AC:
+            case ChargingStateData.CHARGING_BATTERY_STATE_BREAKDOWN_CHARGER:
+                return "fault";
+            case ChargingStateData.CHARGING_BATTERY_STATE_SCHEDULE:
+                return "scheduled";
+            case ChargingStateData.CHARGING_BATTERY_STATE_TIMEOUT:
+                return "timeout";
+            default:
+                return "";
+        }
+    }
+
+    /**
+     * Fused stop sources that are evidence, not inference (#2461). Inferred
+     * OFF verdicts (l2/l3/external) stay unrecorded so unknown stays empty
+     * instead of dressing a guess up as how the session ended.
+     */
+    public static boolean isRecordableStopSource(String source) {
+        if (source == null) return false;
+        switch (source) {
+            case "edge-unplug":
+            case "v2l-export":
+            case "v2l-export-callback":
+            case "completed-session-barrier":
+            case "l1-bms-negative":
+            case "bms-terminal-callback":
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /**
+     * Best-effort stop diagnostics for a session closing live (#2461). First
+     * snapshot wins (the WHERE clause): a deferred/merged close or cleanup
+     * retry must not overwrite the stop that actually ended the session.
+     * Never throws; a diagnostics write must not break session close.
+     */
+    public synchronized void recordStopDiagnostics(long sessionStart, String stopSource,
+            Integer bmsStateCode, Double packVoltageV, Double packCurrentA,
+            Double packPowerKw) {
+        try {
+            final Connection conn = connection;
+            if (sessionStart <= 0 || conn == null
+                    || stopSource == null || stopSource.isEmpty()) return;
+            try (PreparedStatement p = conn.prepareStatement(
+                    "UPDATE " + TABLE_CHARGING
+                            + " SET stop_source = ?, last_bms_state_code = ?,"
+                            + " last_bms_state_name = ?, last_pack_voltage_v = ?,"
+                            + " last_pack_current_a = ?, last_pack_power_kw = ?"
+                            + " WHERE start_time = ? AND end_time IS NULL"
+                            + " AND (stop_source IS NULL OR stop_source = '');")) {
+                p.setString(1, stopSource);
+                if (bmsStateCode != null) p.setInt(2, bmsStateCode);
+                else p.setNull(2, java.sql.Types.INTEGER);
+                p.setString(3, bmsStopStateName(bmsStateCode));
+                setNullableDouble(p, 4, packVoltageV);
+                setNullableDouble(p, 5, packCurrentA);
+                setNullableDouble(p, 6, packPowerKw);
+                p.setLong(7, sessionStart);
+                p.executeUpdate();
+            }
+        } catch (Exception e) {
+            logger.debug("stop diagnostics not recorded: " + e.getMessage());
+        }
+    }
+
+    private static void setNullableDouble(PreparedStatement p, int index, Double value)
+            throws Exception {
+        if (value != null && Double.isFinite(value)) p.setDouble(index, value);
+        else p.setNull(index, java.sql.Types.DOUBLE);
+    }
+
     // ── DI5 full-charge SOH anchor ──────────────────────────────────────────────────────────
     // DI5 reports no pack temperature, so the calibration above never stages there. Instead an AC
     // charge from <=10% to >=99% (an LFP calibration charge) anchors SOH from the rise of the
@@ -10104,7 +10219,8 @@ public class SocHistoryDatabase {
         "range_gained_km, gun_state, is_dc, electricity_rate, currency, session_cost, time_to_full_min, " +
         "hv_temp_high, hv_temp_low, hv_temp_avg, start_lat, start_lng, place_label, start_odometer_km, " +
         "tariff_id, tariff_label, energy_source, energy_soc_kwh, energy_incomplete, " +
-        "counter_energy_kwh";
+        "counter_energy_kwh, stop_source, last_bms_state_code, last_bms_state_name, " +
+        "last_pack_voltage_v, last_pack_current_a, last_pack_power_kw";
 
     private static Object jsonSoc(double v) {
         return Double.isFinite(v) && v >= 0.0 && v <= 100.0
@@ -10232,6 +10348,37 @@ public class SocHistoryDatabase {
             o.put("energyCounterKwh", JSONObject.NULL);
             o.put("energyIncomplete", false);
             o.put("energyEstimated", hasStoredEnergy);
+        }
+
+        // Stop diagnostics (#2461). Absent on pre-v8 rows and on closes with no
+        // authoritative source; nulls keep the UI/export silent rather than
+        // guessing how the session ended.
+        try {
+            String stopSource = rs.getString("stop_source");
+            o.put("stopSource", (stopSource != null && !stopSource.isEmpty())
+                    ? stopSource : JSONObject.NULL);
+            int bmsCode = rs.getInt("last_bms_state_code");
+            o.put("lastBmsStateCode", rs.wasNull()
+                    ? JSONObject.NULL : Integer.valueOf(bmsCode));
+            String bmsName = rs.getString("last_bms_state_name");
+            o.put("lastBmsStateName", (bmsName != null && !bmsName.isEmpty())
+                    ? bmsName : JSONObject.NULL);
+            double packV = rs.getDouble("last_pack_voltage_v");
+            o.put("lastPackVoltageV", rs.wasNull() || !Double.isFinite(packV)
+                    ? JSONObject.NULL : Double.valueOf(packV));
+            double packA = rs.getDouble("last_pack_current_a");
+            o.put("lastPackCurrentA", rs.wasNull() || !Double.isFinite(packA)
+                    ? JSONObject.NULL : Double.valueOf(packA));
+            double packKw = rs.getDouble("last_pack_power_kw");
+            o.put("lastPackPowerKw", rs.wasNull() || !Double.isFinite(packKw)
+                    ? JSONObject.NULL : Double.valueOf(packKw));
+        } catch (Exception ignored) {
+            o.put("stopSource", JSONObject.NULL);
+            o.put("lastBmsStateCode", JSONObject.NULL);
+            o.put("lastBmsStateName", JSONObject.NULL);
+            o.put("lastPackVoltageV", JSONObject.NULL);
+            o.put("lastPackCurrentA", JSONObject.NULL);
+            o.put("lastPackPowerKw", JSONObject.NULL);
         }
 
         // ---- Live enrichment for the OPEN (in-progress) session ----

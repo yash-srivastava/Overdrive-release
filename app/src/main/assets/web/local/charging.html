@@ -1047,6 +1047,11 @@
         [dir="rtl"] .ch-detail-metric-name svg { margin-right: 0; margin-left: 10px; }
         .ch-detail-metric-value { margin-left: 12px; color: var(--on-surface); font-size: var(--fs-body); font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
         [dir="rtl"] .ch-detail-metric-value { margin-left: 0; margin-right: 12px; text-align: left; }
+        /* Stop diagnostics value (#2461) can be long ("completed-session-barrier
+           · discharge-finished · 402 V · …"): let it shrink and wrap inside
+           the row instead of pushing the label out / overflowing the card. */
+        .ch-detail-stop-value { min-width: 0; overflow-wrap: break-word; }
+        .ch-detail-stop-row { padding-top: 8px; padding-bottom: 8px; }
         .ch-detail-cost-edit {
             width: 100%; box-sizing: border-box;
             border: 0; border-top: 1px solid var(--hairline);
@@ -1781,6 +1786,7 @@
                             <div class="ch-detail-metric-row"><div class="ch-detail-metric-name"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 14.5V5a3 3 0 0 1 6 0v9.5a5 5 0 1 1-6 0z"/></svg><span data-i18n="charge.detail_temp">Battery temp</span></div><strong class="ch-detail-metric-value" id="detailTemp">--</strong></div>
                             <div class="ch-detail-metric-row"><div class="ch-detail-metric-name"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v6l4 2"/></svg><span data-i18n="charge.detail_time_to_full">Time to full</span></div><strong class="ch-detail-metric-value" id="detailTimeToFull">--</strong></div>
                             <div class="ch-detail-metric-row" id="detailTariffStat" style="display:none;"><div class="ch-detail-metric-name"><span data-i18n="charge.detail_tariff">Tariff</span></div><strong class="ch-detail-metric-value" id="detailTariff">--</strong></div>
+                            <div class="ch-detail-metric-row ch-detail-stop-row" id="detailStopStat" style="display:none;"><div class="ch-detail-metric-name"><span data-i18n="charge.detail_how_it_ended">How it ended</span></div><strong class="ch-detail-metric-value ch-detail-stop-value" id="detailStop">--</strong></div>
                         </div>
                         <details class="ch-estimate-disclosure" id="detailEstimateDisclosure" style="display:none;"><summary data-i18n="charge.estimated_values">Estimated values</summary><p data-i18n="charge.estimated_explanation">Estimated values are shown when direct readings are unavailable.</p></details>
                     </section>
@@ -1832,7 +1838,7 @@
     <script src="../shared/core.js?v=34"></script>
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/range-calendar.js?v=3"></script>
-    <script src="../shared/charging.js?v=62-longcharge1"></script>
+    <script src="../shared/charging.js?v=64-stopdiag2"></script>
     <script>
         function toggleSidebar() {
             var sb = document.getElementById('sidebar');
