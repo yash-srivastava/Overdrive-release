@@ -522,8 +522,13 @@
         fetch('/api/parking/sessions/' + encodeURIComponent(id), { cache: 'no-store' })
             .then(function (r) { if (!r.ok) throw new Error('http ' + r.status); return r.json(); })
             .then(function (d) { if (req === state.detailRequest) { state.detail = d; renderDetail(d); } })
-            .catch(function () {
+            .catch(function (e) {
                 if (req !== state.detailRequest) return;
+                if (newInterface()) {
+                    view.innerHTML = detailHeader(null) + ParkingSimple.detailFailed(e && e.message === 'http 404');
+                    $('pkDetailRetry').addEventListener('click', route);
+                    return;
+                }
                 view.innerHTML = detailHeader(null) + '<div class="empty-state"><div class="empty-title">' + esc(t('parking.no_sessions_title')) + '</div></div>';
                 hydrateImages(view);
             });
@@ -577,12 +582,14 @@
     }
 
     function detailHeader(s) {
-        var actions = '';
+        var actions = '', simple = newInterface() === 'simple';
         if (s) {
             actions += '<span class="detail-pager">' +
                 '<button type="button" class="detail-back-btn detail-pager-btn" id="pkPrevSession" disabled>' + ICON.prev + esc(t('common.nav_previous')) + '</button>' +
                 '<button type="button" class="detail-back-btn detail-pager-btn detail-pager-next" id="pkNextSession" disabled>' + esc(t('common.nav_next')) + ICON.next + '</button>' +
             '</span>';
+        }
+        if (s && !simple) {
             var maps = mapsUrl(s);
             if (maps) actions += '<a class="detail-back-btn" target="_blank" rel="noopener" href="' + esc(maps) + '">' + ICON.map + esc(t('parking.map')) + '</a>';
             actions += '<a class="detail-back-btn" href="events.html?filter=sentry&parkingSessionId=' + encodeURIComponent(s.sessionId) + '">' + ICON.video + esc(t('parking.open_events')) + '</a>';
@@ -591,7 +598,7 @@
                 '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>' + esc(t('tlview.watchSession')) + '</a>';
         }
         return '<div class="detail-header">' +
-            '<a class="detail-back-btn" href="#/">' + ICON.back + esc(t('parking.back')) + '</a>' +
+            '<a class="detail-back-btn" href="#/">' + ICON.back + esc(t(simple ? 'common.back' : 'parking.back')) + '</a>' +
             '<div class="detail-actions">' + actions + '</div>' +
         '</div>';
     }
@@ -604,7 +611,7 @@
         var s = d.session, view = $('pkDetailView');
         var now = Date.now();
         var place = placeOf(s) || t('parking.unknown_place'), level = levelOf(s);
-        var html = detailHeader(s) +
+        var html = detailHeader(s) + (newInterface() === 'simple' ? ParkingSimple.detail(d) :
             '<div class="detail-summary">' +
                 '<div class="detail-title">' + esc(place) + (level ? ' <span class="pk-level">· ' + esc(level) + '</span>' : '') + '</div>' +
                 '<div class="detail-subtitle">' + esc(fmtDate(s.startedMs)) + ' · ' + esc(fmtTime(s.startedMs)) +
@@ -622,8 +629,8 @@
             stillsCard(s, d.assets || {}) +
             signageCard(s) +
             neighboursCard(s, d.neighbours || []) +
-            eventsCard(d.events || []) +
-            (!s.open ? '<button class="detail-delete-btn" id="pkDeleteBtn">' + ICON.trash + esc(t('parking.delete')) + '</button>' : '');
+            eventsCard(d.events || [])) +
+            (!s.open ? '<button class="detail-delete-btn" id="pkDeleteBtn">' + ICON.trash + esc(t(newInterface() === 'simple' ? 'parking.simple.delete' : 'parking.delete')) + '</button>' : '');
         view.innerHTML = html;
         hydrateImages(view);
         $('pkPrevSession').addEventListener('click', function () { navigateSession(-1); });
@@ -632,6 +639,15 @@
         var del = $('pkDeleteBtn');
         if (del) del.addEventListener('click', function () { deleteSession(s.sessionId); });
         bindReadAgain(s);
+        if (window.ParkingSimple) ParkingSimple.bindDetail(d);
+    }
+
+    /** The open parking again, after a change of interface, language or clock. */
+    function redrawDetail() {
+        var d = state.detail;
+        if (state.detailId == null || !d || String(d.session.sessionId) !== String(state.detailId)) return;
+        revokeAll();
+        renderDetail(d);
     }
 
     function bindReadAgain(s) {
@@ -670,6 +686,8 @@
         var found = st === 'done' && s.signage && s.signage.found;
         var reading = st === 'pending' && String(state.readingId) === String(s.sessionId);
         var body;
+        var canRead = state.status && state.status.running && state.status.signageModels;
+        if (newInterface() === 'simple') return ParkingSimple.signs(s, reading ? 'reading' : found ? 'found' : st === 'done' ? 'none' : st, canRead && !reading);
         if (reading) {
             return cardShell(t('parking.signage'), 'level',
                 '<div class="pk-muted">' + esc(t('parking.signage_reading')) + '</div>', tag(t('parking.signage_state_reading'), ''), 'pkSignageCard');
@@ -682,7 +700,6 @@
         } else {
             body = '<div class="pk-muted">' + esc(t('parking.signage_' + (st === 'done' ? 'none' : st))) + '</div>';
         }
-        var canRead = state.status && state.status.running && state.status.signageModels;
         if (canRead) body += '<button class="load-more-btn" id="pkReadAgainBtn" style="margin-top:12px;">' + esc(t('parking.read_again')) + '</button>';
         var right = tag(found ? signageLabel(s.signage) : t('parking.signage_state_' + st), found ? 'good' : '');
         return cardShell(t('parking.signage'), 'level', body, right, 'pkSignageCard');
@@ -755,19 +772,17 @@
             (frames ? '<div class="pk-frames">' + frames + '</div>' : '') +
         '</div>';
     }
+    function neighbourLanes(s, list) {
+        return '<div class="pk-lanes">' + ['front', 'right', 'rear', 'left'].map(function (side, idx) {
+            var rows = list.filter(function (n) { return n.side === idx; });
+            if (!rows.length) return '';
+            rows.sort(function (a, b) { return (a.firstSeenMs || 0) - (b.firstSeenMs || 0); });
+            return '<div class="pk-lane"><div class="pk-lane-title"><span>' + esc(t('parking.side_' + side)) + '</span><span class="n">' + rows.length + '</span></div>' +
+                rows.map(function (n) { return neighbourRow(n, s.sessionId); }).join('') + '</div>';
+        }).join('') + '</div>';
+    }
     function neighboursCard(s, list) {
-        var body;
-        if (!list.length) {
-            body = '<div class="pk-muted">' + esc(t('parking.no_neighbours')) + '</div>';
-        } else {
-            body = '<div class="pk-lanes">' + ['front', 'right', 'rear', 'left'].map(function (side, idx) {
-                var rows = list.filter(function (n) { return n.side === idx; });
-                if (!rows.length) return '';
-                rows.sort(function (a, b) { return (a.firstSeenMs || 0) - (b.firstSeenMs || 0); });
-                return '<div class="pk-lane"><div class="pk-lane-title"><span>' + esc(t('parking.side_' + side)) + '</span><span class="n">' + rows.length + '</span></div>' +
-                    rows.map(function (n) { return neighbourRow(n, s.sessionId); }).join('') + '</div>';
-            }).join('') + '</div>';
-        }
+        var body = list.length ? neighbourLanes(s, list) : '<div class="pk-muted">' + esc(t('parking.no_neighbours')) + '</div>';
         return cardShell(t('parking.neighbours'), 'car', body, list.length ? tag(String(list.length), 'good') : '');
     }
 
@@ -804,11 +819,17 @@
     // ---------------------------------------------------------------- actions
 
     function deleteSession(id) {
-        if (!confirm(t('parking.delete_confirm'))) return;
+        if (newInterface() === 'simple') {
+            ParkingSimple.askDelete().then(function (yes) { if (yes) sendDelete(id); });
+        } else if (confirm(t('parking.delete_confirm'))) {
+            sendDelete(id);
+        }
+    }
+    function sendDelete(id) {
         fetch('/api/parking/sessions/' + encodeURIComponent(id), { method: 'DELETE' })
             .then(function (r) { return r.json(); })
             .then(function (d) {
-                if (d && d.success) { toast(t('parking.deleted'), 'success'); location.hash = '#/'; }
+                if (d && d.success) { toast(t(newInterface() === 'simple' ? 'parking.simple.deleted' : 'parking.deleted'), 'success'); location.hash = '#/'; }
                 else toast(t('parking.delete_failed'), 'error');
             }).catch(function () { toast(t('parking.delete_failed'), 'error'); });
     }
@@ -866,6 +887,8 @@
         if (modal && modal.classList.contains('active') && window.BYD && BYD.events) {
             BYD.events.closeVideo();
         }
+        // A question about the page being left is a No.
+        if (BYD.utils._modalStack && BYD.utils._modalStack.length) BYD.utils._dismissTopModal(false);
         var m = /^#\/session\/([A-Za-z0-9_\-]+)/.exec(location.hash || '');
         if (m) showDetail(m[1]); else showList();
     }
@@ -933,7 +956,8 @@
         // What parking-simple.js draws from.
         shared: {
             state: state, t: t, esc: esc, fmtDur: fmtDur, fmtTime: fmtTime, fmtDay: fmtDay, levelOf: levelOf, hasEnergy: hasEnergy,
-            hydrateImages: hydrateImages, renderHero: renderHero, reload: reloadSessions, retry: showList, moreSessions: moreSessions
+            mapsUrl: mapsUrl, fmtEnergy: fmtEnergy, energyLabel: energyLabel, gpsText: gpsText, triggerLabel: triggerLabel, neighbourLanes: neighbourLanes,
+            signageCard: signageCard, bindReadAgain: bindReadAgain, redrawDetail: redrawDetail, hydrateImages: hydrateImages, renderHero: renderHero, reload: reloadSessions, retry: showList, moreSessions: moreSessions
         },
         init: function () {
             if (window.BYD && BYD.events && typeof BYD.events.initPlayer === 'function') {
@@ -943,6 +967,7 @@
             bindClips($('pkStrip'));
             if (window.ParkingSimple) ParkingSimple.init();
             window.addEventListener('hashchange', route);
+            document.addEventListener('keydown', function (e) { if (e.key === 'Escape') Parking.closeLightbox(); });
             // Head unit 12/24-hour switch changed: redraw the hero; cards (blob thumbnails) pick it up on next load.
             window.addEventListener('byd:clock-changed', function () {
                 if (state.status && !/^#\/session\//.test(location.hash || '')) renderHero(state.status.current || null);
