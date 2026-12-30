@@ -129,6 +129,11 @@ public final class RemoteAccessSettings {
      * key inside, phone priority). Not in {@link #defaults()} (implicitly false).
      */
     public static final String KEY_FOB_D50F_LOCK_KEY = "keyFobD50fLock";
+    /**
+     * #2370 opt-in: the detection-only CAN 384 test in the DiLink 5 app process ({@link KeyFobDi5Probe}).
+     * Default off and read only in DiLink 5 mode. Not in {@link #defaults()} (implicitly false).
+     */
+    public static final String KEY_FOB_DI5_PROBE_KEY = "keyFobDi5Probe";
     public static final String POWERED_PARKED = "sealion7PoweredParked";
     /** Separately allow a trusted phone to unlock after a confirmed powered-Park departure lock. */
     public static final String POWERED_RETURN_UNLOCK = "poweredParkedReturnUnlock";
@@ -140,7 +145,8 @@ public final class RemoteAccessSettings {
             DI5_LOCK_SETTINGS_EXPLICIT_KEY, CONFIRM_WITH_VEHICLE_KEY, TIMING_EXPLICIT_KEY,
             UNLOCK_TRIGGER_EXPLICIT_KEY, LOCK_WAITS_FOR_KEY_ABSENCE_KEY, KEY_FOB_LOCK_EXPLICIT_KEY,
             PHONE_PRIORITY_KEY, LOCK_WITH_KEY_INSIDE_KEY, PARKED_PHONE_AUDIO_OFF_KEY,
-            KEY_FOB_D50F_EXPERIMENT_KEY, KEY_FOB_D50F_LOCK_KEY, POWERED_PARKED, POWERED_RETURN_UNLOCK,
+            KEY_FOB_D50F_EXPERIMENT_KEY, KEY_FOB_D50F_LOCK_KEY, KEY_FOB_DI5_PROBE_KEY,
+            POWERED_PARKED, POWERED_RETURN_UNLOCK,
             SEALION7_REQUIRE_AWAY_BEFORE_DISCONNECT, Sealion7Preheat.SETTING, Sealion7Preheat.CLOUD_SETTING
     };
     private static final String[] NUMBER_KEYS = {
@@ -178,11 +184,10 @@ public final class RemoteAccessSettings {
         return result;
     }
 
-    /** A save request with the locked settings held at their locked values. */
+    /** A save request with the locked settings held at their locked values; cloudFallback saves as chosen. */
     public static JSONObject lockedPatch(JSONObject patch) throws Exception {
         JSONObject result = new JSONObject(patch.toString());
         for (String key : LOCKED_OFF_KEYS) if (result.has(key)) result.put(key, false);
-        result.remove(CLOUD_FALLBACK_KEY);
         return result;
     }
 
@@ -273,9 +278,31 @@ public final class RemoteAccessSettings {
         return settings != null && settings.optBoolean(PARKED_PHONE_AUDIO_OFF_KEY, false);
     }
 
+    /** Trusted phones a parked car may hold through {@link ParkedPlainLink}, where no profile shows them as connected. */
+    public static Set<String> phonesHeldWithoutCalls() {
+        return ParkedPlainLink.supported() ? phonesHeldWithoutCalls(read()) : new HashSet<>();
+    }
+
+    static Set<String> phonesHeldWithoutCalls(JSONObject settings) {
+        Set<String> held = new HashSet<>();
+        JSONArray phones = settings.optJSONArray("phones");
+        if (phones == null || !settings.optBoolean("enabled") || !parkedPhoneAudioOff(settings)) return held;
+        for (int i = 0; i < phones.length(); i++) {
+            JSONObject phone = phones.optJSONObject(i);
+            if (phone != null && phone.optBoolean("enabled"))
+                held.add(phone.optString("address").toUpperCase(Locale.US));
+        }
+        return held;
+    }
+
     /** #1860 D50F keyfob experiment opt-in as saved; false for a null object or anything but true. */
     public static boolean keyFobD50fExperiment(JSONObject settings) {
         return settings != null && Boolean.TRUE.equals(settings.opt(KEY_FOB_D50F_EXPERIMENT_KEY));
+    }
+
+    /** #2370 DiLink 5 keyfob detection test opt-in as saved; false for a null object or anything but true. */
+    public static boolean keyFobDi5Probe(JSONObject settings) {
+        return settings != null && Boolean.TRUE.equals(settings.opt(KEY_FOB_DI5_PROBE_KEY));
     }
 
     /** #1860 D50F departure lock opt-in; only together with the experiment opt-in. */

@@ -14,6 +14,8 @@ import androidx.annotation.NonNull;
  * {@link #floatArg}. Types 100..199 are the full climate controls; a core without a route for one answers UNSUPPORTED.
  * Their arguments: a switch takes 1 on / 0 off in {@link #intArg}; a seat takes the seat in {@link #intArg} (0 driver,
  * 1 passenger) and the level in {@link #intArg2} (0 off .. 3); a step takes the signed step in {@link #intArg}.
+ * climate-vents: {@link #intArg3}, appended to the parcel, carries a third int (a vent's up angle); an older launcher
+ * never sends it and reads 0, an older core skips it.
  */
 public final class VehicleCommand implements Parcelable {
     public static final int LOCK = 1;
@@ -47,6 +49,15 @@ public final class VehicleCommand implements Parcelable {
      */
     public static final int SEAT_MEMORY_RECALL = 13;
     public static final int SEAT_MEMORY_SAVE = 14;
+    /**
+     * lights: the head unit's own light switches, as BYD's light panel works them. HEADLIGHTS takes the headlight
+     * switch's position in {@link #intArg} (VehicleSnapshot.HEADLIGHTS_OFF …; off only while parked, else REVERTED with
+     * BLOCKED). REAR_FOG_LAMP and DAYTIME_LIGHTS take 1 on / 0 off. CONFIRMED once the car's own switch reads so. A core
+     * older than these answers UNSUPPORTED ({@code BarContract.VERSION} 12 and later run them).
+     */
+    public static final int HEADLIGHTS = 15;
+    public static final int REAR_FOG_LAMP = 16;
+    public static final int DAYTIME_LIGHTS = 17;
 
     // ── Full climate controls (100..199) ──────────────────────────────────────────────────────────────────────────
     /** Fan speed: {@link #intArg} 1..7. */
@@ -70,10 +81,34 @@ public final class VehicleCommand implements Parcelable {
     public static final int CLIMATE_SET_STEERING_HEAT = 111;
     /**
      * Seat {@link #intArg} (0 driver, 1 passenger), level {@link #intArg2}: 0 off, 1 low, 2 high, as the car reports
-     * them in {@code VehicleSnapshot.seatHeat}/{@code seatVent}. Core answers any other level INVALID.
+     * them in {@code VehicleSnapshot.seatHeat}/{@code seatVent}, and 3 on a seat whose top level
+     * ({@code VehicleSnapshot.seatHeatTop}/{@code seatVentTop}) is 3. Core answers any other level INVALID.
      */
     public static final int SEAT_SET_HEAT = 112;
     public static final int SEAT_SET_VENT = 113;
+    /**
+     * climate-vents: a side's front vents (BYD's electric vents): {@link #intArg} the seat (0 driver, 1 passenger),
+     * {@link #intArg2} the mode, VehicleSnapshot.AIR_VENT_OFF … AIR_VENT_AVOID. Read back from the car's mode flags.
+     */
+    public static final int CLIMATE_SET_AIR_VENT_MODE = 114;
+    /**
+     * climate-vents: points one front vent (the car takes it in Free): {@link #intArg} the vent
+     * (VehicleSnapshot.AIR_VENT_DRIVER_LEFT …), {@link #intArg2} degrees right and {@link #intArg3} degrees up of straight
+     * ahead, each within ±VehicleSnapshot.AIR_VENT_DEGREES. Core clamps them to the vent's reach and reads them back.
+     */
+    public static final int CLIMATE_SET_AIR_VENT_DIRECTION = 115;
+    /**
+     * rear-ac: the rear A/C of a car that has one (VehicleSnapshot.rearAc): on (1) or off (0) in {@link #intArg}. The car
+     * takes about five seconds to carry it out; core confirms it once it reads so.
+     */
+    public static final int CLIMATE_SET_REAR = 116;
+    /**
+     * rear-ac: the rear fan's level in {@link #intArg}, 1 .. VehicleSnapshot.rearFanTop. Core sends the level alone: a rear
+     * A/C that is off is started with {@link #CLIMATE_SET_REAR}.
+     */
+    public static final int CLIMATE_SET_REAR_FAN = 117;
+    /** rear-ac: locks (1) or frees (0) the passengers' own rear panel. */
+    public static final int CLIMATE_SET_REAR_LOCK = 118;
 
     /** Set by {@link RailsClient}; unique per client. */
     public long requestId;
@@ -81,6 +116,8 @@ public final class VehicleCommand implements Parcelable {
     public int intArg;
     public int intArg2;
     public float floatArg = Float.NaN;
+    /** climate-vents: appended on the wire after {@link #floatArg}. */
+    public int intArg3;
 
     public VehicleCommand() {}
 
@@ -110,7 +147,7 @@ public final class VehicleCommand implements Parcelable {
         return c;
     }
 
-    /** A climate switch (CLIMATE_SET_AUTO, _SYNC, _FAN_ONLY, _RECIRC, _MAX_COOL, _PURIFY, _STEERING_HEAT). */
+    /** A climate switch (CLIMATE_SET_AUTO, _SYNC, _FAN_ONLY, _RECIRC, _MAX_COOL, _PURIFY, _STEERING_HEAT, _REAR, _REAR_LOCK). */
     @NonNull
     public static VehicleCommand climateSwitch(int type, boolean on) {
         VehicleCommand c = new VehicleCommand(type);
@@ -120,13 +157,48 @@ public final class VehicleCommand implements Parcelable {
 
     /**
      * Seat heat or vent (SEAT_SET_HEAT, SEAT_SET_VENT) for {@code seat} (0 driver, 1 passenger) at {@code level} (0 off,
-     * 1 low, 2 high).
+     * 1 low, 2 high, 3 a third level where the seat has one).
      */
     @NonNull
     public static VehicleCommand seat(int type, int seat, int level) {
         VehicleCommand c = new VehicleCommand(type);
         c.intArg = seat;
         c.intArg2 = level;
+        return c;
+    }
+
+    /** climate-vents: {@code seat}'s (0 driver, 1 passenger) front vents to {@code mode} (VehicleSnapshot.AIR_VENT_*). */
+    @NonNull
+    public static VehicleCommand airVentMode(int seat, int mode) {
+        VehicleCommand c = new VehicleCommand(CLIMATE_SET_AIR_VENT_MODE);
+        c.intArg = seat;
+        c.intArg2 = mode;
+        return c;
+    }
+
+    /** climate-vents: points front vent {@code vent} {@code right} degrees right and {@code up} degrees up. */
+    @NonNull
+    public static VehicleCommand airVentDirection(int vent, int right, int up) {
+        VehicleCommand c = new VehicleCommand(CLIMATE_SET_AIR_VENT_DIRECTION);
+        c.intArg = vent;
+        c.intArg2 = right;
+        c.intArg3 = up;
+        return c;
+    }
+
+    /** lights: the headlight switch to {@code position} (VehicleSnapshot.HEADLIGHTS_*). */
+    @NonNull
+    public static VehicleCommand headlights(int position) {
+        VehicleCommand c = new VehicleCommand(HEADLIGHTS);
+        c.intArg = position;
+        return c;
+    }
+
+    /** lights: a lamp of its own switch (REAR_FOG_LAMP, DAYTIME_LIGHTS). */
+    @NonNull
+    public static VehicleCommand lamp(int type, boolean on) {
+        VehicleCommand c = new VehicleCommand(type);
+        c.intArg = on ? 1 : 0;
         return c;
     }
 
@@ -146,6 +218,7 @@ public final class VehicleCommand implements Parcelable {
         p.writeInt(intArg);
         p.writeInt(intArg2);
         p.writeFloat(floatArg);
+        p.writeInt(intArg3); // climate-vents: appended
         ParcelGroups.end(p, start);
     }
 
@@ -156,6 +229,7 @@ public final class VehicleCommand implements Parcelable {
         intArg = ParcelGroups.readInt(p, end, 0);
         intArg2 = ParcelGroups.readInt(p, end, 0);
         floatArg = ParcelGroups.readFloat(p, end, Float.NaN);
+        intArg3 = ParcelGroups.readInt(p, end, 0); // climate-vents: an older launcher's has none
         ParcelGroups.close(p, end);
     }
 
@@ -196,6 +270,9 @@ public final class VehicleCommand implements Parcelable {
             case ROTATE_SCREEN: return "rotate-screen";
             case SEAT_MEMORY_RECALL: return "seat-memory-recall";
             case SEAT_MEMORY_SAVE: return "seat-memory-save";
+            case HEADLIGHTS: return "headlights";
+            case REAR_FOG_LAMP: return "rear-fog-lamp";
+            case DAYTIME_LIGHTS: return "daytime-lights";
             case CLIMATE_SET_FAN: return "climate-set-fan";
             case CLIMATE_STEP_FAN: return "climate-step-fan";
             case CLIMATE_STEP_TEMP: return "climate-step-temp";
@@ -210,6 +287,11 @@ public final class VehicleCommand implements Parcelable {
             case CLIMATE_SET_STEERING_HEAT: return "steering-heat";
             case SEAT_SET_HEAT: return "seat-heat";
             case SEAT_SET_VENT: return "seat-vent";
+            case CLIMATE_SET_AIR_VENT_MODE: return "air-vent-mode";
+            case CLIMATE_SET_AIR_VENT_DIRECTION: return "air-vent-direction";
+            case CLIMATE_SET_REAR: return "climate-rear";
+            case CLIMATE_SET_REAR_FAN: return "climate-rear-fan";
+            case CLIMATE_SET_REAR_LOCK: return "climate-rear-lock";
             default: return "type-" + type;
         }
     }
@@ -218,6 +300,6 @@ public final class VehicleCommand implements Parcelable {
     @Override
     public String toString() {
         return "VehicleCommand{" + typeName(type) + " #" + requestId + " int=" + intArg + "/" + intArg2
-                + " float=" + floatArg + "}";
+                + (intArg3 != 0 ? "/" + intArg3 : "") + " float=" + floatArg + "}";
     }
 }

@@ -1,5 +1,6 @@
 package com.overdrive.app.trips;
 
+import com.overdrive.app.diagnostics.WorkTrace;
 import static com.overdrive.app.util.AnalyticsQueryParams.parseQueryParams;
 import static com.overdrive.app.util.AnalyticsQueryParams.getIntParam;
 import static com.overdrive.app.util.AnalyticsQueryParams.getLongParam;
@@ -34,8 +35,14 @@ public class TripApiHandler {
 
     private static final Pattern TRIP_ID_PATTERN =
             Pattern.compile("^/api/trips/(\\d+)(?:/(telemetry|similar|rescore|gps))?$");
+    private static final Pattern FUEL_FILL_ID_PATTERN = Pattern.compile("^/api/trips/fuel-fills/(\\d{1,18})$");
+    private static final int FUEL_FILLS_DEFAULT_LIMIT = 20;
+    private static final int FUEL_FILLS_MAX_LIMIT = 200;
 
     private final TripAnalyticsManager manager;
+
+    // A handler is built per request but the TripConfig is shared: no overlapping re-read and save.
+    private static final Object CONFIG_LOCK = new Object();
 
     public TripApiHandler(TripAnalyticsManager manager) {
         this.manager = manager;
@@ -83,7 +90,11 @@ public class TripApiHandler {
                     return errorResponse("Method not allowed", 405);
                 case "/api/trips/config":
                     if ("GET".equals(method)) return handleGetConfig();
-                    if ("POST".equals(method)) return handlePostConfig(body);
+                    if ("POST".equals(method)) {
+                        synchronized (CONFIG_LOCK) {
+                            return handlePostConfig(body);
+                        }
+                    }
                     break;
                 case "/api/trips/storage":
                     if ("GET".equals(method)) return handleGetStorage();
@@ -95,13 +106,25 @@ public class TripApiHandler {
                 case "/api/trips/recover/status":
                     if ("GET".equals(method)) return handleRecoverStatus();
                     break;
+                case "/api/trips/current":
+                    if ("GET".equals(method)) return handleGetCurrentTrip();
+                    break;
+                case "/api/trips/fuel-fills":
+                    if ("GET".equals(method)) return handleGetFuelFills(params);
+                    if ("POST".equals(method)) return handleAddFuelFill(body);
+                    return errorResponse("Method not allowed", 405);
                 case "/api/trips":
                 case "/api/trips/":
                     if ("GET".equals(method)) return handleListTrips(params);
                     break;
                 default:
+                    Matcher fill = FUEL_FILL_ID_PATTERN.matcher(path);
+                    if (fill.matches()) {
+                        if (!"DELETE".equals(method)) return errorResponse("Method not allowed", 405);
+                        return handleDeleteFuelFill(Long.parseLong(fill.group(1)));
+                    }
                     Matcher matcher = TRIP_ID_PATTERN.matcher(path);
-                    if (matcher.matches()) return handleTripRoute(matcher, method);
+                    if (matcher.matches()) return handleTripRoute(matcher, method, params);
             }
 
             // No matching route
@@ -114,7 +137,7 @@ public class TripApiHandler {
     }
 
     /** Dispatch ID routes after checking the verb, database and trip record. */
-    private JSONObject handleTripRoute(Matcher matcher, String method) {
+    private JSONObject handleTripRoute(Matcher matcher, String method, Map<String, String> params) {
         String action = matcher.group(2);
         if (action != null && !("rescore".equals(action) ? "POST" : "GET").equals(method)) {
             return errorResponse("Not found", 404);
@@ -138,8 +161,8 @@ public class TripApiHandler {
             return "GET".equals(method) ? tripResponse(trip, "trip detail") : handleDeleteTrip(db, tripId, trip);
         }
         switch (action) {
-            case "telemetry": return handleTelemetry(trip, false);
-            case "gps": return handleTelemetry(trip, true);
+            case "telemetry": return handleTelemetry(trip, false, 0);
+            case "gps": return handleTelemetry(trip, true, getIntParam(params, "points", 0));
             case "similar": return handleGetSimilarTrips(db, tripId, trip);
             case "rescore": return handleRescoreTrip(db, tripId, trip);
             default: return errorResponse("Not found", 404);
@@ -209,7 +232,9 @@ public class TripApiHandler {
     }
 
     private JSONObject invokeSectionStripped(java.util.function.Supplier<JSONObject> handler) {
-        return AnalyticsResponses.section(handler, logger::warn);
+        JSONObject result = AnalyticsResponses.section(handler, logger::warn);
+        if (result != null && result.has("error")) WorkTrace.state(5, false);
+        return result;
     }
 
     /**
@@ -463,8 +488,11 @@ public class TripApiHandler {
         return response;
     }
 
-    /** GET /api/trips/{id}/telemetry or /gps — full samples or a GPS-only trace. */
-    private JSONObject handleTelemetry(TripRecord trip, boolean gpsOnly) {
+    /**
+     * GET /api/trips/{id}/telemetry or /gps — full samples or a GPS-only trace. {@code maxPoints} thins the trace
+     * evenly to about that many (0 = all): an hour of driving holds 18,000 fixes, a small map needs a few hundred.
+     */
+    private JSONObject handleTelemetry(TripRecord trip, boolean gpsOnly, int maxPoints) {
         String filePath = trip.telemetryFilePath;
         if (filePath == null || filePath.isEmpty()) {
             return errorResponse(Messages.get("errors.trips_telemetry_unavailable"), 410);
@@ -476,7 +504,11 @@ public class TripApiHandler {
         }
 
         JSONArray data = new JSONArray();
-        for (TelemetrySample sample : TelemetryStore.readFromFile(telemetryFile)) {
+        List<TelemetrySample> samples = TelemetryStore.readFromFile(telemetryFile);
+        int step = maxPoints > 0 ? Math.max(1, (samples.size() + maxPoints - 1) / maxPoints) : 1;
+        int fixes = 0;
+        JSONArray skipped = null;
+        for (TelemetrySample sample : samples) {
             if (!gpsOnly) {
                 data.put(sample.toJson());
             } else if (TelemetrySample.hasGpsFix(sample.lat, sample.lon)) {
@@ -484,10 +516,13 @@ public class TripApiHandler {
                     JSONArray point = new JSONArray();
                     point.put(sample.lat);
                     point.put(sample.lon);
-                    data.put(point);
+                    boolean keep = fixes++ % step == 0;
+                    if (keep) data.put(point);
+                    skipped = keep ? null : point;
                 } catch (Exception ignored) {}
             }
         }
+        if (skipped != null) data.put(skipped);   // the trace ends where the trip ended
 
         JSONObject response = new JSONObject();
         try {
@@ -595,6 +630,10 @@ public class TripApiHandler {
         double distance = 0, energy = 0, cost = 0, socDelta = 0, litres = 0, fuelCost = 0;
         long duration = 0, scoreSum = 0;
         int scored = 0;
+        double consumptionKwh = 0, consumptionKm = 0, fuelKm = 0;
+        int pricedTrips = 0, partlyPricedTrips = 0;
+        java.util.Set<String> currencies = new java.util.LinkedHashSet<>();
+        TripConfig config = manager.getConfig();
         boolean anyPhev = false;
         for (TripRecord t : trips) {
             enrichTripEnergy(t);
@@ -618,6 +657,28 @@ public class TripApiHandler {
             if (t.isPhev) anyPhev = true;
             litres += t.litresUsed;
             fuelCost += t.fuelCost;
+
+            // Averages take only distance whose energy is known (a recovered or partial trip has none), and
+            // engine kilometres would read as free electric driving. Without a kWh reading a flat SoC counts as
+            // zero, since the drops are estimated: taking only those would read too high.
+            boolean known = (t.kwhStart > 0 && t.kwhEnd > 0) || t.hasMeteredEnergy()
+                    || (nominalKwh > 0 && t.socStart > 0 && t.socStart == t.socEnd);
+            boolean electric = known && Boolean.FALSE.equals(t.engineRan());
+            if (electric) {
+                consumptionKwh += t.getSignedEnergyKwh();
+                consumptionKm += t.distanceKm;
+            }
+            if (electric || t.litresUsed > 0.05) fuelKm += t.distanceKm;
+
+            // A trip that drew nothing is priced too: it cost zero.
+            if (t.tripCost > 0 || (electric && t.electricityRate > 0)) pricedTrips++;
+            if (t.tripCost > 0) {
+                // A hybrid's cost can lack its petrol (no price, litres not measured, engine use unknown) or its electricity.
+                boolean noPetrol = t.fuelCost <= 0 && !Boolean.FALSE.equals(t.engineRan());
+                if (noPetrol || (t.fuelCost > 0 && t.electricCost <= 0 && e > 0)) partlyPricedTrips++;
+                currencies.add(t.currency != null && !t.currency.isEmpty() ? t.currency
+                        : config != null ? config.getCurrency() : "");
+            }
         }
 
         JSONObject period = new JSONObject();
@@ -627,8 +688,16 @@ public class TripApiHandler {
         period.put("scoredTrips", scored);
         if (scored > 0) period.put("avgScore", scoreSum / scored);
         period.put("totalEnergyKwh", energy);
+        period.put("consumptionKwh", consumptionKwh);
+        period.put("consumptionKm", consumptionKm);
+        period.put("fuelKm", fuelKm);
         period.put("totalSocDelta", socDelta);
         period.put("totalCost", cost);
+        period.put("pricedTrips", pricedTrips);
+        period.put("partlyPricedTrips", partlyPricedTrips);
+        // Amounts in two currencies have no sum; one that is not today's currency keeps its own name.
+        period.put("mixedCurrencies", currencies.size() > 1);
+        if (currencies.size() == 1) period.put("costCurrency", currencies.iterator().next());
         period.put("totalLitres", litres);
         period.put("totalFuelCost", fuelCost);
         period.put("anyPhev", anyPhev);
@@ -913,8 +982,10 @@ public class TripApiHandler {
                 // shared tripAnalytics section) is reflected here without a
                 // daemon restart. Without this, the in-memory TripConfig cached
                 // at init serves a stale value and the two pages disagree.
-                config.load();
-                configJson = config.toJson();
+                synchronized (CONFIG_LOCK) {
+                    config.load();
+                    configJson = config.toJson();
+                }
             } else {
                 configJson = new JSONObject();
                 configJson.put("enabled", false);
@@ -996,19 +1067,30 @@ public class TripApiHandler {
                 return errorResponse("fuelPricePerL must be at least 0 and less than 100000", 400);
             }
 
-            if (bodyJson.has("enabled")) {
-                boolean enabled = bodyJson.getBoolean("enabled");
-                manager.onConfigChanged(enabled);
-            }
+            // Read every value before the first change, so a bad one changes nothing.
+            Boolean enabled = bodyJson.has("enabled") ? bodyJson.getBoolean("enabled") : null;
+            String currency = bodyJson.has("currency") ? bodyJson.getString("currency") : null;
+            String fuelUnit = bodyJson.has("fuelUnit") ? bodyJson.getString("fuelUnit") : null;
+            String unit = bodyJson.has("distanceUnit") ? bodyJson.getString("distanceUnit") : null;
 
             // Electricity rate and currency
             TripConfig config = manager.getConfig();
             if (config != null) {
+                // The Charging page writes this section too: change what is stored, not the cached copy.
+                if (!config.reload()) {
+                    return errorResponse("Could not read trip settings", 500);
+                }
+                JSONObject stored = config.toJson();
+                if (enabled != null) {
+                    config.setEnabled(enabled);
+                }
                 if (hasElectricityRate) {
                     config.setElectricityRate(electricityRate);
                 }
-                if (bodyJson.has("currency")) {
-                    config.setCurrency(bodyJson.getString("currency"));
+                if (currency != null) {
+                    config.setCurrency(currency);
+                } else if (config.getCurrency().isEmpty() && (electricityRate > 0 || fuelPrice > 0)) {
+                    config.setCurrency("$");   // what the pages show, and price places in, until one is picked
                 }
                 if (hasTankCapacity) {
                     config.setTankCapacityL(tankCapacity);
@@ -1016,12 +1098,17 @@ public class TripApiHandler {
                 if (hasFuelPrice) {
                     config.setFuelPricePerL(fuelPrice);
                 }
-                if (bodyJson.has("fuelUnit")) {
-                    config.setFuelUnit(bodyJson.getString("fuelUnit"));
+                if (fuelUnit != null) {
+                    config.setFuelUnit(fuelUnit);
                 }
-                if (bodyJson.has("distanceUnit")) {
-                    String unit = bodyJson.getString("distanceUnit");
+                if (unit != null) {
                     config.setDistanceUnit(unit);
+                }
+                if (!config.save()) {
+                    config.apply(stored);
+                    return errorResponse("Could not save trip settings", 500);
+                }
+                if (unit != null) {
                     // Propagate to BydDataCollector so the conversion factor updates immediately
                     try {
                         com.overdrive.app.byd.BydDataCollector collector =
@@ -1031,7 +1118,11 @@ public class TripApiHandler {
                         }
                     } catch (Exception ignored) {}
                 }
-                config.save();
+            }
+
+            // Only once stored: a refused save must not start or stop recording.
+            if (enabled != null) {
+                manager.onConfigChanged(enabled);
             }
 
             JSONObject response = new JSONObject();
@@ -1305,6 +1396,7 @@ public class TripApiHandler {
     /** Display-only backfill for finished rows in both the Trips page and cluster. */
     public static void enrichTripEnergy(TripRecord trip, TripConfig config) {
         boolean costNeedsRecompute = false;
+        fillMissingRate(trip, config);
 
         // Electric leg back-fill: estimate energy from SoC delta when BMS
         // kWh wasn't available at the time. Only persists to in-memory record
@@ -1337,13 +1429,7 @@ public class TripApiHandler {
                     if (trip.distanceKm > 0) {
                         trip.energyPerKm = estimatedEnergy / trip.distanceKm;
                     }
-                    if (config != null && config.getElectricityRate() > 0) {
-                        // Only fill rate/currency snapshot when the trip has
-                        // none stored — preserves the rate at-time-of-trip
-                        // for already-priced trips (audit MEDIUM #4).
-                        if (trip.electricityRate <= 0) {
-                            trip.electricityRate = config.getElectricityRate();
-                        }
+                    if (config != null && config.getElectricityRate() > 0 && trip.electricityRate > 0) {
                         if (trip.currency == null || trip.currency.isEmpty()) {
                             trip.currency = config.getCurrency();
                         }
@@ -1400,6 +1486,149 @@ public class TripApiHandler {
                 trip.tripCost = recomputed;
             }
         }
+    }
+
+    /**
+     * A trip recorded before an electricity rate was set is priced at today's rate, in today's currency. A stored
+     * rate or electricity cost stays, and so does a petrol cost in another currency: one trip has one currency.
+     */
+    private static void fillMissingRate(TripRecord trip, TripConfig config) {
+        if (config == null || config.getElectricityRate() <= 0 || trip.electricityRate > 0) return;
+        if (trip.electricCost > 0 || trip.tripCost - trip.fuelCost > 0.005) return;
+        boolean ownCurrency = trip.currency != null && !trip.currency.isEmpty();
+        if (trip.fuelCost > 0 && ownCurrency && !trip.currency.equals(config.getCurrency())) return;
+        trip.electricityRate = config.getElectricityRate();
+        trip.currency = config.getCurrency();
+    }
+
+    // ==================== LIVE TRIP ====================
+
+    /** GET /api/trips/current: the trip under way with its cost so far, or active false when there is none. */
+    private JSONObject handleGetCurrentTrip() throws Exception {
+        TripRecord trip = null;
+        try {
+            trip = manager.getPricedLiveTripSnapshot();
+        } catch (Exception e) {
+            logger.debug("Live trip unavailable: " + e.getMessage());
+        }
+        boolean parked = false;
+        try {
+            parked = trip != null && manager.isLiveTripParked();
+        } catch (Exception e) {
+            logger.debug("Live trip park state unavailable: " + e.getMessage());
+        }
+        return currentTripJson(trip, parked);
+    }
+
+    /** The live trip card's figures for a trip that is being driven. */
+    static JSONObject currentTripJson(TripRecord trip) throws Exception {
+        return currentTripJson(trip, false);
+    }
+
+    /**
+     * The live trip card's figures: distance, time, energy, fuel and cost so far. {@code parked}
+     * is true while the car is stopped in P and the trip is waiting out the park debounce.
+     */
+    static JSONObject currentTripJson(TripRecord trip, boolean parked) throws Exception {
+        JSONObject response = new JSONObject();
+        response.put("success", true);
+        response.put("active", trip != null);
+        if (trip == null) return response;
+        double kwh = trip.getResolvedEnergyKwh();
+        JSONObject live = new JSONObject();
+        live.put("startTime", trip.startTime);
+        live.put("parked", parked);
+        live.put("durationSeconds", trip.durationSeconds);
+        live.put("distanceKm", roundTo(trip.distanceKm, 2));
+        live.put("energyKwh", roundTo(kwh, 2));
+        live.put("whPerKm", trip.energyPerKm > 0 ? Math.round(trip.energyPerKm * 1000.0) : 0);
+        live.put("litres", roundTo(trip.litresUsed, 2));
+        live.put("electricCost", roundTo(trip.electricCost, 2));
+        live.put("fuelCost", roundTo(trip.fuelCost, 2));
+        live.put("cost", roundTo(trip.tripCost, 2));
+        // below 100 m one counter step swings the rate wildly
+        live.put("costPerKm", trip.distanceKm >= 0.1 ? roundTo(trip.tripCost / trip.distanceKm, 3) : 0);
+        live.put("currency", trip.currency != null ? trip.currency : "");
+        live.put("electricityRate", roundTo(trip.electricityRate, 4));
+        live.put("fuelPricePerL", roundTo(trip.fuelPricePerL, 3));
+        live.put("isPhev", trip.isPhev);
+        live.put("engineRan", trip.engineRan());   // left out when unknown
+        live.put("socStart", roundTo(trip.socStart, 1));
+        live.put("socNow", roundTo(trip.socEnd, 1));
+        response.put("trip", live);
+        return response;
+    }
+
+    /** Round a figure for the response; anything negative or not finite reads as 0. */
+    private static double roundTo(double value, int places) {
+        if (!Double.isFinite(value) || value <= 0) return 0;
+        double scale = Math.pow(10, places);
+        return Math.round(value * scale) / scale;
+    }
+
+    // ==================== FUEL FILLS ====================
+
+    /**
+     * GET /api/trips/fuel-fills?limit=20: the fills, newest first, with the price per litre
+     * a trip starting now is costed at.
+     */
+    private JSONObject handleGetFuelFills(Map<String, String> params) throws Exception {
+        TripDatabase db = manager.getDatabase();
+        if (db == null) return errorResponse(Messages.get("errors.trips_database_unavailable"), 500);
+        int limit = Math.min(FUEL_FILLS_MAX_LIMIT, Math.max(1, getIntParam(params, "limit", FUEL_FILLS_DEFAULT_LIMIT)));
+        JSONArray fills = new JSONArray();
+        for (FuelFill f : db.getFuelFills(limit)) fills.put(f.toJson());
+        TripConfig config = manager.getConfig();
+        JSONObject response = new JSONObject();
+        response.put("success", true);
+        response.put("fills", fills);
+        response.put("currency", config != null ? config.getCurrency() : "");
+        response.put("fuelUnit", config != null ? config.getFuelUnit() : "L");
+        response.put("configuredPricePerL", config != null ? config.getFuelPricePerL() : 0);
+        double now = config != null
+                ? TripPricing.fuelPricePerL(config, db.getFuelFillAt(System.currentTimeMillis())) : 0;
+        response.put("currentPricePerL", Math.round(now * 1000.0) / 1000.0);
+        return response;
+    }
+
+    /**
+     * POST /api/trips/fuel-fills {litres, totalCost, filledAt?, odometerKm?, fullTank?}: log fuel
+     * bought. Finished hybrid trips from then to the next fill are priced at what it paid.
+     */
+    private JSONObject handleAddFuelFill(String body) throws Exception {
+        TripDatabase db = manager.getDatabase();
+        if (db == null) return errorResponse(Messages.get("errors.trips_database_unavailable"), 500);
+        JSONObject json;
+        try {
+            json = new JSONObject(body != null ? body : "{}");
+        } catch (Exception e) {
+            return errorResponse("Body must be a JSON object", 400);
+        }
+        TripConfig config = manager.getConfig();
+        FuelFill fill = new FuelFill();
+        String error = FuelFill.parse(json, System.currentTimeMillis(),
+                config != null ? config.getCurrency() : "", fill);
+        if (error != null) return errorResponse(error, 400);
+        FuelFill saved = db.addFuelFill(fill);
+        if (saved == null) return errorResponse(Messages.get("errors.trips_database_unavailable"), 500);
+        JSONObject response = new JSONObject();
+        response.put("success", true);
+        response.put("fill", saved.toJson());
+        return response;
+    }
+
+    /** DELETE /api/trips/fuel-fills/{id}: the trips it priced go back to the fill before it or the configured price. */
+    private JSONObject handleDeleteFuelFill(long id) throws Exception {
+        TripDatabase db = manager.getDatabase();
+        if (db == null) return errorResponse(Messages.get("errors.trips_database_unavailable"), 500);
+        TripConfig config = manager.getConfig();
+        FuelFill deleted = db.deleteFuelFill(id, config != null ? config.getFuelPricePerL() : 0,
+                config != null ? config.getCurrency() : "");
+        if (deleted == null) return errorResponse(Messages.get("errors.trips_fuel_fill_not_found"), 404);
+        JSONObject response = new JSONObject();
+        response.put("success", true);
+        response.put("deleted", deleted.id);
+        return response;
     }
 
     private JSONObject errorResponse(String message, int status) {

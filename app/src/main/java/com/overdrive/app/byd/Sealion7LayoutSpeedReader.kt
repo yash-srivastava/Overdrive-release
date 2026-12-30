@@ -7,6 +7,7 @@ import android.os.HandlerThread
 import android.os.Process
 import android.os.SystemClock
 import android.util.Log
+import com.overdrive.app.byd.dilink5.DiLink5SdkLink
 import com.overdrive.app.camera.dilink5.DiLink5Platform
 import com.overdrive.app.config.UnifiedConfigManager
 import com.overdrive.app.launcher.dilink5.cluster.Sealion7HdmiProjection
@@ -218,6 +219,8 @@ internal class Sealion7LayoutSpeedReader private constructor(private val context
             if (closed) return
             managerType.getMethod("setOnManagerConnChangedListener", listenerType).invoke(manager, listener)
             if (closed) return
+            // After our listener is in, never before: the manager's list must not grow while it announces.
+            DiLink5SdkLink.prepare(app)
             if (managerType.getMethod("isServiceBound").invoke(manager) == true) {
                 onConnectionChanged(true)
             } else {

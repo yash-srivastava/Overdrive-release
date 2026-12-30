@@ -52,7 +52,7 @@ public class OverlayStatusViewContractTest {
             assertTrue(slim.contains("status.put(\"" + key + "\","));
             assertTrue(full.contains("status.put(\"" + key + "\","));
         }
-        for (String key : new String[]{"recordingStatus", "replay", "tripStatus", "tripBriefing",
+        for (String key : new String[]{"recordingStatus", "replay", "tripStatus", "wirelessPads", "tripBriefing",
                 "tripBriefingMoving", "tripBriefingGear", "tripBriefingKmh", "tripBriefingSoon",
                 "tripBriefingSync"}) {
             assertTrue(key, shared.contains("status.put(\"" + key + "\","));

@@ -15,8 +15,12 @@ final class ParkedPhoneAudioPolicy {
     static final long MAINTAIN_INTERVAL_MS = 15_000L;
     /** Spacing between failed apply or restore attempts. */
     static final long RETRY_INTERVAL_MS = 10_000L;
+    /** Re-check spacing while calls and music are switched off: every second they are back counts. */
+    static final long HOLD_INTERVAL_MS = 3_000L;
     /** Failed applies per park before giving up until the next power cycle. */
     static final int MAX_APPLY_FAILURES = 2;
+    /** Failed attempts per park to switch calls off, {@link #RETRY_INTERVAL_MS} apart: Bluetooth may only just be on. */
+    static final int MAX_SWITCH_FAILURES = 6;
     /** Media disconnects per park; more means something reconnects it, so stop fighting it. */
     static final int MAX_MEDIA_DISCONNECTS = 3;
 
@@ -67,7 +71,7 @@ final class ParkedPhoneAudioPolicy {
         return mediaConnected && !mediaUnsupported && disconnects < MAX_MEDIA_DISCONNECTS;
     }
 
-    private static boolean due(long now, long last, long interval) {
+    static boolean due(long now, long last, long interval) {
         return last < 0 || now - last >= interval || now < last;
     }
 }

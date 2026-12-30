@@ -25,9 +25,11 @@ public class RecordingDirectoryRegistryTest {
 
     @Test
     public void categoryRegistriesIncludeTheirLegacyRoots() {
-        assertEquals(List.of(RecordingDirectoryRegistry.LEGACY_SENTRY),
+        assertEquals(List.of(RecordingDirectoryRegistry.LEGACY_SENTRY,
+                        RecordingDirectoryRegistry.LEGACY_BASE),
                 paths(RecordingDirectoryRegistry.surveillance(null, null, null, null)));
-        assertEquals(List.of(RecordingDirectoryRegistry.LEGACY_PROXIMITY),
+        assertEquals(List.of(RecordingDirectoryRegistry.LEGACY_PROXIMITY,
+                        RecordingDirectoryRegistry.LEGACY_BASE),
                 paths(RecordingDirectoryRegistry.proximity(null, null, null, null)));
     }
 

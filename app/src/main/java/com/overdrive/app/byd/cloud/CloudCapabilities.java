@@ -34,7 +34,8 @@ public final class CloudCapabilities {
         SEAT_DRIVER,
         SEAT_PASSENGER,
         SEAT_STEERING_WHEEL,
-        SMART_CHARGING
+        SMART_CHARGING,
+        POWER_OFF
     }
 
     private final String vin;
@@ -102,6 +103,9 @@ public final class CloudCapabilities {
                 return hasAnyFunction("10030010", "10300004");
             case SMART_CHARGING:
                 return hasFunction("1012");
+            case POWER_OFF:
+                // The one-click shutdown (TURNOFFENGINE) is function 1031.
+                return hasFunction("1031");
             case NONE:
             default:
                 return true;
@@ -163,6 +167,16 @@ public final class CloudCapabilities {
             }
         }
         return new CloudCapabilities(vin, functionNos, learnInfo, learnInfoKnown, fetchedAtMs);
+    }
+
+    /**
+     * China host: there is no getLatestConfig, so only the core remote functions are allowed:
+     * lock, unlock, find car, flash lights and climate.
+     */
+    public static CloudCapabilities chinaCoreFunctions(String vin, long fetchedAtMs) {
+        Set<String> functionNos = new HashSet<>();
+        Collections.addAll(functionNos, "1005", "1006", "1007", "1008", "1001");
+        return new CloudCapabilities(vin, functionNos, new HashMap<>(), false, fetchedAtMs);
     }
 
     private static void collectFunctionNos(Object node, Set<String> destination) {

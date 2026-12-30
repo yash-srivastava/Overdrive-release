@@ -46,6 +46,8 @@
             '.diag-row .diag-component{display:block;margin-top:4px;font-size:12px;line-height:1.45;color:var(--text-secondary);}' +
             '.diag-row .diag-when{display:block;margin-top:3px;font-size:12px;line-height:1.45;color:var(--text-secondary);opacity:0.85;}' +
             '.diag-row .diag-actions{flex-shrink:0;display:flex;flex-direction:column;align-items:flex-end;margin-left:12px;}' +
+            '.diag-toolbar{display:flex;justify-content:flex-end;margin:0 0 8px;}' +
+            '.diag-toolbar:empty{display:none;}' +
             '.diag-btn{display:inline-block;padding:7px 12px;border-radius:8px;border:1px solid var(--border-subtle);background:var(--bg-surface);color:var(--text-primary);font-size:13px;font-weight:600;font-family:inherit;cursor:pointer;white-space:nowrap;}' +
             '.diag-btn + .diag-btn{margin-top:8px;}' +
             '.diag-btn:focus-visible{outline:2px solid var(--brand-primary);outline-offset:2px;}' +
@@ -60,7 +62,7 @@
     function prettyName(key) {
         // Fallback label for an older server that does not return descriptions.
         var names = {
-            camera: 'Camera', accsentry: 'ACC Sentry', sentry: 'Sentry',
+            camera: 'Camera', accsentry: 'Car power monitor', sentry: 'Sentry',
             telegram: 'Telegram Bot', cloudflared: 'Cloudflared Tunnel', zrok: 'Zrok Tunnel',
             tailscale: 'Tailscale', wireguard: 'WireGuard', singbox: 'Sing-box Proxy'
         };
@@ -110,6 +112,47 @@
                     a.click();
                     document.body.removeChild(a);
                     URL.revokeObjectURL(objUrl);
+                });
+            })
+            .then(function () {
+                btn.className = 'diag-btn';
+                btn.textContent = oldLabel;
+                toast(t('logs.download_started', 'Download started'), 'success');
+            })
+            .catch(function (e) {
+                btn.className = 'diag-btn';
+                btn.textContent = oldLabel;
+                toast(labelValue(t('logs.download_failed', 'Download failed'), (e && e.message) || t('errors.network', 'Network error')), 'error');
+            });
+    }
+
+    function downloadAll(btn) {
+        if (btn.className.indexOf('busy') >= 0) return;
+        var oldLabel = btn.textContent;
+        btn.className = 'diag-btn busy';
+        btn.textContent = t('logs.downloading', 'Downloading…');
+        fetch('/api/logs/download-all', { method: 'GET', credentials: 'same-origin' })
+            .then(function (r) {
+                var contentType = r.headers && r.headers.get ? (r.headers.get('Content-Type') || '') : '';
+                if (!r.ok || contentType.indexOf('application/json') >= 0) {
+                    return r.text().then(function (txt) {
+                        var res = null;
+                        try { res = txt ? JSON.parse(txt) : null; } catch (e) {}
+                        throw new Error((res && res.error) || ('HTTP ' + r.status));
+                    });
+                }
+                var disp = r.headers && r.headers.get ? r.headers.get('Content-Disposition') : null;
+                var name = filenameFromDisposition(disp, 'overdrive-logs.zip');
+                return r.blob().then(function (blob) {
+                    var objUrl = URL.createObjectURL(blob);
+                    var a = document.createElement('a');
+                    a.href = objUrl;
+                    a.download = name;
+                    a.style.display = 'none';
+                    document.body.appendChild(a);
+                    a.click();
+                    document.body.removeChild(a);
+                    setTimeout(function () { URL.revokeObjectURL(objUrl); }, 1000);
                 });
             })
             .then(function () {
@@ -244,6 +287,21 @@
         var section = $('diagSection');
         if (!list || !section) return;
         list.innerHTML = '';
+        var toolbar = $('diagToolbar');
+        if (toolbar) {
+            toolbar.innerHTML = '';
+            if (downloadAvailable) {
+                var allBtn = document.createElement('button');
+                allBtn.type = 'button';
+                allBtn.className = 'diag-btn';
+                allBtn.textContent = t('logs.download_all', 'Download all');
+                allBtn.addEventListener('click', function (e) {
+                    e.stopPropagation();
+                    downloadAll(allBtn);
+                });
+                toolbar.appendChild(allBtn);
+            }
+        }
         for (var i = 0; i < daemons.length; i++) {
             (function (key) {
                 var info = descriptionFor(key, descriptions);
@@ -284,7 +342,7 @@
                     var dlBtn = document.createElement('button');
                     dlBtn.type = 'button';
                     dlBtn.className = 'diag-btn';
-                    dlBtn.textContent = t('logs.download', 'Download to phone');
+                    dlBtn.textContent = t('logs.download', 'Download');
                     dlBtn.addEventListener('click', function (e) {
                         e.stopPropagation();
                         downloadDaemon(dlBtn, key);
@@ -303,7 +361,92 @@
         section.style.display = '';
     }
 
+    function initLogLevel() {
+        var section = $('logLevelSection');
+        var select = $('logLevelSelect');
+        var note = $('logLevelNote');
+        var status = $('logLevelStatus');
+        if (!section || !select || !note || !status) return;
+        var pending = false;
+        var saved = null;
+        var writable = false;
+        var levels = ['DEBUG', 'INFO', 'WARN', 'ERROR'];
+
+        function render(level) {
+            saved = level;
+            select.value = level;
+            note.textContent = level === 'DEBUG'
+                ? t('logs.level_verbose', 'Verbose logging is on — older log history is discarded sooner.')
+                : level === 'WARN' || level === 'ERROR'
+                    ? t('logs.level_quiet', 'Most logging is suppressed — a later fault will be harder to diagnose.')
+                    : '';
+        }
+
+        function request(method, body) {
+            var options = { method: method, credentials: 'same-origin', cache: 'no-store' };
+            if (body) {
+                options.headers = { 'Content-Type': 'application/json' };
+                options.body = JSON.stringify(body);
+            }
+            return fetch('/api/logs/level', options).then(function (response) {
+                if (!response.ok) throw new Error('HTTP ' + response.status);
+                return response.json();
+            }).then(function (data) {
+                if (!data || data.success !== true) throw new Error('Log level request failed');
+                return data;
+            });
+        }
+
+        function finish() {
+            pending = false;
+            select.disabled = !writable || saved === null;
+        }
+
+        function read() {
+            if (pending || document.hidden) return;
+            pending = true;
+            select.disabled = true;
+            request('GET').then(function (data) {
+                var level = data.savedLevel || data.minLevel;
+                if (levels.indexOf(level) < 0) throw new Error('Unknown log level');
+                writable = data.writable === true;
+                render(level);
+                section.hidden = false;
+                status.textContent = writable ? '' : t('logs.level_read_only', 'Log detail is read-only on this connection.');
+            }).catch(function () {
+                writable = false;
+                status.textContent = t('logs.level_load_failed', 'Could not load log detail.');
+            }).then(finish);
+        }
+
+        select.addEventListener('change', function () {
+            var chosen = select.value;
+            if (pending || !writable || levels.indexOf(chosen) < 0) {
+                if (saved !== null) render(saved);
+                return;
+            }
+            pending = true;
+            select.disabled = true;
+            status.textContent = '';
+            request('POST', { minLevel: chosen }).then(function (data) {
+                if (data.minLevel !== chosen) throw new Error('Unexpected saved level');
+                render(data.minLevel);
+                finish();
+                read();
+            }).catch(function () {
+                if (saved !== null) render(saved);
+                writable = false;
+                status.textContent = t('logs.level_save_failed', 'Could not save log detail. Reopen this page to try again.');
+                finish();
+                // Refresh the next time the page becomes visible.
+            });
+        });
+        document.addEventListener('visibilitychange', read);
+        read();
+    }
+
     function init() {
+        initLogLevel();
         fetch('/api/logs/available').then(function (r) { return r.json(); }).then(function (res) {
             if (!res || !res.daemons || !res.daemons.length) return;
             var uploadAvailable = !!res.available;

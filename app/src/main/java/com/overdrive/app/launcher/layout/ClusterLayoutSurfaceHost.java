@@ -21,6 +21,8 @@ import com.overdrive.app.daemon.CameraDaemon;
 import com.overdrive.app.launcher.ClusterDisplayReader;
 import com.overdrive.app.launcher.ClusterDisplaySnapshot;
 import com.overdrive.app.navmap.cluster.ClusterGuidanceDaemon;
+import com.overdrive.app.rails.panes.PaneCopy;
+import com.overdrive.app.rails.panes.PaneDrawing;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -76,6 +78,32 @@ public final class ClusterLayoutSurfaceHost {
     /** Must be called on a worker: the main looper delivers the SurfaceHolder callbacks. */
     public static SlotResource create(long generation, String slotId, int physicalClusterDisplayId,
             Rect slotRect, int dpi, BooleanSupplier live) throws CreateException {
+        return create(generation, slotId, physicalClusterDisplayId, slotRect, dpi, live, false);
+    }
+
+    /** Like a slot, but composited above every layout slot: for an app opened over a running layout. */
+    public static SlotResource createAppOverlay(long generation, int physicalClusterDisplayId,
+            Rect rect, int dpi, BooleanSupplier live) throws CreateException {
+        return create(generation, "app_overlay", physicalClusterDisplayId, rect, dpi, live, true);
+    }
+
+    /** The physical cluster display's density, or [fallback] when it cannot be read. */
+    public static int physicalDisplayDpi(int displayId, int fallback) {
+        try {
+            Display display = visibleDisplay(manager(shellContext()), displayId);
+            if (display != null) {
+                android.util.DisplayMetrics metrics = new android.util.DisplayMetrics();
+                display.getRealMetrics(metrics);
+                if (metrics.densityDpi >= 72 && metrics.densityDpi <= 640) return metrics.densityDpi;
+            }
+            int dpi = nativeTarget(displayId).densityDpi;
+            if (dpi >= 72 && dpi <= 640) return dpi;
+        } catch (Throwable ignored) {}
+        return fallback;
+    }
+
+    private static SlotResource create(long generation, String slotId, int physicalClusterDisplayId,
+            Rect slotRect, int dpi, BooleanSupplier live, boolean appOverlay) throws CreateException {
         if (generation <= 0 || physicalClusterDisplayId <= 0 || slotRect == null
                 || slotRect.width() <= 0 || slotRect.height() <= 0 || dpi < 72 || dpi > 640
                 || live == null) throw new CreateException("invalid_slot_geometry_or_density", null);
@@ -96,7 +124,7 @@ public final class ClusterLayoutSurfaceHost {
         Allocation allocation = new Allocation(generation, physicalClusterDisplayId, copied, dpi,
                 live, new Handler(mainLooper), context, manager, target, nativeTarget,
                 "overdrive_layout_" + generation + "_" + android.os.Process.myPid()
-                        + "_" + safeName(slotId) + "_" + NAMES.incrementAndGet());
+                        + "_" + safeName(slotId) + "_" + NAMES.incrementAndGet(), appOverlay);
         if (!allocation.main.post(allocation::attach)) {
             allocation.cancelled.set(true);
             allocation.cleaned = true; // No runnable or resource was admitted.
@@ -282,6 +310,7 @@ public final class ClusterLayoutSurfaceHost {
         final Display target;
         final ClusterDisplaySnapshot nativeTarget;
         final String name;
+        final boolean appOverlay;
         final AtomicBoolean cancelled = new AtomicBoolean();
         final CountDownLatch ready = new CountDownLatch(1);
         volatile boolean cleaned;
@@ -292,6 +321,9 @@ public final class ClusterLayoutSurfaceHost {
         WindowManager window;
         WindowManager.LayoutParams params;
         VirtualDisplay vd;
+        /** Draws into {@link #copied} where the display must not render into a layer itself. */
+        PaneCopy copy;
+        Surface copied;
         ClusterLayoutNativeSurface nativeSurface;
         SurfaceHolder.Callback holderCallback;
         DisplayManager.DisplayListener displayListener;
@@ -299,7 +331,7 @@ public final class ClusterLayoutSurfaceHost {
 
         Allocation(long generation, int physicalDisplayId, Rect rect, int dpi, BooleanSupplier live,
                 Handler main, Context context, DisplayManager manager, Display target,
-                ClusterDisplaySnapshot nativeTarget, String name) {
+                ClusterDisplaySnapshot nativeTarget, String name, boolean appOverlay) {
             this.generation = generation;
             this.physicalDisplayId = physicalDisplayId;
             this.rect = new Rect(rect);
@@ -311,6 +343,7 @@ public final class ClusterLayoutSurfaceHost {
             this.target = target;
             this.nativeTarget = nativeTarget;
             this.name = name;
+            this.appOverlay = appOverlay;
         }
 
         boolean admitted() { return !cancelled.get() && isSupported() && safeLive(live); }
@@ -320,7 +353,10 @@ public final class ClusterLayoutSurfaceHost {
             attaching = true;
             try {
                 if (nativeTarget != null) {
-                    nativeSurface = new ClusterLayoutNativeSurface(name, rect, nativeTarget);
+                    nativeSurface = appOverlay
+                            ? new ClusterLayoutNativeSurface(name, rect, nativeTarget,
+                                    ClusterLayoutNativeSurface.APP_OVERLAY_Z)
+                            : new ClusterLayoutNativeSurface(name, rect, nativeTarget);
                     nativeSurface.create();
                     surfaceReady(nativeSurface.surface());
                     if (!admitted()) { fail("slot_generation_cancelled"); return; }
@@ -333,6 +369,8 @@ public final class ClusterLayoutSurfaceHost {
                 if (window == null) throw new IllegalStateException("display_window_manager_unavailable");
                 view = new SurfaceView(displayContext);
                 view.getHolder().setFixedSize(rect.width(), rect.height());
+                // The app overlay is see-through wherever the app draws nothing, on this backend too.
+                if (appOverlay) view.getHolder().setFormat(PixelFormat.TRANSLUCENT);
                 holderCallback = new SurfaceHolder.Callback() {
                     @Override public void surfaceCreated(SurfaceHolder holder) { surfaceReady(holder); }
                     @Override public void surfaceChanged(SurfaceHolder holder, int format, int w, int h) {
@@ -347,7 +385,8 @@ public final class ClusterLayoutSurfaceHost {
                         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                                 | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                                 | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-                                | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED, PixelFormat.OPAQUE);
+                                | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+                        appOverlay ? PixelFormat.TRANSLUCENT : PixelFormat.OPAQUE);
                 params.setTitle(name);
                 params.packageName = SHELL_PACKAGE;
                 params.gravity = Gravity.TOP | Gravity.LEFT;
@@ -397,6 +436,7 @@ public final class ClusterLayoutSurfaceHost {
             if (!admitted()) { fail("slot_generation_cancelled"); return; }
             if (surface == null || !surface.isValid() || creatingDisplay) return;
             try {
+                surface = target(surface);
                 if (vd != null) { vd.setSurface(surface); return; }
                 creatingDisplay = true;
                 VirtualDisplay.Callback callback = new VirtualDisplay.Callback() {
@@ -435,6 +475,17 @@ public final class ClusterLayoutSurfaceHost {
             }
         }
 
+        /** What the display renders into for {@code output}: itself, or what copies it there ({@link PaneDrawing}). */
+        Surface target(Surface output) {
+            if (!PaneDrawing.copies()) return output;
+            if (copy == null || copied != output) {
+                if (copy != null) copy.release();
+                copy = new PaneCopy(rect.width(), rect.height(), output, () -> { });
+                copied = output;
+            }
+            return copy.input();
+        }
+
         void publishReady() {
             if (!attaching && !creatingDisplay && virtualDisplayId > 0 && vd != null && admitted())
                 ready.countDown();
@@ -457,6 +508,7 @@ public final class ClusterLayoutSurfaceHost {
                 try { vd.release(); vd = null; }
                 catch (Throwable error) { failure = reason("slot_virtual_display_release", error); }
             }
+            if (vd == null && copy != null) { copy.release(); copy = null; copied = null; }
             if (listenerRegistered) {
                 try { manager.unregisterDisplayListener(displayListener); listenerRegistered = false; }
                 catch (Throwable error) { failure = reason("slot_display_listener_release", error); }
@@ -501,7 +553,8 @@ public final class ClusterLayoutSurfaceHost {
         try {
             Context context = base.createPackageContext(SHELL_PACKAGE, forNavigator ? 0 : Context.CONTEXT_IGNORE_SECURITY);
             if (forNavigator) verifyShellPackage(context);
-            if (forNavigator && !shellOwnsAttribution(context)) {
+            // Android 10 may hand back the creator's op package on either path; repair both.
+            if (!shellOwnsAttribution(context)) {
                 Context app = context.getApplicationContext();
                 if (app != null && SHELL_PACKAGE.equals(app.getPackageName()) && shellOwnsAttribution(app)) {
                     context = app;

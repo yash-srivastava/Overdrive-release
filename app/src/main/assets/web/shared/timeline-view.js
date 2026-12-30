@@ -40,7 +40,9 @@
                    { cam: 'rear', x: 0, y: 0.5, w: 0.5, h: 0.5 }, { cam: 'left', x: 0.5, y: 0.5, w: 0.5, h: 0.5 }],
         dashcam: [{ cam: 'front', x: 0, y: 0, w: 1, h: 0.7 }, { cam: 'left', x: 0, y: 0.7, w: 1 / 3, h: 0.3 },
                   { cam: 'rear', x: 1 / 3, y: 0.7, w: 1 / 3, h: 0.3 }, { cam: 'right', x: 2 / 3, y: 0.7, w: 1 / 3, h: 0.3 }],
-        single: [{ cam: 'front', x: 0, y: 0, w: 1, h: 1 }]
+        single: [{ cam: 'front', x: 0, y: 0, w: 1, h: 1 }],
+        // One 360 camera saved alone: the picture is one camera, so no tile labels.
+        camera: []
     };
 
     // English literals; every key mirrors i18n "tlview" and backs untranslated locales.
@@ -56,15 +58,15 @@
         roadPothole: 'Pothole', roadBreaker: 'Speed breaker', roadRough: 'Rough road',
         gapNoFootage: 'No footage', gapFmt: '{duration} · {reason}',
         reason: {
-            user_off: 'sentry off', acc_on: 'car on', owner_returned: 'owner returned', schedule_end: 'outside sentry schedule',
-            safe_zone: 'safe zone', lease_revoked: 'sentry restarted', pipeline_down: 'cameras unavailable', soc_cutoff: 'battery saver',
+            user_off: 'Sentry off', acc_on: 'car on', owner_returned: 'owner returned', schedule_end: 'outside Sentry schedule',
+            safe_zone: 'safe zone', lease_revoked: 'Sentry restarted', pipeline_down: 'cameras unavailable', soc_cutoff: 'battery saver',
             lv_low: '12 V battery low', daemon_stop: 'recorder not running', storage_unavailable: 'storage unavailable',
             storage_full: 'storage full', driving: 'driving, not recorded', deleted: 'deleted',
             overwritten: 'overwritten by loop recording', removed: 'removed', unknown: 'no footage'
         },
         sentry: {
-            surveillance_off: 'sentry off', vehicle_on_only: 'sentry set to car-on only', suppressed_safe_zone: 'safe zone',
-            suppressed_schedule: 'outside sentry schedule', pipeline_down: 'cameras unavailable', lock_wait: 'waiting for the car to lock'
+            surveillance_off: 'Sentry off', vehicle_on_only: 'Sentry set to car-on only', suppressed_safe_zone: 'safe zone',
+            suppressed_schedule: 'outside Sentry schedule', pipeline_down: 'cameras unavailable', lock_wait: 'waiting for the car to lock'
         },
         armedHint: 'Sentry armed · nothing happened',
         unavailableVolume: 'On {volume} (not inserted)', storageSd: 'SD card', storageUsb: 'USB drive', storageInternal: 'internal storage',
@@ -72,7 +74,7 @@
         speedTitle: 'Playback speed', speedNote: '4× and 8× play without sound',
         skipQuiet: 'Skip quiet driving', skipQuietDesc: 'Drives play at 8×, slow to 1× for events',
         continueNext: 'Continue to next event', continueNextDesc: 'Skips the empty time between clips',
-        sourceMosaic: '360°', sourceOem: 'Dashcam front', sourceDash: 'Dashcam view', sourceSwitch: 'Switch camera source',
+        sourceMosaic: '360°', sourceOem: 'Windshield', sourceDash: 'Dashcam view', sourceSwitch: 'Switch camera source',
         dashView: 'Dashcam view',
         dashViewDesc: 'Shows the windshield camera on top and the side and rear cameras below, built from your recordings as they play, so the car does no extra work while driving. Turn off to watch one camera feed at a time.',
         nextEventIn: 'Next event in {duration}',
@@ -1961,7 +1963,7 @@
         if (sp && typeof sp.layout === 'string' && LAYOUTS[sp.layout.toLowerCase()]) return sp.layout.toLowerCase();
         if (!seg) return 'standard';
         if (seg.type === 'oemDashcam' || seg.layout === 'single') return 'single';
-        return seg.layout === 'dashcam' ? 'dashcam' : 'standard';
+        return seg.layout === 'dashcam' || seg.layout === 'camera' ? seg.layout : 'standard';
     }
     function layoutOverlays() {
         if (!V.built) return;
@@ -2004,6 +2006,7 @@
     /** Chip sits at the bottom of its camera's tile, on the outer side for bottom tiles to clear the controls. */
     function placeObj(cam) {
         var tiles = LAYOUTS[V.camLayout || 'standard'], tile = tiles[0];
+        if (!tile) { els.obj.hidden = true; return; }
         for (var i = 0; i < tiles.length; i++) if (tiles[i].cam === cam) tile = tiles[i];
         var r = contentRect(), W = els.video.clientWidth, H = els.video.clientHeight;
         var bottomEdge = tile.y + tile.h >= 0.99, rightSide = bottomEdge && tile.x >= 0.5 && tile.w < 1;

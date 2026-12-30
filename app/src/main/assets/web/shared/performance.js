@@ -160,8 +160,10 @@ BYD.performance = {
         }
         window.addEventListener('hashchange', function () {
             self._openSohFix();
+            self._openBatt12vDeepLink();
         });
         this._openSohFix();
+        this._openBatt12vDeepLink();
         this.syncViewLifecycle();
 
         window.addEventListener('resize', () => this.resizeCharts());
@@ -1060,7 +1062,7 @@ BYD.performance = {
             } else {
                 this.updateMetric('cpuFreq', data.cpu.freqMhz, ' MHz');
             }
-            this.updateMetric('cpuTemp', data.cpu.tempC, '°C');
+            this.updateMetric('cpuTemp', data.cpu.tempC > 0 ? data.cpu.tempC : '--', '°C');
             this.setCardStatus('cpuCard', systemWholeDevice);
 
             // Secondary top-style line — matches `top`, with explicit context.
@@ -1088,6 +1090,7 @@ BYD.performance = {
             this.updateElement('memUsedTotal', usedTotalText && usedTotalText !== 'performance.card_used_total_mb'
                 ? usedTotalText : usedTotal.used + ' / ' + usedTotal.total + ' MB');
             this.updateBar('memBar', data.memory.usagePercent);
+            this.updateMetric('memTemp', data.memory.tempC > 0 ? data.memory.tempC : '--', '°C');
             
             // App memory breakdown, in MB with the catalog unit ("312,4 Mo" in French)
             const appTotal = data.memory.appTotalMb;
@@ -2794,7 +2797,12 @@ BYD.performance = {
             }
         }
         if (sourceEl) {
-            var sourceKey = { user: 'soh.nominal_source_user', auto: 'soh.nominal_source_auto' }[data.nominalSource];
+            var sourceKey = {
+                user: 'soh.nominal_source_user',
+                auto: 'soh.nominal_source_auto',
+                user_model: 'soh.nominal_source_model',
+                user_model_variant: 'soh.nominal_source_car'
+            }[data.nominalSource];
             sourceEl.textContent = sourceKey ? '(' + BYD.i18n.t(sourceKey) + ')' : '';
         }
 
@@ -2920,6 +2928,34 @@ BYD.performance = {
         });
     },
 
+    /**
+     * Deep link from the native Diagnostics 12V tile (/performance#batt12v):
+     * Battery tab + scroll to the 12V history card (same chart/API as phone).
+     */
+    _openBatt12vDeepLink() {
+        if (window.location.hash !== '#batt12v') return;
+        const batteryTab = document.querySelector('.bottom-tab[data-tab-target="battery"]');
+        if (batteryTab && this._detectActiveTab() !== 'battery') {
+            batteryTab.click();
+        } else if (this._shouldRunBatteryReports()) {
+            this.fetchBatteryHealth();
+        }
+        var self = this;
+        setTimeout(function () { self._scrollToBatt12vCard(); }, 0);
+    },
+
+    _scrollToBatt12vCard: function () {
+        if (window.location.hash !== '#batt12v') return;
+        requestAnimationFrame(function () {
+            var card = document.getElementById('voltageChartCard');
+            if (card && card.scrollIntoView) {
+                try { card.scrollIntoView(true); } catch (_) {
+                    card.scrollIntoView();
+                }
+            }
+        });
+    },
+
     _openSohFix() {
         this._sohFixPending = window.location.hash === '#soh-fix';
         if (!this._sohFixPending) return;
@@ -2983,6 +3019,13 @@ BYD.performance = {
         if (modelSel) modelSel.innerHTML = '';
         if (saveButton) saveButton.disabled = false;
         this._sohModelChanged = false;
+        // Only an owner edit makes the capacity typed; the prefills below do not.
+        this._sohKwhEdited = false;
+        this._sohPrefillKwh = null;
+        if (input && !input._sohEditWired) {
+            input._sohEditWired = true;
+            input.addEventListener('input', function() { self._sohKwhEdited = true; });
+        }
 
         // Fetch current state in parallel: nominal + model + manifest
         var nominalReq = new XMLHttpRequest();
@@ -2992,6 +3035,7 @@ BYD.performance = {
                 var data = JSON.parse(nominalReq.responseText);
                 if (input && typeof data.nominalKwh === 'number') {
                     input.value = data.nominalKwh.toFixed(1);
+                    self._sohPrefillKwh = data.nominalKwh;
                 }
             } catch (e) {}
         };
@@ -3022,6 +3066,7 @@ BYD.performance = {
                             var kwh = self._modelNominalById[modelId];
                             if (typeof kwh === 'number' && kwh > 0) {
                                 input.value = kwh.toFixed(1);
+                                self._sohPrefillKwh = kwh;
                             }
                         }
                     } catch (e) {}
@@ -3046,6 +3091,7 @@ BYD.performance = {
         // Cache so the change handler can look up nominalKwh by id without
         // re-parsing the manifest each time the user moves the dropdown.
         this._modelNominalById = {};
+        this._modelPackChoiceById = {};
         for (var i = 0; i < models.length; i++) {
             var m = models[i];
             var opt = document.createElement('option');
@@ -3062,6 +3108,10 @@ BYD.performance = {
             // was a rationalization of that half-scale artifact — removed.)
             if (m.id && typeof m.nominalKwh === 'number' && m.nominalKwh > 0) {
                 this._modelNominalById[m.id] = m.nominalKwh;
+                // Sold with several pack sizes: the car picks its own.
+                this._modelPackChoiceById[m.id] = Array.isArray(m.packKwh) && m.packKwh.some(function(k) {
+                    return typeof k === 'number' && k > 0 && k !== m.nominalKwh;
+                });
             }
         }
         // Auto-fill the kWh input when the user changes model so the
@@ -3075,6 +3125,8 @@ BYD.performance = {
             var kwh = self._modelNominalById[modelSel.value];
             if (typeof kwh === 'number' && kwh > 0) {
                 input.value = kwh.toFixed(1);
+                self._sohKwhEdited = false;
+                self._sohPrefillKwh = kwh;
             }
         };
     },
@@ -3090,11 +3142,22 @@ BYD.performance = {
         var modelSel = document.getElementById('sohCapacityModalModel');
         var saveButton = document.getElementById('sohCapacityModalSave');
         var kwh = input ? parseFloat(input.value) : NaN;
+        // An untouched prefill saves the exact figure it shows rounded (82.56 as "82.6").
+        if (!this._sohKwhEdited && typeof this._sohPrefillKwh === 'number' && input
+                && input.value === this._sohPrefillKwh.toFixed(1)) {
+            kwh = this._sohPrefillKwh;
+        }
         if (isNaN(kwh) || kwh < 5 || kwh > 120) {
             alert(self._labelValue(BYD.i18n.t('soh.modal_capacity_label'), '5 - 120'));
             return;
         }
         var modelId = modelSel ? modelSel.value : '';
+        // The untouched default of a model with several pack sizes is not a typed capacity:
+        // the car picks its size, as for a plain model pick.
+        var defaultKwh = this._modelNominalById ? this._modelNominalById[modelId] : undefined;
+        var keepDefault = !this._sohKwhEdited && !!modelId
+            && !!(this._modelPackChoiceById && this._modelPackChoiceById[modelId])
+            && typeof defaultKwh === 'number' && !!input && input.value === defaultKwh.toFixed(1);
 
         // fetch(), not XMLHttpRequest: the app's WebView re-sends an XHR POST as a GET, so
         // the model and capacity picked here on the head unit were never saved.
@@ -3140,7 +3203,7 @@ BYD.performance = {
             if (modelId) {
                 postJson(
                     '/api/models/selected',
-                    { modelId: modelId, nominalKwh: kwh },
+                    { modelId: modelId, nominalKwh: keepDefault ? null : kwh },
                     'ok',
                     finish
                 );
@@ -3158,6 +3221,8 @@ BYD.performance = {
                     }
                 );
             }
+        } else if (keepDefault) {
+            finish(null);
         } else {
             saveNominal();
         }

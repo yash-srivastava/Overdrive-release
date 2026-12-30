@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="projection_cluster_back">ย้อนกลับ</string>
+    <string name="projection_cluster_home">หน้าหลัก</string>
+    <string name="projection_cluster_volume_down">เสียง −</string>
+    <string name="projection_cluster_volume_up">เสียง +</string>
+    <string name="projection_cluster_control_unavailable">ไม่สามารถควบคุมหน้าปัดได้ กรุณาตรวจสอบการฉายภาพที่ใช้อยู่ และรีสตาร์ทระบบกล้องหลังการอัปเดต</string>
+</resources>

@@ -190,7 +190,8 @@ public class BydDataCollectorDiLink5IngressLockReadingsTest {
     @Test
     public void collectorKeepsOneSequenceCheckAndNoSeparateLockReadingsIngress() throws Exception {
         String collector = read("app/src/main/java/com/overdrive/app/byd/BydDataCollector.java");
-        assertEquals(3, count(collector, "isNewerDiLink5Message("));
+        // Telemetry, events, power and the DiLink 5 turn relay (its own message and numbering).
+        assertEquals(4, count(collector, "isNewerDiLink5Message("));
         assertFalse(collector.contains("acceptDiLink5LockReadings"));
         assertFalse(collector.contains("noteDiLink5GateLock"));
         // 11-arg overload delegates with a null lockReadings list.

@@ -237,7 +237,10 @@ async function refresh(page) {
         for (const rule of [preheatRule, preheatCloudRule, poweredRule, poweredReturnRule, walkAwayRule]) {
             assert.deepStrictEqual(await optionState(rule), { visible: false, checked: false, disabled: true });
         }
-        await settingsPage.evaluate(() => { window.__saveFixture.capabilities.sealion7WalkAwaySupported = true; });
+        await settingsPage.evaluate(() => {
+            window.__saveFixture.capabilities.sealion7WalkAwaySupported = true;
+            window.__saveFixture.capabilities.sealion7PoweredParkedSupported = true;
+        });
         await refresh(settingsPage);
         assert.strictEqual((await optionState(preheatRule)).visible, false);
         assert.strictEqual((await optionState(preheatCloudRule)).visible, false);

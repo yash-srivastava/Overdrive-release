@@ -7,7 +7,8 @@
  * on the header for screen-readers.
  *
  * Cards opt OUT by adding `data-collapse="off"` to the .card element.
- * Cards opt IN to default-collapsed by adding `data-collapse-default="closed"`.
+ * Cards opt IN to default-collapsed by adding `data-collapse-default="closed"`, or
+ * `"closed-new"` to start collapsed in the new interface only (html[data-od-ui]).
  *
  * Per-card state is persisted to localStorage under
  * `ot-card-collapsed:<page>:<id-or-index>` so the user's groupings stick across
@@ -50,6 +51,13 @@
     function writeState(key, val) {
         try { window.localStorage.setItem(STORAGE_PREFIX + pageKey() + ':' + key, val ? '1' : '0'); }
         catch (e) { /* quota / private mode — ignore */ }
+    }
+
+    function startsCollapsed(card, key) {
+        var saved = readState(key);
+        if (saved === '1' || saved === '0') return saved === '1';
+        var def = card.getAttribute('data-collapse-default');
+        return def === 'closed' || (def === 'closed-new' && !!document.documentElement.getAttribute('data-od-ui'));
     }
 
     function makeChevron() {
@@ -120,11 +128,7 @@
         card.setAttribute('data-collapse-wired', '1');
 
         var key = cardKey(card, index);
-        var saved = readState(key);
-        var startCollapsed;
-        if (saved === '1') startCollapsed = true;
-        else if (saved === '0') startCollapsed = false;
-        else startCollapsed = card.getAttribute('data-collapse-default') === 'closed';
+        var startCollapsed = startsCollapsed(card, key);
 
         // Tag the header so CSS can show the chevron + cursor pointer.
         header.classList.add('card-header-collapsible');
@@ -177,6 +181,14 @@
         // cards dynamically. Cheap to call: wireCard short-circuits on
         // already-wired elements.
         document.addEventListener('app-shell:ready', wireAll);
+        // The interface can change after load (first visit, "Back to classic").
+        window.addEventListener('od:ui-mode', function () {
+            var cards = document.querySelectorAll('.card');
+            for (var i = 0; i < cards.length; i++) {
+                if (cards[i].getAttribute('data-collapse-default') !== 'closed-new') continue;
+                setCollapsed(cards[i], startsCollapsed(cards[i], cardKey(cards[i], i)), false);
+            }
+        });
     }
 
     if (document.readyState === 'loading') {

@@ -56,7 +56,7 @@ public class DiLink5AssistOffProfileTest {
     @Test
     public void toJsonUsesTheShortControlKeys() throws Exception {
         JSONObject json = new DiLink5AssistOffProfile(true, false, true, false, true).toJson();
-        assertEquals(5, json.length());
+        assertEquals(6, json.length());
         assertTrue(json.getBoolean("cpd"));
         assertFalse(json.getBoolean("lda"));
         assertTrue(json.getBoolean("elka"));
@@ -79,6 +79,6 @@ public class DiLink5AssistOffProfileTest {
         // On its own it selects nothing to switch off, so no run is scheduled.
         DiLink5AssistOffProfile p = DiLink5AssistOffProfile.fromVehicle(vehicle);
         assertFalse(p.anyEnabled());
-        assertEquals(5, p.toJson().length());
+        assertEquals(6, p.toJson().length());
     }
 }

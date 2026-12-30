@@ -7,6 +7,7 @@ import com.overdrive.app.ui.model.DaemonStatus
 import com.overdrive.app.ui.model.DaemonType
 import android.content.Context
 import com.overdrive.app.launcher.AdbShellExecutor
+import com.overdrive.app.launcher.ProcessSnapshot
 import com.overdrive.app.launcher.TailscaleLauncher
 import com.overdrive.app.logging.LogManager
 import com.overdrive.app.mqtt.ProxyHelper
@@ -77,8 +78,13 @@ class TailscaleController(
         tailscaleLauncher.isTunnelRunning(callback)
     }
 
-    fun refreshTunnelUrl(callback: ((String?) -> Unit)? = null) {
-        tailscaleLauncher.getTunnelUrl { url ->
+    override fun isRunning(snapshot: ProcessSnapshot): Boolean = TailscaleLauncher.fingerprintIn(snapshot) != null
+
+    fun refreshTunnelUrl(callback: ((String?) -> Unit)? = null) = refreshTunnelUrl(null, callback)
+
+    /** With a [snapshot], tailscaled's PIDs come from it instead of `pidof`. */
+    fun refreshTunnelUrl(snapshot: ProcessSnapshot?, callback: ((String?) -> Unit)? = null) {
+        tailscaleLauncher.getTunnelUrl(snapshot) { url ->
             _tunnelUrl.postValue(url)
             callback?.invoke(url)
         }
@@ -90,6 +96,10 @@ class TailscaleController(
 
     fun needsLogin(callback: (Boolean) -> Unit) {
         tailscaleLauncher.needsLogin(callback)
+    }
+
+    fun needsLogin(snapshot: ProcessSnapshot?, callback: (Boolean) -> Unit) {
+        tailscaleLauncher.needsLogin(snapshot, callback)
     }
 
     fun saveProxySettings(enabled: Boolean, callback: ((Boolean?) -> Unit)? = null) {

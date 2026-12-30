@@ -9,8 +9,8 @@
     <link rel="apple-touch-icon" href="../shared/app-icon-dark.webp">
     <title data-i18n="about.page_title">About — OverDrive</title>
     <link rel="icon" type="image/webp" href="../shared/app-icon-dark.webp">
-    <script src="../shared/theme.js?v=14"></script>
-    <script src="../shared/app-shell.js?v=38"></script>
+    <script src="../shared/theme.js?v=15"></script>
+    <script src="../shared/app-shell.js?v=43"></script>
     <link rel="stylesheet" href="../shared/styles.css?v=39">
     <link rel="stylesheet" href="../shared/revamp.css?v=4">
     <link rel="manifest" href="/manifest.json">
@@ -414,6 +414,10 @@
                         <p class="about-section-sub" data-i18n="about.vehicle_sub">Version information reported by this car.</p>
                         <div class="vehicle-info-card" aria-live="polite">
                             <div class="vehicle-info-row">
+                                <span class="vehicle-info-label" data-i18n="about.vehicle_model">Vehicle model</span>
+                                <span class="vehicle-info-value" data-vehicle-info="vehicleModel">—</span>
+                            </div>
+                            <div class="vehicle-info-row">
                                 <span class="vehicle-info-label" data-i18n="about.vehicle_firmware">Firmware</span>
                                 <span class="vehicle-info-value" data-vehicle-info="firmware">—</span>
                             </div>
@@ -470,13 +474,38 @@
                          Rendered by backup-flow.js into #backupMount. -->
                     <div id="backupMount"></div>
 
+                    <section class="about-section" id="screenshotPrivacySection" hidden>
+                        <h3 class="about-subhead"><label id="screenshotPrivacyTitle" for="screenshotPrivacyToggle" data-i18n="about.screenshot_privacy_title">Screenshot privacy mode</label></h3>
+                        <p class="about-section-sub" id="screenshotPrivacyHint" data-i18n="about.screenshot_privacy_hint">Adds a fuzzy cover over sensitive information in the native and web interfaces. This is a visual aid; always review screenshots before sharing.</p>
+                        <label class="toggle-switch">
+                            <input type="checkbox" id="screenshotPrivacyToggle" disabled aria-labelledby="screenshotPrivacyTitle" aria-describedby="screenshotPrivacyHint screenshotPrivacyStatus">
+                            <span class="toggle-slider"></span>
+                        </label>
+                        <p class="about-section-sub" id="screenshotPrivacyStatus" role="status"></p>
+                    </section>
+
+                    <section class="about-section" id="logLevelSection" hidden>
+                        <h3 class="about-subhead"><label for="logLevelSelect" data-i18n="logs.level_title">Log detail</label></h3>
+                        <p class="about-section-sub" data-i18n="logs.level_hint">How much OverDrive writes to its logs. Some background services use a new setting only after a restart.</p>
+                        <select id="logLevelSelect" class="select-control" disabled aria-describedby="logLevelNote logLevelStatus">
+                            <option value="DEBUG" data-i18n="logs.level_debug">Debug</option>
+                            <option value="INFO" data-i18n="logs.level_info">Info</option>
+                            <option value="WARN" data-i18n="logs.level_warn">Warnings</option>
+                            <option value="ERROR" data-i18n="logs.level_error">Errors</option>
+                        </select>
+                        <p class="about-section-sub" id="logLevelNote"></p>
+                        <p class="about-section-sub" id="logLevelStatus" role="status"></p>
+                    </section>
+
                     <!-- Diagnostics: per-daemon log send. Hidden unless the
                          backend reports log upload is available (braveheart
                          build). Populated by send-logs.js. -->
                     <section class="about-section" id="diagSection" style="display:none">
                         <h3 class="about-subhead" data-i18n="logs.section_title">Diagnostics</h3>
-                        <p class="about-section-sub" data-i18n="logs.section_sub">Send a daemon log to the maintainer — you'll get a short code to share.</p>
+                        <p class="about-section-sub" data-i18n="logs.section_sub">Hit a bug? Send a log here — you'll get a short code, then share it with us on Discord, GitHub Issues or WhatsApp and tell us what went wrong.</p>
                         <p class="about-section-sub" data-i18n="logs.section_hint">Choose the log that best matches the issue. If you're unsure, send Camera first; for remote-access problems, also send the tunnel you use.</p>
+                        <p class="about-section-sub" data-i18n="logs.settings_privacy">Uploads to the support service include a non-restorable snapshot of explicitly allowlisted settings: selected booleans and numbers plus known enum values. Other keys and free-form values are omitted; omitted paths are listed, with unrecognized key names grouped as [other]. Single-log and ZIP downloads contain logs only. The full Backup &amp; Restore file above contains credentials and should not be shared.</p>
+                        <div class="diag-toolbar" id="diagToolbar"></div>
                         <div class="credits-card" id="diagDaemonList"></div>
                     </section>
 
@@ -552,12 +581,13 @@
     <div class="sidebar-overlay" id="sidebarOverlay" onclick="toggleSidebar()"></div>
     <div id="toastContainer" class="toast-container"></div>
 
-    <script src="../shared/auth.js?v=19"></script>
+    <script src="../shared/auth.js?v=20"></script>
     <script src="../shared/pwa-init.js?v=index1"></script>
-    <script src="../shared/core.js?v=33"></script>
+    <script src="../shared/core.js?v=34"></script>
     <script src="../shared/update-flow.js?v=8"></script>
-    <script src="../shared/backup-flow.js?v=6"></script>
-    <script src="../shared/send-logs.js?v=7"></script>
+    <script src="../shared/backup-flow.js?v=8"></script>
+    <script src="../shared/send-logs.js?v=11"></script>
+    <script src="../shared/screenshot-privacy-settings.js?v=2"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');
@@ -565,7 +595,7 @@
         }
 
         const VEHICLE_INFO_KEYS = [
-            'firmware', 'dsp', 'mcu', 'android', 'securityPatch', 'headUnit'
+            'vehicleModel', 'firmware', 'dsp', 'mcu', 'android', 'securityPatch', 'headUnit'
         ];
         let vehicleInfoData = null;
         let vehicleInfoFailed = false;

@@ -4,6 +4,7 @@ import android.content.Context;
 
 import com.overdrive.app.daemon.CameraDaemon;
 import com.overdrive.app.updater.AppUpdater;
+import com.overdrive.app.updater.UpdateHold;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -423,6 +424,12 @@ public class UpdateApiHandler {
             return;
         }
 
+        // A hidden Service Mode visit holds every update: the owner ends the visit first.
+        if (UpdateHold.isHeld()) {
+            HttpResponse.sendJsonError(out, Messages.get("service_mode.update_held"));
+            return;
+        }
+
         // Shared gate (AppUpdater) — covers web + app-IPC + Telegram-IPC. We
         // acquire AFTER the public-mode + confirm checks but BEFORE the
         // pre-install check/network so a concurrent trigger is rejected early.
@@ -674,7 +681,7 @@ public class UpdateApiHandler {
 
     // ================== Helpers ==================
 
-    private static void writeProgress(String phase, int percent, String message, String error) {
+    static void writeProgress(String phase, int percent, String message, String error) {
         JSONObject r = new JSONObject();
         try {
             r.put("phase", phase);
@@ -688,6 +695,8 @@ public class UpdateApiHandler {
         } catch (Exception e) {
             CameraDaemon.log("UpdateApi: progress write failed: " + e.getMessage());
         }
+        // updnotice: the launcher's update sheet hears it too, pushed over the rails' widgets extension
+        com.overdrive.app.updater.UpdateNotice.progress(phase, percent, message, error);
     }
 
     /**

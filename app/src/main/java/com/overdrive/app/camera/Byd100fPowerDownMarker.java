@@ -26,9 +26,19 @@ final class Byd100fPowerDownMarker {
     static final int RESTORE_HOLD = 2;
 
     private final File file;
+    private final String header;
 
     Byd100fPowerDownMarker(File file) {
+        this(file, HEADER);
+    }
+
+    /**
+     * Same record format under another header, for another boot-scoped value (#1911: the parked
+     * Sentry window keeps the ACC-off edge, see {@link Byd100fParkedWindow}).
+     */
+    Byd100fPowerDownMarker(File file, String header) {
         this.file = file;
+        this.header = header;
     }
 
     /**
@@ -59,14 +69,30 @@ final class Byd100fPowerDownMarker {
 
     /** The stored boot id, or null when there is no valid record. */
     String readBootId() {
+        String[] lines = readLines();
+        return lines == null ? null : lines[1];
+    }
+
+    /** The value stored with the boot id ({@link #write}'s second argument), or -1 when none. */
+    long readValue() {
+        String[] lines = readLines();
+        if (lines == null) return -1L;
+        try {
+            return Long.parseLong(lines[2].trim());
+        } catch (NumberFormatException e) {
+            return -1L;
+        }
+    }
+
+    private String[] readLines() {
         try {
             if (!file.isFile() || file.length() <= 0L || file.length() > MAX_BYTES) return null;
             String text = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
             String[] lines = text.split("\n", -1);
-            if (lines.length < 3 || !HEADER.equals(lines[0]) || !validBootId(lines[1])) {
+            if (lines.length < 3 || !header.equals(lines[0]) || !validBootId(lines[1])) {
                 return null;
             }
-            return lines[1];
+            return lines;
         } catch (Throwable t) {
             return null;
         }
@@ -80,7 +106,7 @@ final class Byd100fPowerDownMarker {
             File parent = file.getAbsoluteFile().getParentFile();
             if (parent == null || (!parent.isDirectory() && !parent.mkdirs())) return false;
             tmp = File.createTempFile(file.getName() + ".", ".tmp", parent);
-            byte[] data = (HEADER + "\n" + bootId + "\n" + wallMs + "\n")
+            byte[] data = (header + "\n" + bootId + "\n" + wallMs + "\n")
                     .getBytes(StandardCharsets.UTF_8);
             try (FileOutputStream out = new FileOutputStream(tmp)) {
                 out.write(data);

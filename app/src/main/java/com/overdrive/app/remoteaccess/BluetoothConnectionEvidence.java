@@ -13,16 +13,18 @@ public final class BluetoothConnectionEvidence {
     public final boolean connectionReadKnown, radioReadKnown, radioOn;
     public final long observedAtElapsedMs;
     public final String modeGeneration;
+    final long bleRetreatAtMs;
 
     private BluetoothConnectionEvidence(State state, boolean connectionReadKnown,
             boolean radioReadKnown, boolean radioOn, long observedAtElapsedMs,
-            String modeGeneration) {
+            String modeGeneration, long bleRetreatAtMs) {
         this.state = state;
         this.connectionReadKnown = connectionReadKnown;
         this.radioReadKnown = radioReadKnown;
         this.radioOn = radioOn;
         this.observedAtElapsedMs = observedAtElapsedMs;
         this.modeGeneration = modeGeneration;
+        this.bleRetreatAtMs = bleRetreatAtMs;
     }
 
     /** Old producers without any proof fields remain on the legacy RSSI path. */
@@ -59,8 +61,10 @@ public final class BluetoothConnectionEvidence {
             throw new IllegalArgumentException("Invalid native connection mode generation");
         if (connectionKnown && (generation.isEmpty() || ((Number) rawTime).longValue() < 0))
             throw new IllegalArgumentException("A known connection requires its native scope");
+        Object retreat = sample.opt("bleRetreatAtElapsedMs");
+        long at = retreat instanceof Long || retreat instanceof Integer ? ((Number) retreat).longValue() : -1;
         return new BluetoothConnectionEvidence(state, connectionKnown, radioKnown, radioOn,
-                ((Number) rawTime).longValue(), generation);
+                ((Number) rawTime).longValue(), generation, at);
     }
 
     public boolean healthyAt(long now, long staleMs) {

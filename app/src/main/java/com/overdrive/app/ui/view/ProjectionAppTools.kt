@@ -1,5 +1,6 @@
 package com.overdrive.app.ui.view
 
+import android.content.ActivityNotFoundException
 import android.text.InputType
 import android.view.View
 import android.view.ViewGroup
@@ -18,6 +19,7 @@ import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import com.overdrive.app.R
+import com.overdrive.app.navmap.cluster.MapNotificationAccess
 import com.overdrive.app.ui.ClusterTextInputActivity
 import com.overdrive.app.util.DaemonHttpClient
 import kotlinx.coroutines.Dispatchers
@@ -205,7 +207,7 @@ object ProjectionAppTools {
                 return@launch
             }
             val values = booleanArrayOf(status.optBoolean("enabled", false),
-                status.optBoolean("di5StripEnabled", false))
+                status.optBoolean("di5StripEnabled", false), status.optBoolean("di5HudEnabled", false))
             val body = ProjectionToolsUi.body(ctx)
             fun setting(index: Int, title: Int, description: Int, supported: Boolean, mode: Int) {
                 val card = ProjectionToolsUi.card(ctx)
@@ -229,11 +231,14 @@ object ProjectionAppTools {
                 status.optBoolean("windshieldHudSupported", false), R.string.projection_tools_di3_only)
             setting(1, R.string.projection_tools_di5_title, R.string.projection_tools_di5_description,
                 status.optBoolean("di5StripExperimental", false), R.string.projection_tools_di5_only)
+            setting(2, R.string.projection_tools_di5_hud_title, R.string.projection_tools_di5_hud_description,
+                status.optBoolean("di5HudSupported", false), R.string.projection_tools_di5_only)
             val setup = ProjectionToolsUi.card(ctx).apply {
                 addView(ProjectionToolsUi.text(ctx, ctx.getString(R.string.projection_tools_setup), true))
                 ProjectionToolsUi.addSection(this, ProjectionToolsUi.text(ctx,
                     ctx.getString(if (!status.optBoolean("windshieldHudSupported", false) &&
-                    status.optBoolean("di5StripExperimental", false)) {
+                    (status.optBoolean("di5StripExperimental", false) ||
+                    status.optBoolean("di5HudSupported", false))) {
                     R.string.projection_guidance_setup_di5
                 } else R.string.projection_guidance_setup)), 8)
             }
@@ -247,11 +252,7 @@ object ProjectionAppTools {
             ProjectionToolsUi.addSection(body, ProjectionToolsUi.button(ctx,
                 R.string.projection_guidance_notifications).apply {
                 setOnClickListener {
-                    if (currentView(fragment, owner)) {
-                        dialog.dismiss()
-                        fragment.startActivity(android.content.Intent(
-                            android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-                    }
+                    if (currentView(fragment, owner)) notificationAccess(fragment, owner, dialog)
                 }
             })
             dialog.setOnShowListener {
@@ -261,7 +262,8 @@ object ProjectionAppTools {
                     owner.lifecycleScope.launch {
                         val result = withContext(Dispatchers.IO) {
                             request("/api/cluster/guidance/settings", JSONObject()
-                                .put("enabled", values[0]).put("di5StripEnabled", values[1]))
+                                .put("enabled", values[0]).put("di5StripEnabled", values[1])
+                                .put("di5HudEnabled", values[2]))
                         }
                         if (!currentView(fragment, owner) || !dialog.isShowing) return@launch
                         if (result?.optBoolean("success", false) == true) {
@@ -270,6 +272,59 @@ object ProjectionAppTools {
                         } else {
                             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).isEnabled = true
                             Toast.makeText(ctx, R.string.projection_tools_save_failed, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+            }
+            showOwned(fragment, owner, dialog)
+        }
+    }
+
+    /** Opens Android's notification-access screen where the car has one; otherwise offers to switch it via core. */
+    private fun notificationAccess(fragment: Fragment, owner: LifecycleOwner, dialog: android.app.Dialog) {
+        try {
+            fragment.startActivity(android.content.Intent(
+                android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            dialog.dismiss()
+        } catch (_: ActivityNotFoundException) {
+            askNotificationAccess(fragment, owner)
+        } catch (_: SecurityException) {
+            askNotificationAccess(fragment, owner)
+        }
+    }
+
+    /** No notification-access screen on this car: the owner decides, and the daemon switches the access. */
+    private fun askNotificationAccess(fragment: Fragment, owner: LifecycleOwner) {
+        val ctx = fragment.requireContext()
+        owner.lifecycleScope.launch {
+            val allowed = withContext(Dispatchers.IO) { MapNotificationAccess.isAllowed(ctx) }
+            if (!currentView(fragment, owner)) return@launch
+            val dialog = MaterialAlertDialogBuilder(ctx)
+                .setTitle(R.string.projection_guidance_notifications)
+                .setMessage(if (allowed) R.string.projection_notification_access_on
+                    else R.string.projection_notification_access_off)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(if (allowed) R.string.projection_notification_access_turn_off
+                    else R.string.projection_notification_access_allow, null)
+                .create()
+            dialog.setOnShowListener {
+                dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                    if (!currentView(fragment, owner)) return@setOnClickListener
+                    dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).isEnabled = false
+                    owner.lifecycleScope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            request(MapNotificationAccess.PATH, JSONObject().put("allowed", !allowed),
+                                readTimeoutMs = 12_000)
+                        }
+                        if (!currentView(fragment, owner) || !dialog.isShowing) return@launch
+                        if (result?.optBoolean("success") == true) {
+                            dialog.dismiss()
+                            Toast.makeText(ctx, if (allowed) R.string.projection_notification_access_stopped
+                                else R.string.projection_notification_access_allowed, Toast.LENGTH_LONG).show()
+                        } else {
+                            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).isEnabled = true
+                            Toast.makeText(ctx, R.string.projection_notification_access_failed,
+                                Toast.LENGTH_LONG).show()
                         }
                     }
                 }
@@ -301,9 +356,9 @@ object ProjectionAppTools {
         }
     }
 
-    private fun request(path: String, payload: JSONObject? = null): JSONObject? {
+    private fun request(path: String, payload: JSONObject? = null, readTimeoutMs: Int = 5_000): JSONObject? {
         val connection = try {
-            DaemonHttpClient.open(path, if (payload == null) "GET" else "POST", 2_000, 5_000)
+            DaemonHttpClient.open(path, if (payload == null) "GET" else "POST", 2_000, readTimeoutMs)
         } catch (_: Exception) { return null }
         return try {
             if (payload != null) {

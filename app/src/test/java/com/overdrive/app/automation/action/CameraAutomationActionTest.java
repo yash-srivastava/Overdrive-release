@@ -48,6 +48,15 @@ public class CameraAutomationActionTest {
     }
 
     @Test
+    public void di5KeepAliveActionSwitchesTheParkedSetting() throws Exception {
+        JSONObject action = actionSchema(new Actions(), "di5ParkedKeepAlive");
+
+        assertOptionIds(variable(action, "state"), "false", "true");
+        assertEquals(AutomationCategories.SURVEILLANCE,
+                AutomationCategories.forId("di5ParkedKeepAlive"));
+    }
+
+    @Test
     public void legacyCameraActionStillAcceptsSavedBlindSpotComposite() throws Exception {
         Action legacy = new Actions().getAction("showCameraView");
         assertNotNull("the legacy action id must remain available", legacy);

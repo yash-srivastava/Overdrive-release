@@ -270,6 +270,8 @@ class DaemonKeepaliveService : Service() {
                         )
                     Log.i(TAG, "DiLink 5 AVM stop dispatched in parked app process")
                 } else {
+                    // The park can end after switch-off (an automation): nothing here may keep the head unit awake.
+                    releaseForPark(applicationContext)
                     stopSelfResult(startId)
                 }
                 return START_NOT_STICKY
@@ -1071,6 +1073,14 @@ class DaemonKeepaliveService : Service() {
      * on ACC-on (BootReceiver) clears the marker and restarts the whole stack.
      */
     private fun parkStanddown(appCtx: Context) {
+        releaseForPark(appCtx)
+        try { stopSelf() } catch (t: Throwable) {
+            Log.w(TAG, "parkStanddown: stopSelf failed: ${t.message}")
+        }
+    }
+
+    /** Steps 1 to 3 of [parkStanddown]. */
+    private fun releaseForPark(appCtx: Context) {
         // Record the park in-process so startOnBoot can recognise the park-END later
         // (marker gone after having been present) and rebuild the stack even though
         // its process-lifetime guard is still set from the pre-park session.
@@ -1097,9 +1107,6 @@ class DaemonKeepaliveService : Service() {
             Log.w(TAG, "parkStanddown: LocationSidecarService stop failed: ${t.message}")
         }
         releaseWakeLock()
-        try { stopSelf() } catch (t: Throwable) {
-            Log.w(TAG, "parkStanddown: stopSelf failed: ${t.message}")
-        }
     }
 
     /**

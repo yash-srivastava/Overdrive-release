@@ -29,6 +29,21 @@ public class VehicleActuatorBridgeShellStartContractTest {
             "app/src/main/java/com/overdrive/app/byd/VehicleActuatorBridge.java";
 
     @Test
+    public void accFreshnessIsRenewedBeforeTheDeadlineIsCapped() throws Exception {
+        String source = readRepositoryFile(BRIDGE);
+        int renew = source.indexOf(
+                "if (withAccLease) com.overdrive.app.monitor.AccMonitor.renewDiLink5StateForCommand();");
+        int dynamics = source.indexOf("intent.putExtra(DILINK5_GEAR, collector.readGearNow());");
+        int lock = source.indexOf(
+                "synchronized (com.overdrive.app.monitor.AccMonitor.class) {", renew);
+        int cap = source.indexOf("bridgeDeadline = capDeadlineToAccFreshness(", renew);
+        assertTrue(renew > 0);
+        assertTrue(dynamics > renew);
+        assertTrue(lock > dynamics);
+        assertTrue(cap > lock);
+    }
+
+    @Test
     public void shellIdentityFallbackIsGatedAttributedAndFailSoft()
             throws Exception {
         String source = readRepositoryFile(BRIDGE);

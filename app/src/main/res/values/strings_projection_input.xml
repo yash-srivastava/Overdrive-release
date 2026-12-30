@@ -4,5 +4,5 @@
     <string name="projection_cluster_home">Home</string>
     <string name="projection_cluster_volume_down">Volume −</string>
     <string name="projection_cluster_volume_up">Volume +</string>
-    <string name="projection_cluster_control_unavailable">Cluster control unavailable. Check the active cast and restart the daemon after updating.</string>
+    <string name="projection_cluster_control_unavailable">Cluster control unavailable. Check the active cast and restart the camera service after updating.</string>
 </resources>

@@ -2,8 +2,10 @@ package com.overdrive.app.rails.host;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import com.overdrive.rails.RailsContract;
 import com.overdrive.rails.RailsSigners;
 
 import org.junit.Test;
@@ -58,6 +60,39 @@ public class OfficialLauncherTest {
         assertFalse(RailsSigners.only(of(OFFICIAL, OFFICIAL), OFFICIAL));
         assertFalse(RailsSigners.only(new String[] {null}, OFFICIAL));
         assertFalse(RailsSigners.only(of(OTHER_CERT), OFFICIAL));
+    }
+
+    /**
+     * lv2-contribaudit: a broadcast to the launcher asks its receiver for the rails' permission, except from a build
+     * that carries no launcher to the official launcher (which can't hold it there), and to nothing else.
+     */
+    @Test
+    public void broadcastsToTheLauncherAskForThePermissionUnlessOfficialFromABuildWithoutOne() {
+        String p = RailsContract.PERMISSION;
+        // the official build carries the launcher: always the permission, the official launcher's included
+        assertEquals(p, OfficialLauncher.receiverPermission(true, of(OFFICIAL)));
+        assertEquals(p, OfficialLauncher.receiverPermission(true, of(OTHER_CERT)));
+        assertEquals(p, OfficialLauncher.receiverPermission(true, null));
+        // a contributor's build: none for the official launcher alone
+        assertNull(OfficialLauncher.receiverPermission(false, of(OFFICIAL)));
+        assertNull("hex case doesn't matter", OfficialLauncher.receiverPermission(false, of(OFFICIAL.toUpperCase())));
+        for (String cert : of(OTHER_CERT, DEBUG_CERT, "", "c4469339")) {
+            assertEquals(cert, p, OfficialLauncher.receiverPermission(false, of(cert)));
+        }
+        assertEquals("a second signer", p, OfficialLauncher.receiverPermission(false, of(OFFICIAL, DEBUG_CERT)));
+        assertEquals("not installed or unreadable", p, OfficialLauncher.receiverPermission(false, null));
+        assertEquals("none", p, OfficialLauncher.receiverPermission(false, of()));
+        // without a package manager to ask: the permission
+        assertEquals(p, OfficialLauncher.launcherReceiverPermission(null, false));
+        assertEquals(p, OfficialLauncher.launcherReceiverPermission(null, true));
+    }
+
+    /** lv2-contribaudit: no PendingIntent, no creator: nobody sent it. */
+    @Test
+    public void noPendingIntentIsNobodys() {
+        assertEquals(-1, OfficialLauncher.creatorOf(null));
+        assertFalse(OfficialLauncher.sentBy(null, null));
+        assertFalse(OfficialLauncher.isCaller(null, 10_123));
     }
 
     @Test

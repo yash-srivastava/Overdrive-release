@@ -248,15 +248,15 @@ internal class HudShell(private val shadows: Array<HudShadow>, private val extra
     private var bU = 0f
     private var bPW = 0f
     private var bPH = 0f
-    private var bNight = false
+    private var bTheme: GlassTheme? = null
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
 
     fun invalidate() { dirty = true }
 
     /** Places the glass ([wDp]×[hDp]) and re-bakes if anything it shows changed. */
     fun update(viewW: Int, viewH: Int, wDp: Float, hDp: Float, u: Float, t: GlassTheme) {
-        if (!dirty && back != null && viewW == bW && viewH == bH && u == bU && wDp == bPW && hDp == bPH && t.night == bNight) return
-        dirty = false; bW = viewW; bH = viewH; bU = u; bPW = wDp; bPH = hDp; bNight = t.night
+        if (!dirty && back != null && viewW == bW && viewH == bH && u == bU && wDp == bPW && hDp == bPH && t === bTheme) return
+        dirty = false; bW = viewW; bH = viewH; bU = u; bPW = wDp; bPH = hDp; bTheme = t
         place(wDp, hDp, u)
         if (viewW <= 0 || viewH <= 0) return
         val rt = radiusTop * u; val rb = radiusBottom * u

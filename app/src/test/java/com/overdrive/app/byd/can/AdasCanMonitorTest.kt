@@ -87,6 +87,31 @@ class AdasCanMonitorTest {
     )
 
     @Test
+    fun aTimedDemandEndsByItselfAndEachCallExtendsIt() {
+        monitor.open(null)
+        monitor.setAccOn(true)
+        val before = markers.toSet()
+        monitor.demandFor("poller", setOf(AdasCanGroup.ACC), 10_000)
+        tickAt(9_000)
+        monitor.demandFor("poller", setOf(AdasCanGroup.ACC), 10_000)
+        tickAt(18_999)
+        assertTrue(CanKey(0x32d, 0) in markers)
+        tickAt(19_000)
+        assertEquals(before, markers.toSet())
+        // One that ran out while the ignition was off does not come back with it.
+        monitor.demandFor("poller", setOf(AdasCanGroup.ACC), 10_000)
+        monitor.setAccOn(false)
+        now = 40_000
+        monitor.setAccOn(true)
+        assertEquals(before, markers.toSet())
+        // Another reader's demand is left alone.
+        monitor.demand("cluster", setOf(AdasCanGroup.ACC))
+        monitor.demandFor("poller", setOf(AdasCanGroup.ACC), 1_000)
+        tickAt(50_000)
+        assertTrue(CanKey(0x32d, 0) in markers)
+    }
+
+    @Test
     fun ticksRunOnlyWhileTheReportsAreOn() {
         monitor.open(null)
         assertNull(ticks)

@@ -312,7 +312,8 @@ public class EventTimelineCollector {
      * against a successor event that has already restarted collection: the
      * stale stop can neither flip the successor's {@code collecting} gate
      * nor consume its just-reset span state. {@code expectedGen < 0} skips
-     * the check (legacy behavior).
+     * the check (legacy behavior). {@code severityFloor} (nullable) is the severity a parked
+     * impact guarantees for the clip; it raises {@code stats.peakSeverity} and never lowers it.
      */
     public synchronized void stopAndWrite(File mp4File,
                                           java.util.List<Actor> actors,
@@ -320,7 +321,8 @@ public class EventTimelineCollector {
                                           com.overdrive.app.geo.GeoSnapshot startGeo,
                                           com.overdrive.app.geo.GeoSnapshot peakGeo,
                                           com.overdrive.app.geo.GeoSnapshot endGeo,
-                                          int expectedGen) {
+                                          int expectedGen,
+                                          Actor.Severity severityFloor) {
         if (expectedGen >= 0 && expectedGen != collectionGen) {
             logger.info("stopAndWrite skipped — stale collection gen "
                     + expectedGen + " (current " + collectionGen + ") for "
@@ -337,7 +339,7 @@ public class EventTimelineCollector {
         commitInflight();
 
         final int count = spanCount;
-        if (count == 0 && (actors == null || actors.isEmpty())) {
+        if (count == 0 && (actors == null || actors.isEmpty()) && severityFloor == null) {
             logger.info("No events collected, skipping sidecar write");
             writeLensOnlySidecar(mp4File);
             return;
@@ -446,7 +448,7 @@ public class EventTimelineCollector {
         writeExecutor.execute(() -> {
             writeJsonSidecar(mp4File, starts, ends, types, confs, counts, cams, count,
                     durationMs, actorsCopy, heroThumb, startG, peakG, endG, parkingSessionId,
-                    deterrents, preRollMs, requestedPreRollMs);
+                    deterrents, preRollMs, requestedPreRollMs, severityFloor);
             // SRT subtitle sidecar — localized prose so VLC / video.js / ExoPlayer
             // can show "Person detected close range" / "Charging started · 4.3 kW"
             // without re-encoding the burned-in English overlay. Wrapped so an
@@ -1068,7 +1070,8 @@ public class EventTimelineCollector {
                                    com.overdrive.app.geo.GeoSnapshot endGeo,
                                    String parkingSessionId,
                                    JSONArray deterrents,
-                                   long preRecordMs, long requestedPreRecordMs) {
+                                   long preRecordMs, long requestedPreRecordMs,
+                                   Actor.Severity severityFloor) {
         final String[] CAMERA_NAMES = {"front", "right", "rear", "left"};
 
         try {
@@ -1308,6 +1311,14 @@ public class EventTimelineCollector {
             stats.put("vehicleCount", vehicleCount);
             stats.put("bikeCount", bikeCount);
             stats.put("animalCount", animalCount);
+            // A parked impact raises the clip's severity above what its actors alone say; the index
+            // filters on this value. The raised value has no actor moment, so no peakSeverityMs.
+            Actor.Severity raised = com.overdrive.app.surveillance.impact.ImpactClipSeverity
+                    .raiseTo(peakSev, severityFloor);
+            if (raised != peakSev) {
+                peakSev = raised;
+                peakSevRel = -1;
+            }
             if (peakSev != null) {
                 stats.put("peakSeverity", peakSev.name());
                 if (peakSevRel >= 0) stats.put("peakSeverityMs", peakSevRel);

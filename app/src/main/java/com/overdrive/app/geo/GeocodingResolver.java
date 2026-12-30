@@ -365,7 +365,9 @@ public final class GeocodingResolver {
             SafeLocationManager mgr = SafeLocationManager.getInstance();
             if (!mgr.isFeatureEnabled()) return null;
             for (SafeLocation z : mgr.getZones()) {
-                if (!z.isEnabled()) continue;
+                // Large zones still suppress surveillance, but must not name
+                // every place across the city after themselves.
+                if (!z.isEnabled() || !z.namesPlaces()) continue;
                 double d = SafeLocationManager.haversine(
                         lat, lng, z.getLatitude(), z.getLongitude());
                 if (d <= z.getRadiusMeters()) {

@@ -71,6 +71,8 @@ public class ProximityGuardController implements ProximityRadarMonitor.TriggerCa
     // honours the highest tier seen, not just the latest. Reset when we
     // return to MONITORING.
     private volatile boolean redEscalatedThisSession = false;
+    // RecordingModeManager's camera-profile reconcile (it owns the camera rate); asked when the monitor starts.
+    private volatile Runnable cameraProfileListener;
     
     public ProximityGuardController(Context context, GpuSurveillancePipeline pipeline) {
         this.pipeline = pipeline;
@@ -198,6 +200,22 @@ public class ProximityGuardController implements ProximityRadarMonitor.TriggerCa
             return Math.max(1, config.getMonitorFps());
         }
         return 0;
+    }
+
+    /** Set by RecordingModeManager: runs its camera-profile reconcile, on a thread of its own (never inline). */
+    public void setCameraProfileListener(Runnable listener) {
+        this.cameraProfileListener = listener;
+    }
+
+    /** Ask the camera-rate authority to re-derive the profile for the new state. */
+    private void requestCameraProfile() {
+        Runnable listener = cameraProfileListener;
+        if (listener == null) return;
+        try {
+            listener.run();
+        } catch (Throwable t) {
+            logger.warn("Camera profile request failed: " + t.getMessage());
+        }
     }
 
     /**
@@ -450,6 +468,8 @@ public class ProximityGuardController implements ProximityRadarMonitor.TriggerCa
                 // filling (so pre-roll is preserved) but at a fraction of the
                 // GPU-encode / drain / disk cost.
                 applyMonitorProfile();
+                // The camera drops to the monitor rate now, not at the next 30 s profile check.
+                requestCameraProfile();
                 break;
             case RECORDING:
                 logger.info("Entered RECORDING state");
@@ -512,7 +532,7 @@ public class ProximityGuardController implements ProximityRadarMonitor.TriggerCa
             // wall-clock cadence: one immediately + a periodic pulse.
             pipeline.requestRecordingSyncFrame();
             startKeyframePulse();
-            logger.info("Monitor profile applied: stride=" + stride + " (camera HAL fps="
+            logger.info("Monitor profile applied: stride=" + stride + " (camera fps="
                     + cameraFps + " -> ring ~" + (cameraFps / stride) + " fps), bitrate="
                     + (config.getMonitorBitrate() / 1_000_000.0) + " Mbps, keyframe pulse on");
         } catch (Exception e) {

@@ -8,8 +8,9 @@ import com.overdrive.app.logging.DaemonLogger;
 import java.util.function.BooleanSupplier;
 
 /**
- * Backs up the legacy local unlock with the bodywork four-door write. Off with the whole local rail
- * ({@code vehicle.localRemoteKeyDisabled}) or alone ({@code vehicle.fourDoorUnlockDisabled}).
+ * Backs up the legacy local unlock with the bodywork four-door write, and sends it first in a situation
+ * where it has unlocked this car before ({@link UnlockMethodMemory}). Off with the
+ * whole local rail ({@code vehicle.localRemoteKeyDisabled}) or alone ({@code vehicle.fourDoorUnlockDisabled}).
  */
 public final class FourDoorUnlock {
     private static final DaemonLogger logger = DaemonLogger.getInstance("FourDoorUnlock");
@@ -45,6 +46,7 @@ public final class FourDoorUnlock {
 
     private static final class Port implements FourDoorUnlockPolicy.Port {
         private final BydDataCollector collector;
+        private String situation;
 
         Port(BydDataCollector collector) {
             this.collector = collector;
@@ -83,5 +85,21 @@ public final class FourDoorUnlock {
         public void log(String message) { logger.info(message); }
 
         public void warn(String message) { logger.warn(message); }
+
+        public boolean leadsUnlock() {
+            return UnlockMethodMemory.shared().leads(situation(), UnlockMethodMemory.Method.FOUR_DOOR);
+        }
+
+        public void worked() { UnlockMethodMemory.shared().worked(situation(), UnlockMethodMemory.Method.FOUR_DOOR); }
+
+        public boolean missed() {
+            return UnlockMethodMemory.shared().missed(situation(), UnlockMethodMemory.Method.FOUR_DOOR);
+        }
+
+        /** Read once per unlock, so what it teaches is stored under the situation it started in. */
+        private String situation() {
+            if (situation == null) situation = UnlockMethodMemory.situation(collector);
+            return situation;
+        }
     }
 }

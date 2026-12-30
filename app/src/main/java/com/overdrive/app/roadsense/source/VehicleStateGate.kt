@@ -63,6 +63,14 @@ object VehicleStateGate {
         gearMode == GEAR_D || gearMode == GEAR_M || gearMode == GEAR_S
 
     /**
+     * Whether an IMU sidecar request waits while OverDrive steps back ([held]: BYD's camera view up, the ACC-on
+     * start-up; see [com.overdrive.app.priority.ReversePriority]). Nothing that adds work starts then: neither the
+     * 100 Hz stream ([fast]) nor the service's first start; FAST to SLOW goes through, it unregisters the sensors. The
+     * regime itself (the overlay, approach warnings) is not held. Pure.
+     */
+    fun sidecarWaits(fast: Boolean, runningFast: Boolean, held: Boolean): Boolean = held && (fast || !runningFast)
+
+    /**
      * Describes what the controller should do when moving [from] → [to], so the
      * controller doesn't re-derive start/stop intent. Returned by [transition].
      */

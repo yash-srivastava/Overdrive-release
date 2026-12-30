@@ -58,7 +58,7 @@ final class Notifier {
         SafeKeepConfig.Destination d = c.destination(destId);
         String name = d == null ? destId : d.name;
         send(text("notifications.safekeep_quota", "SafeKeep: " + name + " is " + pct + "% full. Oldest backups "
-                + "are pruned per your retention settings.", name, String.valueOf(pct)), "CRITICAL");
+                + "are deleted according to your retention settings.", name, String.valueOf(pct)), "CRITICAL");
     }
 
     void mobileCap() {
@@ -66,6 +66,13 @@ final class Notifier {
         if (c == null || !c.notify.mobileCap) return;
         String period = Budgets.periodKey(c.limits.mobileResetDay, System.currentTimeMillis());
         if (!due("mobilecap:" + period, 31L * 24 * 3600_000L)) return;
+        if (engine.mobileHeldAfterLoss()) {
+            String reset = Budgets.nextReset(c.limits.mobileResetDay, System.currentTimeMillis());
+            send(text("notifications.safekeep_mobile_after_repair", "SafeKeep: its upload record was repaired,"
+                    + " so mobile-data uploads wait until " + reset + ". Uploads continue on Wi-Fi.", reset),
+                    "CONNECTIVITY");
+            return;
+        }
         send(text("notifications.safekeep_mobile_cap", "SafeKeep: this month's mobile-data allowance ("
                 + c.limits.mobileCapMb + " MB) is used up. Uploads continue on Wi-Fi.",
                 String.valueOf(c.limits.mobileCapMb)), "CONNECTIVITY");

@@ -76,6 +76,10 @@ BYD.map = {
         // our own panTo()/setView() calls.
         this._addFollowControl();
         this.map.on('dragstart', () => this.pauseFollow());
+        // Phones pan with two fingers (theme.js scrollSafeTouch), which never fires dragstart.
+        this.map.getContainer().addEventListener('touchstart', (e) => {
+            if (e.touches.length > 1 && !this.map.dragging.enabled()) this.pauseFollow();
+        }, { passive: true });
         
         // Create car marker with custom icon
         this.carMarker = L.marker([0, 0], {
@@ -185,10 +189,10 @@ BYD.map = {
                 const ago = this.formatTimeAgo(gpsData.lastUpdate);
                 if (gpsData.isCached) {
                     // Location is from cache (ACC likely off, no recent GPS)
-                    this._setFreshness(lastUpdateEl, this._t('map.gps_cached', { ago: ago }, ago + ' (cached)'), 'is-stale');
+                    this._setFreshness(lastUpdateEl, this._t('map.gps_cached', { ago: ago }, ago + ' (last known)'), 'is-stale');
                 } else if (gpsData.isStale) {
                     // Location is stale but not too old
-                    this._setFreshness(lastUpdateEl, this._t('map.gps_stale', { ago: ago }, ago + ' (stale)'), 'is-stale');
+                    this._setFreshness(lastUpdateEl, this._t('map.gps_stale', { ago: ago }, ago + ' (delayed)'), 'is-stale');
                 } else {
                     this._setFreshness(lastUpdateEl, ago, 'is-live');
                 }

@@ -153,6 +153,14 @@ public class ParkingControllerLifecycleTest {
 
     @Before
     public void setUp() throws Exception {
+        // The assertions below expect the English notification copy. The daemon
+        // resolves its locale from the OS when nothing is persisted, so on a host
+        // whose language is not English (and without catalogs in the JVM) the
+        // *_one/_counts key guards read false and the fallback plural template
+        // leaks into the body ("1 vehicles came or went"). Pin the default locale
+        // so the test asserts the same strings on every machine.
+        defaultLocale = java.util.Locale.getDefault();
+        java.util.Locale.setDefault(java.util.Locale.ENGLISH);
         tmp = Files.createTempDirectory("parking-test").toFile();
         source = new FakeSource();
         env = new FakeEnv(tmp);
@@ -164,12 +172,15 @@ public class ParkingControllerLifecycleTest {
         controller.accOnSettleMs = 20L;
     }
 
+    private java.util.Locale defaultLocale;
+
     @After
     public void tearDown() {
         controller.detach();
         ParkingHooks.setListener(null);
         DetectionBaseline.setGlobalListener(null);
         ParkingController.deleteAssets(tmp);
+        if (defaultLocale != null) java.util.Locale.setDefault(defaultLocale);
     }
 
     private static boolean hasThread(String name) {
@@ -286,7 +297,7 @@ public class ParkingControllerLifecycleTest {
         assertEquals("parking:" + s.sessionId, started.tag);
         assertEquals("/parking.html#/session/" + s.sessionId, started.clickUrl);
         assertTrue(started.body.contains("Mid Valley"));
-        assertTrue(started.body.contains("GPS fresh"));
+        assertTrue(started.body.contains("Location was current when parked"));
         assertFalse("armed sentry adds no warning", started.body.contains("Sentry not armed"));
         // Push banner + Telegram photo + maps button ride the data blob.
         assertTrue(started.data.getString("snapshot").startsWith("/parking/asset/" + s.sessionId + "/arrived_front.jpg?t="));
@@ -589,8 +600,9 @@ public class ParkingControllerLifecycleTest {
         assertNull(controller.currentSession());
         ParkingHooks.onAccOff(1);          // the daemon's boot edge: ACC is OFF, same park
         await(() -> sid.equals(ParkingHooks.currentSessionId()), 3000);
+        // The row is saved right after the session is adopted.
+        await(() -> controller.store().getSession(sid).transitionGeneration == 1L, 3000);
         assertEquals(1, controller.store().countSessions());
-        assertEquals(1L, controller.store().getSession(sid).transitionGeneration);
     }
 
     @Test
@@ -688,8 +700,8 @@ public class ParkingControllerLifecycleTest {
         env.now += 90_000;
         controller.arrivedAttempt(s.sessionId, 1);
         String body = env.published.get(0).body;
-        assertFalse(body, body.contains("GPS fresh"));
-        assertTrue(body, body.contains("GPS stale"));
+        assertFalse(body, body.contains("Location was current when parked"));
+        assertTrue(body, body.contains("Location may be old"));
         assertTrue("map button still offered on the honest label",
                 env.published.get(0).data.getJSONArray("telegramButtons").length() > 0);
     }
@@ -706,7 +718,7 @@ public class ParkingControllerLifecycleTest {
         env.now += 90_000;
         controller.arrivedAttempt(s.sessionId, 1);
         String body = env.published.get(0).body;
-        assertTrue(body, body.contains("GPS fresh (±150 m)"));
+        assertTrue(body, body.contains("Location was current when parked (±150 m)"));
     }
 
     // ==================== ADDRESS LOOKUP ====================
@@ -747,14 +759,14 @@ public class ParkingControllerLifecycleTest {
         env.now += 90_000;
         controller.arrivedAttempt(s.sessionId, 1);
         assertEquals("no camera: no stills, but Parked goes out at once", 1, env.published.size());
-        assertTrue(env.published.get(0).body, env.published.get(0).body.contains("Sentry not armed (surveillance off)"));
+        assertTrue(env.published.get(0).body, env.published.get(0).body.contains("Sentry not armed (switched off)"));
 
         env.now += 2 * 3_600_000L;
         ParkingHooks.onAccOn(32);
         await(() -> controller.currentSession() == null, 3000);
         String ended = env.published.get(1).body;
         assertTrue(ended, ended.contains("Away 2 h 01 m"));
-        assertTrue(ended, ended.contains("Sentry not armed (surveillance off)"));
+        assertTrue(ended, ended.contains("Sentry not armed (switched off)"));
         assertFalse("nothing was watched, so no 'saw nothing' claim", ended.contains("events"));
         assertFalse(ended.contains("Nothing critical"));
     }
@@ -1019,13 +1031,18 @@ public class ParkingControllerLifecycleTest {
     }
 
     @Test
-    public void orphanAssetDirectoriesAreReclaimedByPrune() throws Exception {
+    public void foldersWithoutRowsAreReclaimedByRetentionNotOnSight() throws Exception {
         startEnabled();
-        File orphan = controller.sessionDir("park_20250101_101010");
-        assertTrue(orphan.mkdirs());
-        Files.write(new File(orphan, "arrived_front.jpg").toPath(), new byte[] {1});
+        // A store file replaced after corruption forgets rows, never folders: a row alone decides nothing.
+        File recent = controller.sessionDir("park_20231113_101010");
+        File old = controller.sessionDir("park_20220101_101010");
+        for (File d : new File[] {recent, old}) {
+            assertTrue(d.mkdirs());
+            Files.write(new File(d, "arrived_front.jpg").toPath(), new byte[] {1});
+        }
         controller.prune();
-        assertFalse("no row → the folder is unreachable garbage", orphan.exists());
+        assertTrue("inside the retention", recent.exists());
+        assertFalse("past the retention", old.exists());
     }
 
     @Test
@@ -1269,8 +1286,11 @@ public class ParkingControllerLifecycleTest {
         env.now += 3_600_000L;
         env.accOn = true;
         controller.handleAccOn(2);                     // sitting in the car, watch armed…
-        restartDaemon();                               // …and the daemon restarts meanwhile
-        await(() -> controller.currentSession() != null, 5000);
+        env.logs.clear();
+        restartDaemon();
+        // Recovery publishes the session before it arms the new watch. Wait for both before
+        // injecting the next gear reading directly from the test thread.
+        await(() -> env.logs.contains("Parking: drive-away watch armed for " + sid), 5000);
         ParkingSession adopted = controller.currentSession();
         assertEquals("the open row is this park, not a leftover", sid, adopted.sessionId);
         assertTrue(controller.store().getSession(sid).isOpen());
@@ -1406,7 +1426,7 @@ public class ParkingControllerLifecycleTest {
         assertTrue("no SoC step → no capacity estimate", Double.isNaN(closed.energyEstKwh));
         String body = env.published.get(env.published.size() - 1).body;
         assertTrue(body, body.contains("1.24 kWh used"));
-        assertFalse("a flat SoC is not reported", body.contains("SoC"));
+        assertFalse("a flat battery level is not reported", body.contains("% battery"));
     }
 
     @Test
@@ -1422,6 +1442,9 @@ public class ParkingControllerLifecycleTest {
         assertNotNull(live);
         assertTrue(live.getBoolean("live"));
         assertFalse(live.getBoolean("measurable"));
+
+        env.soc = 43; env.remainKwh = 32.48;           // the gauge climbed, unplugged
+        assertFalse(controller.liveEnergyJson(s).getBoolean("charged"));
 
         env.soc = 52; env.remainKwh = 39.85;           // charging in the garage
         live = controller.liveEnergyJson(s);

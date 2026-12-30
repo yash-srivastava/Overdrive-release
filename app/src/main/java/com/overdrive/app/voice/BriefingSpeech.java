@@ -3,7 +3,6 @@ package com.overdrive.app.voice;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ResolveInfo;
-import android.media.AudioAttributes;
 import android.media.MediaPlayer;
 import android.os.Bundle;
 import android.os.Handler;
@@ -95,19 +94,11 @@ final class BriefingSpeech {
     }
 
     /** Plays a rendered line and returns its length in ms, or -1. Engine thread. */
-    @SuppressWarnings("deprecation")
     int play(File wav, String channel) {
         stopPlayback();
         MediaPlayer mp = new MediaPlayer();
         try {
-            int stream = Earcons.streamFor(channel);
-            // Attributes then the direct stream type, as VoicePrompts: OEM nav/voice streams need both.
-            mp.setAudioAttributes(new AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .setLegacyStreamType(stream)
-                    .build());
-            mp.setAudioStreamType(stream);
+            ChannelAudio.route(mp, channel);
             mp.setDataSource(wav.getPath());
             mp.prepare();
             int duration = mp.getDuration();

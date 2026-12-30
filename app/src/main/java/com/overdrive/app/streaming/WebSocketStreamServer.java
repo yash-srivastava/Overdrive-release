@@ -1,5 +1,6 @@
 package com.overdrive.app.streaming;
 
+import com.overdrive.app.diagnostics.WorkTrace;
 import org.java_websocket.server.WebSocketServer;
 import org.java_websocket.WebSocket;
 import org.java_websocket.WebSocketImpl;
@@ -560,6 +561,7 @@ public class WebSocketStreamServer extends WebSocketServer
                         if (shutdownRequested || !clients.contains(conn) || !conn.isOpen()) {
                             waitingForIdr.remove(conn);
                         } else {
+                            WorkTrace.state(0, false);
                             logger.warn("WS: legacy viewer waiting for IDR: "
                                     + conn.getRemoteSocketAddress() + " (queued="
                                     + socket.outQueue.size() + ")");
@@ -574,6 +576,7 @@ public class WebSocketStreamServer extends WebSocketServer
                     conn.send(ByteBuffer.wrap(headers));
                     conn.send(payload);
                     waitingForIdr.remove(conn);
+                    WorkTrace.state(0, true);
                     logger.warn("WS: legacy viewer resumed at IDR: "
                             + conn.getRemoteSocketAddress() + " (queued="
                             + socket.outQueue.size() + ")");

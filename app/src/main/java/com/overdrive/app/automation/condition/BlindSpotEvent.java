@@ -363,7 +363,7 @@ public final class BlindSpotEvent {
         // Automations.update forces fire=false while disabled.
         boolean widget = widgetWanted();
         boolean record = com.overdrive.app.proximity.ProximityBlindSpotMonitor.wantsPoll();
-        if (!widget && !record && Automations.isDisabled() && !Automations.editorSeedActive()) { statesStopped(); return; }
+        if (!widget && !record && !Automations.publishWanted()) { statesStopped(); return; }
         // the widget's zones show only while driving: with the car off it alone reads nothing
         if (!Automations.editorSeedActive() && !automationReferenced()
                 && !com.overdrive.app.byd.BydDataCollector.getInstance().isAccOn()) {
@@ -394,7 +394,7 @@ public final class BlindSpotEvent {
         if (widget) stampWidget(packed, "poll");
         if (record) com.overdrive.app.proximity.ProximityBlindSpotMonitor.onPollSample(packed);
         // the widget alone keeps the poll running; the automation states below still need automations on
-        if (Automations.isDisabled() && !Automations.editorSeedActive()) { statesStopped(); return; }
+        if (!Automations.publishWanted()) { statesStopped(); return; }
         boolean baseline = !statesLive;
         // a read after a pause is a baseline: nothing shows the state kept warning across it
         if (baseline) endKeeps();

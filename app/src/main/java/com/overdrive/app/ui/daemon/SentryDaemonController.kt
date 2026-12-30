@@ -45,13 +45,13 @@ class SentryDaemonController(
     }
 
     override fun start(callback: DaemonCallback) {
-        callback.onStatusChanged(DaemonStatus.STARTING, "Starting sentry daemon...")
+        callback.onStatusChanged(DaemonStatus.STARTING, "Starting Sentry daemon...")
         
         adbLauncher.launchSentryDaemon(callback.startCallback(message = { "Sentry daemon running" }))
     }
     
     override fun stop(callback: DaemonCallback) {
-        callback.onStatusChanged(DaemonStatus.STOPPING, "Stopping sentry daemon...")
+        callback.onStatusChanged(DaemonStatus.STOPPING, "Stopping Sentry daemon...")
         
         adbLauncher.executeShellCommand(
             getKillCommand(),

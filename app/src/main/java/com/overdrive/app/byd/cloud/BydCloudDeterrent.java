@@ -2,6 +2,8 @@ package com.overdrive.app.byd.cloud;
 
 import android.os.SystemClock;
 
+import com.overdrive.app.config.ServiceModeFeatureGate;
+import com.overdrive.app.config.ServiceVisit;
 import com.overdrive.app.config.UnifiedConfigManager;
 import com.overdrive.app.logging.DaemonLogger;
 
@@ -129,6 +131,12 @@ public final class BydCloudDeterrent {
 
     /** Shared 60 s floor prevents motion and impact from issuing adjacent cloud commands. */
     private boolean dispatch(String action, boolean impact) {
+        // A Service Mode deterrence pause: the event still records, but no lights or horn. Motion and impact both
+        // come through here.
+        if (ServiceVisit.isHidden() || ServiceModeFeatureGate.isPaused("deterrence")) {
+            logger.debug("Deterrent held by Service Mode");
+            return false;
+        }
         long now = SystemClock.elapsedRealtime();
         long lastCommand = lastCommandTimeMs.get();
         long cooldownMs = Math.max(MIN_COMMAND_GAP_MS, getCooldownMs());
@@ -194,6 +202,11 @@ public final class BydCloudDeterrent {
             }
 
             // Re-check after dispatch and stamp every attempt, including a DI5 power-gate hold.
+            // A Service Mode pause that started after dispatch holds the command too.
+            if (ServiceVisit.isHidden() || ServiceModeFeatureGate.isPaused("deterrence")) {
+                logger.debug("Deterrent held after dispatch by Service Mode");
+                return;
+            }
             long commandAt = SystemClock.elapsedRealtime();
             long previousCommandAt = lastCommandTimeMs.get();
             long sharedGapMs = Math.max(MIN_COMMAND_GAP_MS, getCooldownMs());
@@ -212,10 +225,13 @@ public final class BydCloudDeterrent {
             if (!powerConfirmed) logger.info("Deterrent " + action + " held: DI5 power state unconfirmed");
             if (powerConfirmed) {
                 if ("find_car".equals(action)) hornBudget.record(commandAt);
-                com.overdrive.app.surveillance.EventTimelineCollector.recordDeterrentFired(
-                        com.overdrive.app.surveillance.EventTimelineCollector.DETERRENT_CLOUD, action);
                 CommandResult result = VehicleCommandRouter.getInstance().execute(command);
                 publishActuationWindow(ACTUATION_SETTLE_MS);
+                if (result.outcome == VehicleCommandRouter.Outcome.SUCCESS) {
+                    com.overdrive.app.surveillance.EventTimelineCollector.recordDeterrentFired(
+                            com.overdrive.app.surveillance.EventTimelineCollector.DETERRENT_CLOUD,
+                            action);
+                }
                 logger.info("Deterrent " + action + " result=" + result.outcome
                         + " path=" + result.pathString());
                 return;
@@ -239,7 +255,7 @@ public final class BydCloudDeterrent {
     }
 
     /** {@code any} (default) | {@code person} | {@code person_or_vehicle}. */
-    static boolean triggerAllows(String trigger, boolean sawPerson, boolean sawMovingObject) {
+    public static boolean triggerAllows(String trigger, boolean sawPerson, boolean sawMovingObject) {
         if ("person".equals(trigger)) return sawPerson;
         if ("person_or_vehicle".equals(trigger)) return sawPerson || sawMovingObject;
         return true;
@@ -251,7 +267,7 @@ public final class BydCloudDeterrent {
     }
 
     /** {@code follow} (default) and {@code extended} add no filter; {@code close}/{@code normal} need motion in that zone's rows. */
-    static boolean zoneAllows(String zone, float nearestRow) {
+    public static boolean zoneAllows(String zone, float nearestRow) {
         if (!"close".equals(zone) && !"normal".equals(zone)) return true;
         return !Float.isNaN(nearestRow) && !Float.isInfinite(nearestRow)
                 && nearestRow >= com.overdrive.app.surveillance.MotionPipelineV2.Config

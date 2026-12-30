@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const common = fs.readFileSync(path.resolve(__dirname, '../../../app/src/main/assets/web/shared/safekeep-common.js'), 'utf8');
 const source = fs.readFileSync(path.resolve(__dirname, '../../../app/src/main/assets/web/shared/safekeep.js'), 'utf8');
 
 class Element {
@@ -44,7 +45,7 @@ function fixture(provider = 'gdrive') {
     let nextTimer = 0;
     const start = deferred(), cancel = deferred(), finish = deferred();
     const document = {
-        body, hidden: false, createElement() { const element = new Element(); element.provider = provider; return element; },
+        body, hidden: false, documentElement: { getAttribute() { return null; } }, createElement() { const element = new Element(); element.provider = provider; return element; },
         addEventListener() {}, removeEventListener() {},
         querySelector() { return null; }, querySelectorAll() { return []; },
         getElementById(id) {
@@ -57,7 +58,7 @@ function fixture(provider = 'gdrive') {
     };
     const reply = (value, status = 200) => ({ ok: status < 400, status, text: () => Promise.resolve(JSON.stringify(value)) });
     const context = {
-        document, navigator: {}, location: { hash: '' }, console,
+        document, navigator: {}, location: { hash: '' }, console, addEventListener() {},
         BYD: { core: { toast(message, type) { warnings.push({ message, type }); } } },
         setTimeout(fn) { timers.set(++nextTimer, fn); return nextTimer; },
         clearTimeout(id) { timers.delete(id); },
@@ -77,6 +78,7 @@ function fixture(provider = 'gdrive') {
     };
     context.window = context;
     vm.createContext(context);
+    vm.runInContext(common, context, { filename: 'safekeep-common.js', timeout: 1000 });
     vm.runInContext(source, context, { filename: 'safekeep.js', timeout: 1000 });
     const modal = () => body.children.at(-1).children[0];
     const button = (index) => modal().querySelector('.soh-modal-actions').children[index];

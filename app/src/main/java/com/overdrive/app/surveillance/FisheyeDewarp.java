@@ -39,7 +39,7 @@ import com.overdrive.app.ai.Detection;
  * camera hardware, so it inherits the same constant. DEVICE-UNVERIFIED for
  * the right cam specifically; re-run the sweep in dev/ if in doubt.
  *
- * <p><b>Scope:</b> ONLY full-tile 320×240 mosaic crops. Foveated 640×640
+ * <p><b>Scope:</b> ONLY full-tile 320×240 mosaic crops. Foveated 640×480
  * crops are re-centered sub-windows of the panorama — their crop center is
  * not the lens axis, so a tile-centered radial model would be geometrically
  * wrong there. The engine's close-subject wide-crop gate already forces the

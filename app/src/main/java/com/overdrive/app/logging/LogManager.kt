@@ -55,7 +55,8 @@ class LogManager private constructor(@Volatile private var config: LogConfig) {
         val timestamp = timestampFormat.get()!!.format(Date())
         val logLine = "[$timestamp] [${level.name}] [$tag] $message"
 
-        if (cfg.enableConsoleLog) {
+        // Outside debug builds only WARN and ERROR reach logcat (the line is in the file log already).
+        if (cfg.enableConsoleLog && (DaemonLogger.CONSOLE_ALL_LEVELS || level.ordinal >= LogLevel.WARN.ordinal)) {
             when (level) {
                 LogLevel.DEBUG -> Log.d(tag, message)
                 LogLevel.INFO -> Log.i(tag, message)

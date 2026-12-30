@@ -51,9 +51,9 @@ public class AcParkedProximityTest {
         String handler = read("app/src/main/java/com/overdrive/app/server/RemoteAccessApiHandler.java");
         assertTrue(handler.contains("AcParkedProximity.allowsUnlock(power)"));
         assertTrue(handler.contains("\"unlock\".equals(action) && AcParkedProximity.allowsUnlock(power)"));
-        int initialCheck = handler.indexOf("!decision.vehicleEligible(live)");
+        int initialCheck = handler.indexOf("!decision.vehicleEligible(live, power)");
         assertTrue(initialCheck >= 0);
-        assertTrue(handler.indexOf("!decision.vehicleEligible(live)", initialCheck + 1) > initialCheck);
+        assertTrue(handler.indexOf("!decision.vehicleEligible(live, recheckedPower)", initialCheck + 1) > initialCheck);
         assertTrue(handler.contains("power != 0 && !AcParkedProximity.allowsUnlock(power)"));
         // The lock dispatch keeps the strict power gate: no lock path may pass
         // through the preconditioning exception.

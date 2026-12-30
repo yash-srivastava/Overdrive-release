@@ -6,6 +6,8 @@ import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import com.overdrive.app.launcher.AdbDaemonLauncher
 import com.overdrive.app.launcher.AdbErrorText
+import com.overdrive.app.launcher.ProcessSnapshot
+import com.overdrive.app.launcher.TunnelLauncher
 import com.overdrive.app.logging.LogManager
 import com.overdrive.app.ui.daemon.*
 import com.overdrive.app.ui.model.DaemonState
@@ -25,7 +27,11 @@ class DaemonsViewModel(app: Application) : AndroidViewModel(app) {
     
     private val controllers: Map<DaemonType, DaemonController>
     
-    private val _daemonStates = MutableLiveData<Map<DaemonType, DaemonState>>()
+    // Active while any started screen (MainActivity's tunnel pill, Dashboard, Daemons...) observes it.
+    private val _daemonStates = object : MutableLiveData<Map<DaemonType, DaemonState>>() {
+        override fun onActive() = setTunnelsShown(true)
+        override fun onInactive() = setTunnelsShown(false)
+    }
     val daemonStates: LiveData<Map<DaemonType, DaemonState>> = _daemonStates
 
     // Authoritative map for read-modify-write. postValue does NOT update
@@ -133,10 +139,37 @@ class DaemonsViewModel(app: Application) : AndroidViewModel(app) {
     // Dedicated looper + retained runnable for the tunnel status poll, so the
     // loop is both OFF the main thread and cancellable in onCleared().
     private var tunnelPollThread: android.os.HandlerThread? = null
-    private var tunnelPollHandler: android.os.Handler? = null
-    private var tunnelPollRunnable: Runnable? = null
-    /** Set in onCleared so an already-executing tick does not re-arm itself. */
-    @Volatile private var tunnelPollStopped = false
+    @Volatile private var tunnelPollHandler: android.os.Handler? = null
+    @Volatile private var tunnelPoll: DaemonsPoll? = null
+
+    private fun setTunnelsShown(shown: Boolean) {
+        tunnelPollHandler?.post { tunnelPoll?.setShown(shown) }
+    }
+
+    // What the always-on poll did besides drawing cards; see TunnelUpkeep.
+    private val upkeepTunnels = object : TunnelUpkeep.Tunnels {
+        override fun cloudflaredBackoffArmed() = TunnelLauncher.autoStartBackoffArmed()
+        override fun cloudflaredConfigured() = com.overdrive.app.config.CloudflaredPaidConfig.isConfigured()
+        override fun cloudflaredRunning(snapshot: ProcessSnapshot?, callback: (Boolean) -> Unit) =
+            isRunning(cloudflaredController, snapshot, callback)
+        override fun refreshCloudflaredUrl() = cloudflaredController.refreshTunnelUrl()
+        override fun zrokRunning(snapshot: ProcessSnapshot?, callback: (Boolean) -> Unit) =
+            isRunning(zrokController, snapshot, callback)
+        override fun refreshZrokUrl() = zrokController.refreshTunnelUrl()
+        override fun tailscaleNeedsLogin(snapshot: ProcessSnapshot?, callback: (Boolean) -> Unit) =
+            tailscaleController.needsLogin(snapshot, callback)
+        override fun tailscaleRunning(snapshot: ProcessSnapshot?, callback: (Boolean) -> Unit) =
+            isRunning(tailscaleController, snapshot, callback)
+        override fun refreshTailscaleUrl(snapshot: ProcessSnapshot?) = tailscaleController.refreshTunnelUrl(snapshot)
+        override fun cards() = POLLED_TUNNELS.mapNotNull { authoritativeStates[it] }
+        override fun runningIn(type: DaemonType, snapshot: ProcessSnapshot) = controllers[type]?.isRunning(snapshot)
+        override fun showStopped(card: DaemonState) {
+            // Only over the card that was judged: a newer launch result is never overwritten.
+            if (authoritativeStates.replace(card.type, card, withIntent(DaemonState.stopped(card.type)))) {
+                _daemonStates.postValue(HashMap(authoritativeStates))
+            }
+        }
+    }
 
     init {
         cloudflaredController = CloudflaredController(app, adbLauncher)
@@ -182,25 +215,38 @@ class DaemonsViewModel(app: Application) : AndroidViewModel(app) {
         // via binder and steals frames from the native head-unit UI, which is
         // the whole-system lag we're chasing.
         //
-        // Behaviour is otherwise IDENTICAL: same 30s cadence, same three probes,
-        // same order, same results. Safe off-main because every status update
+        // Cards refresh only while a screen shows them, from one `ps` per tick; with none, a tick
+        // does the upkeep and turns a dead tunnel's card STOPPED. Safe off-main because every status update
         // goes through LiveData.postValue (thread-safe by contract); the only
         // `.value =` assignment is the init-time seed above, still on main.
         tunnelPollThread = android.os.HandlerThread("DaemonsVM-TunnelPoll").apply { start() }
-        tunnelPollHandler = android.os.Handler(tunnelPollThread!!.looper)
-        val poll = object : Runnable {
-            override fun run() {
-                if (tunnelPollStopped) return
-                // Only refresh tunnel statuses periodically
-                refreshDaemonStatus(DaemonType.CLOUDFLARED_TUNNEL)
-                refreshDaemonStatus(DaemonType.ZROK_TUNNEL)
-                refreshDaemonStatus(DaemonType.TAILSCALE_TUNNEL)
-                refreshDaemonStatus(DaemonType.WIREGUARD_TUNNEL)
-                if (!tunnelPollStopped) tunnelPollHandler?.postDelayed(this, 30000)
+        val pollHandler = android.os.Handler(tunnelPollThread!!.looper)
+        tunnelPollHandler = pollHandler
+        val gated = com.overdrive.app.util.OptSwitch.on(com.overdrive.app.util.OptSwitch.DAEMONS_POLL)
+        LogManager.getInstance().info("Daemons",
+            if (gated) "Tunnel poll: while shown, one ps per tick" else "Tunnel poll: always on (daemons_poll=0)")
+        tunnelPoll = DaemonsPoll(
+            gated = gated,
+            post = { task, delayMs -> pollHandler.postDelayed(task, delayMs) },
+            cancel = { task -> pollHandler.removeCallbacks(task) },
+            now = android.os.SystemClock::elapsedRealtime,
+            onTick = ::pollTunnels
+        ).also { it.start() }
+    }
+
+    private fun pollTunnels(tick: DaemonsPoll.Tick) {
+        if (tick == DaemonsPoll.Tick.ALWAYS_ON) {
+            POLLED_TUNNELS.forEach { refreshDaemonStatus(it) }
+            return
+        }
+        // A failed probe (null) leaves each launcher to run its own command, as before.
+        val askedAt = System.currentTimeMillis()  // DaemonState.lastUpdated's clock
+        adbLauncher.processSnapshot { snapshot ->
+            tunnelPollHandler?.post {
+                if (tick == DaemonsPoll.Tick.SHOWN) POLLED_TUNNELS.forEach { refreshDaemonStatus(it, snapshot = snapshot) }
+                else TunnelUpkeep.run(upkeepTunnels, snapshot, askedAt)
             }
         }
-        tunnelPollRunnable = poll
-        tunnelPollHandler?.postDelayed(poll, 30000)
     }
 
     
@@ -445,7 +491,8 @@ class DaemonsViewModel(app: Application) : AndroidViewModel(app) {
         })
     }
     
-    fun refreshDaemonStatus(type: DaemonType, logResult: Boolean = false) {
+    /** With a [snapshot], process checks read it instead of running their own `ps`/`pidof`. */
+    fun refreshDaemonStatus(type: DaemonType, logResult: Boolean = false, snapshot: ProcessSnapshot? = null) {
         val controller = controllers[type] ?: return
         
         // Special handling for Zrok - check token first
@@ -461,7 +508,7 @@ class DaemonsViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 
                 // Token exists, proceed with normal status check
-                doRefreshDaemonStatus(type, controller, logResult)
+                doRefreshDaemonStatus(type, controller, logResult, snapshot)
             }
             return
         } else if (type == DaemonType.CLOUDFLARED_TUNNEL) {
@@ -473,7 +520,7 @@ class DaemonsViewModel(app: Application) : AndroidViewModel(app) {
                 return
             }
         } else if (type == DaemonType.TAILSCALE_TUNNEL) {
-            tailscaleController.needsLogin { needsLogin ->
+            tailscaleController.needsLogin(snapshot) { needsLogin ->
                 if (needsLogin) {
                     // No token configured - show needs config state
                     updateTailscaleNeedsLogin(appStr(R.string.daemon_config_not_logged_in))
@@ -484,7 +531,7 @@ class DaemonsViewModel(app: Application) : AndroidViewModel(app) {
                 }
 
                 // User logged in, proceed with normal status check
-                doRefreshDaemonStatus(type, controller, logResult)
+                doRefreshDaemonStatus(type, controller, logResult, snapshot)
             }
             return
         } else if (type == DaemonType.WIREGUARD_TUNNEL) {
@@ -496,17 +543,37 @@ class DaemonsViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     return@hasConfig
                 }
-                doRefreshDaemonStatus(type, controller, logResult)
+                doRefreshDaemonStatus(type, controller, logResult, snapshot)
             }
             return
         }
-        
-        doRefreshDaemonStatus(type, controller, logResult)
+
+        doRefreshDaemonStatus(type, controller, logResult, snapshot)
     }
-    
-    private fun doRefreshDaemonStatus(type: DaemonType, controller: DaemonController, logResult: Boolean) {
-        
-        controller.isRunning { isRunning ->
+
+    private fun isRunning(controller: DaemonController, snapshot: ProcessSnapshot?, callback: (Boolean) -> Unit) {
+        val known = snapshot?.let { controller.isRunning(it) }
+        if (known != null) callback(known) else controller.isRunning(callback)
+    }
+
+    private fun processUptime(name: String, snapshot: ProcessSnapshot?, callback: (String?) -> Unit) {
+        if (snapshot != null) callback(adbLauncher.getProcessUptime(snapshot, name))
+        else adbLauncher.getProcessUptime(name, callback)
+    }
+
+    private fun subprocesses(
+        patterns: List<String>, snapshot: ProcessSnapshot?,
+        callback: (List<com.overdrive.app.launcher.DaemonLauncher.ProcessInfo>) -> Unit
+    ) {
+        if (snapshot != null) callback(adbLauncher.getSubprocesses(snapshot, patterns))
+        else adbLauncher.getSubprocesses(patterns, callback)
+    }
+
+    private fun doRefreshDaemonStatus(
+        type: DaemonType, controller: DaemonController, logResult: Boolean, snapshot: ProcessSnapshot? = null
+    ) {
+
+        isRunning(controller, snapshot) { isRunning ->
             if (logResult) {
                 LogManager.getInstance().debug("Daemons", "refreshDaemonStatus: ${type.name} isRunning=$isRunning")
             }
@@ -516,9 +583,9 @@ class DaemonsViewModel(app: Application) : AndroidViewModel(app) {
                 val processName = getProcessName(type)
                 val subprocessPatterns = getSubprocessPatterns(type)
                 
-                adbLauncher.getProcessUptime(processName) { uptime ->
+                processUptime(processName, snapshot) { uptime ->
                     // Get subprocess info
-                    adbLauncher.getSubprocesses(subprocessPatterns) { processes ->
+                    subprocesses(subprocessPatterns, snapshot) { processes ->
                         val subprocesses = processes.map { p ->
                             SubprocessInfo(p.name, p.pid, p.uptime)
                         }
@@ -551,7 +618,7 @@ class DaemonsViewModel(app: Application) : AndroidViewModel(app) {
                             }
                         } else if (type == DaemonType.TAILSCALE_TUNNEL) {
                             // For tailscale, also fetch the tunnel URL and proxy state
-                            tailscaleController.refreshTunnelUrl { url ->
+                            tailscaleController.refreshTunnelUrl(snapshot) { url ->
                                 tailscaleController.isProxyEnabled { proxyOn ->
                                     val base = url ?: appStr(R.string.daemon_status_running)
                                     val statusText = if (proxyOn) {
@@ -771,12 +838,11 @@ class DaemonsViewModel(app: Application) : AndroidViewModel(app) {
         // re-post silently no-oping on one interleaving and targeting a
         // just-quit looper on the other — benign either way, but the flag makes
         // the intent explicit rather than luck-dependent.
-        tunnelPollStopped = true
-        tunnelPollRunnable?.let { tunnelPollHandler?.removeCallbacks(it) }
+        tunnelPoll?.stop()  // sets the stop flag and drops the queued tick
         try { tunnelPollThread?.quitSafely() } catch (e: Exception) {
             // best-effort; a failed quit must not skip the releases below
         }
-        tunnelPollRunnable = null
+        tunnelPoll = null
         tunnelPollHandler = null
         tunnelPollThread = null
         // Release per-controller threads (e.g. ZrokController's dedicated

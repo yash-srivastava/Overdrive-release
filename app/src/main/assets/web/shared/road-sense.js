@@ -106,6 +106,12 @@ BYD.roadSense = {
         bsMinSpeedKmh: 0,
         bsMaxSpeedKmh: 0,
         bsSuppressReverse: false,
+        // The rear view in reverse (UCM `reverseView`): the whole rear camera as a small picture over the
+        // car's own reverse screen. Off by default; only some head units can have it.
+        rearViewSupported: false,
+        rearViewEnabled: false,
+        rearViewSizePct: 25,
+        rearViewCorner: 'tr',
         // On-screen card size (% of panel width) + corner. Persisted as a preset
         // (not absolute px) so it stays correct across portrait/landscape rotation.
         // PER-TARGET: the head-unit set (bsSizePct/bsCorner) and the cluster set
@@ -126,8 +132,8 @@ BYD.roadSense = {
         bsCornerCluster: 'tr',
         bsCornerLeftCluster: 'tr',
         bsCornerRightCluster: 'tr',
-        // Cluster projection layout = OEM size profile (29=8.8", 30=12.3", 31=10.25").
-        // 31 is the confirmed-correct default for this cluster.
+        // Cluster projection layout = OEM size profile (29=8.8", 30=12.3", 31=10.25"). Until one
+        // is saved the daemon goes by the car; loadClusterStatus() puts that one here.
         bsClusterLayout: 31,
         // Map → cluster projection. autoProjectCluster lives in the UCM `navMap`
         // section (read by the daemon on ACC-on); the live projecting state is NOT
@@ -311,6 +317,14 @@ BYD.roadSense = {
             // it stuck false after one transient failure on such a config, permanently
             // disabling Apply (the flag is only ever cleared by a failed load).
             if (data && data.success && data.config) this._bsSpeedLoaded = true;
+            if (data && data.success && data.config) {
+                const rv = data.config.reverseView || {};
+                const c = this.config;
+                c.rearViewSupported = data.rearViewSupported === true;
+                c.rearViewEnabled = rv.enabled === true;
+                c.rearViewSizePct = typeof rv.sizePct === 'number' ? this._clamp(rv.sizePct, 15, 40) : 25;
+                c.rearViewCorner = rv.corner === 'tl' ? 'tl' : 'tr';
+            }
             // Blind Spot lives in its own top-level section.
             if (data && data.success && data.config && data.config.blindspot) {
                 const bs = data.config.blindspot;
@@ -593,6 +607,7 @@ BYD.roadSense = {
         // retry state left by a failed Apply. Keep the typed values and leave Apply
         // live; a fresh page load has no pending edit, so it paints normally.
         this._setChecked('bsSuppressReverse', c.bsSuppressReverse);
+        this._reflectRearView();
         var speedPending = this._bsSpeedPending();
         this._bsSpeedSaved = { min: c.bsMinSpeedKmh, max: c.bsMaxSpeedKmh };
         if (!speedPending) this._bsPaintSpeedWindow();
@@ -1954,7 +1969,7 @@ BYD.roadSense = {
     // projecting state is NOT a config value; it comes from the status endpoint.
     // The "auto-project on ACC-on" toggle IS a preference, persisted in the UCM
     // `navMap` section for the daemon to read on power-up.
-    //   GET  /api/navmap/cluster/status → { success, projecting }
+    //   GET  /api/navmap/cluster/status → { success, projecting, clusterSize }
     //   POST /api/navmap/cluster/start  → { success, projecting }
     //   POST /api/navmap/cluster/stop   → { success, projecting }
     // All POSTs use fetch() (the in-app WebView drops XHR POST bodies).
@@ -1970,6 +1985,7 @@ BYD.roadSense = {
         try {
             const resp = await fetch('/api/navmap/cluster/status');
             const data = await resp.json();
+            if (data && data.success) this._showClusterSize(data.clusterSize);
             if (this._clusterProjectPending
                     || writeVersion !== this._clusterProjectVersion) return;
             const projecting = !!(data && data.success && data.projecting);
@@ -1983,6 +1999,17 @@ BYD.roadSense = {
                 this._setClusterBadge(false);
             }
         }
+    },
+
+    /** The size the daemon uses, saved or the car's own, in both pickers; not over one that waits for Apply. */
+    _showClusterSize(n) {
+        var saved = this._bsDisplaySaved || {};
+        if ((n !== 29 && n !== 30 && n !== 31) || this.config.bsClusterLayout !== saved.bsClusterLayout) return;
+        this.config.bsClusterLayout = saved.bsClusterLayout = n;
+        ['rsClusterLayout', 'bsClusterLayout'].forEach(function (id) {
+            var sel = document.getElementById(id);
+            if (sel && !sel.disabled) sel.value = String(n);
+        });
     },
 
     // Set the SHARED cluster size profile from the Map tab. Writes
@@ -2003,6 +2030,8 @@ BYD.roadSense = {
         try {
             const ok = await this._bsSave({ clusterSizeProfile: n });
             if (ok) {
+                if (this._bsDisplaySaved) this._bsDisplaySaved.bsClusterLayout = n;
+                this._bsMarkDirty();
                 this._toastSaved();
             } else {
                 this.config.bsClusterLayout = previous;
@@ -2105,10 +2134,12 @@ BYD.roadSense = {
         };
         // Another app's cluster layout is selected: sessions leave it, turning the switch off and on replaces it.
         const foreign = barsOn && c.state === 'notInstalled' && c.reason === 'foreign_carrier';
+        const noLink = c.state === 'error' && c.reason === 'no_cluster_link';
         let line = c.busy ? ['road_sense.map_cluster_bars_working', 'Setting up the cluster\u2026']
             : (!barsOn && !c.restartRecommended) ? ['road_sense.map_cluster_bars_off', 'Off \u00b7 the BYD top and bottom bars stay']
             : foreign ? ['road_sense.map_cluster_bars_foreign', 'Another app\u2019s cluster layout is selected \u00b7 turn Full cluster off and on again to use OverDrive\u2019s']
             : (c.restartRecommended && c.state !== 'pendingRestart') ? ['road_sense.map_cluster_bars_restored', 'BYD cluster restored \u00b7 restart the cluster to finish']
+            : noLink ? ['road_sense.map_cluster_bars_no_link', 'Not available \u00b7 the head unit has no connection to this car\u2019s cluster']
             : (lines[c.state] || lines.unknown);
         const status = document.getElementById('rsClusterBarsStatus');
         if (status) {
@@ -3062,6 +3093,58 @@ BYD.roadSense = {
         }
     },
 
+    // ── The rear view in reverse ───────────────────────────────────────────────
+
+    /** Its card, only on head units that can have it; size and position only while it's on. */
+    _reflectRearView() {
+        const c = this.config;
+        const card = document.getElementById('rearViewCard');
+        if (!card) return;
+        card.style.display = c.rearViewSupported ? '' : 'none';
+        this._setChecked('rearViewEnabled', c.rearViewEnabled);
+        document.getElementById('rearViewRow').style.borderBottom = c.rearViewEnabled ? '' : 'none';
+        ['rearViewSizeRow', 'rearViewCornerRow'].forEach(function (id) {
+            document.getElementById(id).style.display = c.rearViewEnabled ? '' : 'none';
+        });
+        const press = function (id, on) {
+            const b = document.getElementById(id);
+            b.classList.toggle('active', on);
+            b.setAttribute('aria-pressed', on ? 'true' : 'false');
+        };
+        const sizes = [20, 25, 35];
+        const nearest = sizes.reduce(function (a, b) {
+            return Math.abs(b - c.rearViewSizePct) < Math.abs(a - c.rearViewSizePct) ? b : a;
+        });
+        sizes.forEach(function (n) { press('rearViewSize' + n, n === nearest); });
+        press('rearViewCornerTl', c.rearViewCorner === 'tl');
+        press('rearViewCornerTr', c.rearViewCorner !== 'tl');
+    },
+
+    /** Saves one of its settings at once; puts the old one back when that fails. */
+    async _rearViewSave(key, value, delta) {
+        const before = this.config[key];
+        this.config[key] = value;
+        this._reflectRearView();
+        const data = await this._saveSection('reverseView', delta);
+        if (data && data.success) { this._toastSaved(); return; }
+        if (this.config[key] === value) this.config[key] = before;
+        this._reflectRearView();
+        this._toastFailed();
+    },
+
+    rearViewToggle() {
+        const on = document.getElementById('rearViewEnabled').checked;
+        return this._rearViewSave('rearViewEnabled', on, { enabled: on });
+    },
+
+    rearViewSetSize(pct) {
+        return this._rearViewSave('rearViewSizePct', pct, { sizePct: pct });
+    },
+
+    rearViewSetCorner(corner) {
+        return this._rearViewSave('rearViewCorner', corner, { corner: corner });
+    },
+
     /** Hide the card while reverse gear is engaged. Independent of the speed window,
      *  so it persists immediately (no Apply). */
     async bsToggleSuppressReverse() {
@@ -3349,13 +3432,12 @@ BYD.roadSense = {
         var btn = document.getElementById('bsApplyBtn');
         if (btn) { btn.disabled = true; }
         // Build per-target geometry presets so the daemon recomputes px from the
-        // live panel; include target + cluster layout in the same delta.
+        // live panel; include the target in the same delta.
         // PER-SIDE corners persist as cornerLeft/cornerRight inside each geometry
         // object. Keep the legacy single `corner` in sync with the LEFT side so an
         // older daemon (or a fallback read) still gets a sensible value.
         var delta = {
             target: c.bsTarget,
-            clusterSizeProfile: c.bsClusterLayout,
             geometry: {
                 sizePct: c.bsSizePct,
                 corner: c.bsCornerLeft,
@@ -3369,6 +3451,8 @@ BYD.roadSense = {
                 cornerRight: c.bsCornerRightCluster
             }
         };
+        // Only a size somebody picked: a wrong one draws the car's own cluster too small as well (#2813).
+        if (c.bsClusterLayout !== (this._bsDisplaySaved || {}).bsClusterLayout) delta.clusterSizeProfile = c.bsClusterLayout;
         var ok = await this._bsSave(delta);
         if (ok) {
             this._bsSyncNative();

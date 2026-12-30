@@ -67,6 +67,7 @@ class SettingsOverlayFragment : Fragment() {
         val swCamera = view.findViewById<SwitchMaterial>(R.id.swOverlayCamera) ?: return
         val swReplay = view.findViewById<SwitchMaterial>(R.id.swOverlayReplay) ?: return
         val swTrip = view.findViewById<SwitchMaterial>(R.id.swOverlayTrip) ?: return
+        val swWireless = view.findViewById<SwitchMaterial>(R.id.swOverlayWireless) ?: return
         val swRoadSense =
             view.findViewById<SwitchMaterial>(R.id.swOverlayRoadSense) ?: return
         roadSenseSwitch = swRoadSense
@@ -77,6 +78,7 @@ class SettingsOverlayFragment : Fragment() {
         swCamera.isChecked = cfg.optBoolean("cameraVisible", true)
         swReplay.isChecked = cfg.optBoolean("replayVisible", true)
         swTrip.isChecked = cfg.optBoolean("tripVisible", true)
+        swWireless.isChecked = cfg.optBoolean("wirelessVisible", false)
         refreshRoadSenseSwitch(forceReload = true)
 
         // Make the whole row clickable as well for forgiveness on a wide
@@ -91,6 +93,9 @@ class SettingsOverlayFragment : Fragment() {
         view.findViewById<View>(R.id.rowOverlayTrip).setOnClickListener {
             swTrip.isChecked = !swTrip.isChecked
         }
+        view.findViewById<View>(R.id.rowOverlayWireless).setOnClickListener {
+            swWireless.isChecked = !swWireless.isChecked
+        }
         roadSenseRow?.setOnClickListener {
             swRoadSense.isChecked = !swRoadSense.isChecked
         }
@@ -103,6 +108,9 @@ class SettingsOverlayFragment : Fragment() {
         }
         swTrip.setOnCheckedChangeListener { button, checked ->
             if (!applyingStatusOverlayConfig) persist("tripVisible", checked, button)
+        }
+        swWireless.setOnCheckedChangeListener { button, checked ->
+            if (!applyingStatusOverlayConfig) persist("wirelessVisible", checked, button)
         }
         swRoadSense.setOnCheckedChangeListener { _, checked ->
             if (!applyingRoadSenseConfig) persistRoadSense(checked)

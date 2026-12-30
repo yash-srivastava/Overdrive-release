@@ -289,7 +289,7 @@ public final class ParkedImpactController {
                             com.overdrive.app.server.Messages.get("notifications.impact_title"),
                             com.overdrive.app.server.Messages.get("notifications.impact_body"),
                             "parked-impact",
-                            "/events.html?filter=surveillance",
+                            "/events.html?filter=sentry",
                             data));
         } catch (Throwable t) {
             logger.warn("impact notification failed: " + t.getMessage());

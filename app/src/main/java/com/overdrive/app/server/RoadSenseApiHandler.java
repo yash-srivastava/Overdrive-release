@@ -234,7 +234,10 @@ public class RoadSenseApiHandler {
         resp.put("channel", channel);
         resp.put("masterVolumePercent", masterVolume);
         resp.put("volumePercent", vol);
-        if (!ok) resp.put("error", "could not dispatch the chime");
+        if (!ok) {
+            String refused = com.overdrive.app.byd.AudioPlaybackController.refusal();
+            resp.put("error", refused != null ? refused : "could not dispatch the chime");
+        }
         logger.info(TAG + ": test-chime " + res + " channel=" + channel + " vol=" + vol + "% ok=" + ok);
         HttpResponse.sendJson(out, resp.toString());
     }

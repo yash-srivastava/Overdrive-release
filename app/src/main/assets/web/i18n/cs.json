@@ -1361,7 +1361,7 @@
     "byd_email": "E-mailová adresa",
     "byd_email_placeholder": "vas@email.com",
     "byd_password": "Heslo",
-    "byd_password_placeholder_keep": "• • • • • (nechte prázdné pro zachování)",
+    "byd_password_placeholder_keep": "••••••••  (nechte prázdné pro zachování)",
     "byd_password_toggle_title": "Zobrazit/skrýt heslo",
     "byd_clear": "Vymazat přihlašovací údaje",
     "byd_cloud_merge": "Použít cloud pro data vozidla",

@@ -1,5 +1,7 @@
 package com.overdrive.app.navmap.cluster
 
+import android.os.Bundle
+import com.overdrive.app.launcher.dilink5.cluster.Sealion7HdmiProjection
 import com.overdrive.app.monitor.BoundedShell
 import com.overdrive.app.navmap.cluster.ClusterCommContract.RESULT_EXPIRED
 import com.overdrive.app.navmap.cluster.ClusterCommContract.RESULT_INSTRUMENT_ALREADY_FULL
@@ -8,16 +10,25 @@ import com.overdrive.app.navmap.cluster.ClusterCommContract.RESULT_INSTRUMENT_MO
 import com.overdrive.app.navmap.cluster.ClusterCommContract.RESULT_SENT
 import com.overdrive.app.navmap.cluster.ClusterCommDispatcher.Reply
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.Lifecycle
+import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.MAP_OPENED
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.MARKER
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.Owner
+import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.Reclaim
+import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.Words
+import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.SIMPLE_MARKER
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.WAKE_MARKER
+import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.commandBuilders
+import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.evidence
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.loadOwner
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.ownerJournalValues
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.readDaemonSavedMode
+import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.reclaimKind
+import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.sizeDoes
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -59,6 +70,165 @@ class DiLink5InstrumentFullSessionTest {
         io.acc = true
         assertTrue(lifecycle.release(owner.generation, owner.bootId))
         assertFalse("released", lifecycle.reassert(owner.generation))
+    }
+
+    /** A running session whose dash left the size (log F39WD8AC): its open goes out again until the app confirms it. */
+    @Test
+    fun aLostSizeIsOpenedAgainAndAnUnconfirmedOpenGoesOutOnceMoreUnderItsOwnEntry() {
+        val unanswered = Reply(true, false, -1, "", 0, "app_unavailable")
+        for (reply in listOf(unanswered, answered(RESULT_EXPIRED, 1), answered(RESULT_SENT, 3))) {
+            val io = FakeIo()
+            val lifecycle = Lifecycle(io)
+            assertTrue(lifecycle.start(owner.generation, owner.bootId) { true })
+            // Off to Simple under the projection: the watch's read lets go of the old entry, the take opens under a new one.
+            io.mode = 2
+            assertFalse(lifecycle.isSelectionCurrent(owner.generation))
+            assertNull(io.marker)
+            io.nextReply = reply
+            assertFalse(lifecycle.take(owner.generation, owner.bootId) { true })
+            val reopened = owner.copy(savedSimple = true)
+            assertEquals(reopened, io.marker)
+            // The setting stays at Simple, so only the reply said that nothing arrived.
+            assertTrue(lifecycle.isSelectionCurrent(owner.generation))
+            io.nextReply = null
+            assertTrue(lifecycle.take(owner.generation, owner.bootId) { true })
+            assertEquals(listOf(owner, reopened, reopened), io.commands)
+            assertEquals(reopened, io.marker)
+        }
+    }
+
+    @Test
+    fun aTakeSendsNothingForASessionThatIsStoppingOrOnceTheCarIsOff() {
+        val io = FakeIo()
+        val lifecycle = Lifecycle(io)
+        assertTrue(lifecycle.start(owner.generation, owner.bootId) { true })
+        assertFalse("stopping", lifecycle.take(owner.generation, owner.bootId) { false })
+        assertFalse("another session's entry", lifecycle.take(owner.generation + 1, owner.bootId) { true })
+        io.acc = false
+        assertFalse("ACC off", lifecycle.take(owner.generation, owner.bootId) { true })
+        io.acc = true
+        io.marker = owner.copy(closing = true)
+        assertFalse("closing", lifecycle.take(owner.generation, owner.bootId) { true })
+        assertEquals(listOf(owner), io.commands)
+    }
+
+    /** What the panel watch makes of a reading: only a definite other size is asked back. */
+    @Test
+    fun aRunningProjectionNeedsFullAndOnlyADefiniteOtherSizeIsALoss() {
+        // Live, BYD's own request needs the setting at Full; before that any size will do, since it is about to be raised.
+        assertEquals(listOf(4), (-1..5).filter { sizeDoes(byd = true, active = true, mode = it) })
+        assertEquals(listOf(1, 2, 3, 4), (-1..5).filter { sizeDoes(byd = true, active = false, mode = it) })
+        assertEquals("a direct open refuses Small", listOf(1, 2, 4), (-1..5).filter { sizeDoes(byd = false, active = false, mode = it) })
+
+        assertEquals("a measured build's open leaves the setting at Off", true, evidence(current = true, active = true, mode = 1))
+        for (mode in 1..3) assertEquals(false, evidence(current = false, active = true, mode = mode))
+        for (unread in listOf(null, -1, 0, 5)) assertNull("$unread", evidence(current = false, active = true, mode = unread))
+        assertNull("a Full the driver picked", evidence(current = false, active = true, mode = 4))
+    }
+
+    /** The reclaim's gate: the measured builds re-send the open as before; an unmeasured Sealion 7 only says that its map is up. */
+    @Test
+    fun reclaimGateResendsTheOpenOnMeasuredBuildsAndSaysThatTheMapIsUpOnAnUnmeasuredSealion7() {
+        val unasked: () -> Boolean = { throw AssertionError("not asked") }
+        // Measured builds: the open; whether this is an unmeasured Sealion 7 is never read.
+        assertEquals(Reclaim.OPEN, reclaimKind(naviSize = false, unmeasuredSealion7 = unasked) { true })
+        // D50F and head units outside the HDMI family: nothing.
+        assertEquals(Reclaim.NONE, reclaimKind(naviSize = false, unmeasuredSealion7 = unasked) { false })
+        // BYD's size request: the map on a Sealion 7, nothing on another head unit; no direct open is asked.
+        assertEquals(Reclaim.MAP_OPEN, reclaimKind(naviSize = true, unmeasuredSealion7 = { true }, mayOpen = unasked))
+        assertEquals(Reclaim.NONE, reclaimKind(naviSize = true, unmeasuredSealion7 = { false }, mayOpen = unasked))
+
+        val logs = mutableListOf<String>()
+        val measured = FakeIo()
+        val lifecycle = Lifecycle(measured) { logs += it }
+        assertTrue(lifecycle.start(owner.generation, owner.bootId) { true })
+        assertTrue(lifecycle.reclaim(Reclaim.OPEN, owner.generation, openGeneration = 0L))
+        assertFalse(lifecycle.reclaim(Reclaim.NONE, owner.generation, openGeneration = owner.generation))
+        assertEquals(listOf(owner, owner), measured.commands)
+        assertTrue(measured.sends.isEmpty())
+        assertTrue(logs.isEmpty())
+
+        val unmeasured = FakeIo()
+        assertTrue(Lifecycle(unmeasured) { logs += it }.reclaim(Reclaim.MAP_OPEN, 7L, openGeneration = 7L))
+        assertEquals(listOf(MAP_OPENED), unmeasured.sends)
+        assertTrue("no owner open, nothing journaled", unmeasured.commands.isEmpty() && unmeasured.writes.isEmpty())
+        assertEquals(listOf("Instrument map focus request on an unmeasured build generation=7 sent=true result=sent"), logs)
+    }
+
+    /** [Lifecycle.reassert]'s rules for the map focus alone: this session's live open, no restore pending, ACC on. */
+    @Test
+    fun mapFocusReclaimNeedsTheSessionsLiveOpenNoPendingRestoreAndAccOn() {
+        val logs = mutableListOf<String>()
+        val io = FakeIo()
+        val lifecycle = Lifecycle(io) { logs += it }
+        // Another session's open, a closed one (0), or no session.
+        for ((generation, open) in listOf(7L to 8L, 7L to 0L, 0L to 0L, -1L to -1L)) {
+            assertFalse(lifecycle.reassertMapFocus(generation, open))
+        }
+        // An owner in the journal is an older direct open whose restore is still pending, in any phase.
+        for (pending in listOf(
+            owner, owner.copy(closing = true), owner.copy(closing = true, savedOffPending = true),
+            owner.copy(closing = true, closeNotSent = true),
+            owner.copy(savedFullWake = true, closing = true, savedFullPending = true),
+        )) {
+            io.marker = pending
+            assertFalse(lifecycle.reassertMapFocus(7L, 7L))
+        }
+        io.marker = null
+        io.acc = false
+        assertFalse("ACC off", lifecycle.reassertMapFocus(7L, 7L))
+        assertTrue(io.sends.isEmpty())
+        assertEquals(List(4) { "no_open" } + List(5) { "restore_pending" } + "acc_off",
+            logs.map { it.substringAfter(" sent=false result=") })
+        // Not sent, or sent without the app confirming it: false.
+        io.acc = true
+        for (reply in listOf(
+            Reply(true, false, -1, "", 0, "app_unavailable"), Reply(false, false, -1, "", 0, "broadcast_denied"),
+            answered(RESULT_EXPIRED), answered(RESULT_SENT, 0),
+        )) {
+            io.nextReply = reply
+            assertFalse(lifecycle.reassertMapFocus(7L, 7L))
+        }
+        assertEquals(List(4) { MAP_OPENED }, io.sends)
+        assertEquals(listOf("app_unavailable", "broadcast_denied", "expired", "sent"),
+            logs.takeLast(4).map { it.substringAfter(" generation=7 sent=false result=") })
+        assertTrue(io.commands.isEmpty() && io.writes.isEmpty())
+    }
+
+    /** The reclaim says what a measured build's open says of its map (its content: DiLink5InstrumentFullCommandsTest). */
+    @Test
+    fun theReclaimSaysThatTheMapIsUpAndHasTheFocusAndNothingElse() {
+        for (open in listOf(owner, owner.copy(savedFullWake = true), owner.copy(savedSimple = true))) {
+            val builders = commandBuilders(open)
+            assertEquals(open.expectedCommandCount, builders.size)
+            assertEquals(listOf(builders[1], builders.last()), MAP_OPENED)
+        }
+    }
+
+    /** Where BYD's size request opens the instrument, only an unmeasured Android 11 build with a picked Sealion 7 asks. */
+    @Test
+    fun onlyAnUnmeasuredAndroid11BuildWithAnOwnerPickedSealion7AsksForTheMapFocus() {
+        fun vehicle(modelId: String, source: String) =
+            JSONObject().put("vehicle", JSONObject().put("modelId", modelId).put("modelSource", source))
+        val unmeasured = "eng.scm.20261101.120000"
+        fun sealion7(model: String, config: JSONObject) =
+            Sealion7HdmiProjection.isUnmeasuredSealion7("DX_BYD_AUTO", 30, unmeasured, model) { config }
+        assertTrue(sealion7("SL7", vehicle("sealion7", "user")))
+        // Not an owner-picked Sealion 7, e.g. another car of the family under the #1827 test mode.
+        assertFalse(sealion7("BYD Shark 6", vehicle("shark6", "user")))
+        assertFalse(sealion7("SL7", vehicle("sealion7", "auto")))
+        assertFalse(sealion7("SL7", JSONObject()))
+        // The measured builds keep the open; Android 12/13, D50F and other head units ask nothing, unread.
+        val unread: () -> JSONObject = { throw AssertionError("config read") }
+        fun headUnit(product: String, sdk: Int, incremental: String, model: String) =
+            Sealion7HdmiProjection.isUnmeasuredSealion7(product, sdk, incremental, model, unread)
+        assertFalse(headUnit("DX_BYD_AUTO", 30, "eng.scm.20260603.212028", "SL7"))
+        assertFalse(headUnit("DX_BYD_AUTO", 30, "eng.scm.20260920.214554", "SL7"))
+        for (sdk in 31..33) assertFalse(headUnit("DX_BYD_AUTO", sdk, unmeasured, "SL7"))
+        assertFalse(headUnit("DX_BYD_AUTO", 30, unmeasured, "D50F_LC"))
+        assertFalse(headUnit("sx328", 29, "eng.20250101", "BYD Atto 3"))
+        // Off the car the Build fields are null.
+        assertFalse(Sealion7HdmiProjection.isUnmeasuredSealion7())
     }
 
     @Test
@@ -104,8 +274,8 @@ class DiLink5InstrumentFullSessionTest {
     }
 
     @Test
-    fun unavailableMalformedSimpleOrSmallShellModeNeverStartsTemporaryFull() {
-        for (output in listOf(null, "", "null", "-1", "0", "2", "3", "4\nsettings: error", "4294967300")) {
+    fun unavailableMalformedOrSmallShellModeNeverStartsTemporaryFull() {
+        for (output in listOf(null, "", "null", "-1", "0", "3", "4\nsettings: error", "4294967300")) {
             val io = FakeIo { readDaemonSavedMode { _, _ -> output } }
             val lifecycle = Lifecycle(io)
             assertFalse("Unexpected start for $output", lifecycle.start(owner.generation, owner.bootId) { true })
@@ -628,6 +798,161 @@ class DiLink5InstrumentFullSessionTest {
     }
 
     @Test
+    fun savedSimpleOpensFullAndPutsSimpleBackThroughFull() {
+        val io = FakeIo().apply { mode = 2 }
+        val lifecycle = Lifecycle(io)
+        val simple = owner.copy(savedSimple = true)
+        val simpleClose = simple.copy(closing = true)
+        assertEquals(4, simple.expectedCommandCount)
+        assertEquals(0, simpleClose.expectedCommandCount)
+
+        assertTrue(lifecycle.start(owner.generation, owner.bootId) { true })
+        assertEquals(simple, io.marker)
+        assertTrue(lifecycle.isSelectionCurrent(owner.generation))
+        assertEquals(2, io.mode)
+
+        assertTrue(lifecycle.release(owner.generation, owner.bootId))
+        assertEquals(listOf(simple, simpleClose), io.commands)
+        assertEquals(listOf(simple, simpleClose, simpleClose.copy(savedOffPending = true), null), io.writes)
+        assertNull(io.marker)
+        assertEquals(2, io.mode)
+        assertEquals(1, io.raiseAttempts)
+        assertEquals(1, io.savedOffAttempts)
+        assertEquals(0, io.lowerAttempts)
+        assertEquals(0, io.savedFullAttempts)
+    }
+
+    @Test
+    fun savedSimpleWithoutAccConfirmationDoesNotStartTemporaryFull() {
+        val io = FakeIo().apply { mode = 2; acc = false }
+        assertFalse(Lifecycle(io).start(owner.generation, owner.bootId) { true })
+        assertTrue(io.commands.isEmpty())
+        assertTrue(io.writes.isEmpty())
+    }
+
+    @Test
+    fun driverSelectionDuringSavedSimpleSessionIsLeftAlone() {
+        for (selected in listOf(1, 3, 4)) {
+            val io = FakeIo().apply { mode = 2 }
+            val lifecycle = Lifecycle(io)
+            assertTrue(lifecycle.start(owner.generation, owner.bootId) { true })
+            io.mode = -1
+            assertFalse(lifecycle.isSelectionCurrent(owner.generation))
+            assertEquals(owner.copy(savedSimple = true), io.marker)
+            io.mode = selected
+            assertFalse(lifecycle.isSelectionCurrent(owner.generation))
+            assertNull(io.marker)
+            assertTrue(lifecycle.release(owner.generation, owner.bootId))
+            assertEquals(1, io.commands.size)
+            assertEquals(selected, io.mode)
+            assertEquals(0, io.raiseAttempts)
+            assertEquals(0, io.savedOffAttempts)
+        }
+    }
+
+    @Test
+    fun savedSimpleAcceptsOnlySimpleAtDispatch() {
+        val simple = owner.copy(savedSimple = true)
+        val simpleClose = simple.copy(closing = true)
+        assertNull(DiLink5InstrumentFullSession.savedModeDisposition(2, simple))
+        assertNull(DiLink5InstrumentFullSession.savedModeDisposition(2, simpleClose))
+        assertEquals(RESULT_INSTRUMENT_ALREADY_FULL, DiLink5InstrumentFullSession.savedModeDisposition(4, simple))
+        assertEquals(RESULT_INSTRUMENT_MODE_CHANGED, DiLink5InstrumentFullSession.savedModeDisposition(4, simpleClose))
+        for (mode in listOf(1, 3)) {
+            assertEquals(RESULT_INSTRUMENT_MODE_CHANGED, DiLink5InstrumentFullSession.savedModeDisposition(mode, simple))
+            assertEquals(RESULT_INSTRUMENT_MODE_CHANGED,
+                DiLink5InstrumentFullSession.savedModeDisposition(mode, simpleClose))
+        }
+        assertEquals(RESULT_INSTRUMENT_GUARD_FAILED, DiLink5InstrumentFullSession.savedModeDisposition(-1, simple))
+        assertEquals(RESULT_INSTRUMENT_MODE_CHANGED, DiLink5InstrumentFullSession.savedModeDisposition(2, owner))
+        val reboot = simpleClose.copy(rebootRestore = true)
+        assertNull(DiLink5InstrumentFullSession.savedModeDisposition(4, reboot))
+        assertEquals(RESULT_INSTRUMENT_MODE_CHANGED, DiLink5InstrumentFullSession.savedModeDisposition(2, reboot))
+    }
+
+    @Test
+    fun savedSimpleRaiseThatLandsElsewhereKeepsTheDriverSelectionAndAFailedRaiseRetries() {
+        for (after in listOf(1, 3)) {
+            val io = FakeIo().apply { mode = 2; modeAfterRaise = after }
+            val lifecycle = Lifecycle(io)
+            assertTrue(lifecycle.start(owner.generation, owner.bootId) { true })
+            assertTrue(lifecycle.release(owner.generation, owner.bootId))
+            assertNull(io.marker)
+            assertEquals(after, io.mode)
+            assertEquals(0, io.savedOffAttempts)
+        }
+        val io = FakeIo().apply { mode = 2; modeAfterRaise = 2 }
+        val lifecycle = Lifecycle(io)
+        assertTrue(lifecycle.start(owner.generation, owner.bootId) { true })
+        assertFalse(lifecycle.release(owner.generation, owner.bootId))
+        assertEquals(owner.copy(savedSimple = true, closing = true, savedOffPending = true), io.marker)
+        io.modeAfterRaise = 4
+        assertTrue(lifecycle.release(owner.generation, owner.bootId))
+        assertNull(io.marker)
+        assertEquals(2, io.mode)
+        assertEquals(2, io.raiseAttempts)
+        assertEquals(1, io.savedOffAttempts)
+    }
+
+    @Test
+    fun previousBootSavedSimpleInFullRestoresSimpleAndOtherwiseClears() {
+        val simple = owner.copy(savedSimple = true)
+        val closing = simple.copy(bootId = "next-boot", closing = true, rebootRestore = true)
+        val io = FakeIo().apply { marker = simple; mode = 4 }
+        assertTrue(Lifecycle(io).release(null, "next-boot"))
+        assertEquals(listOf(closing), io.commands)
+        assertEquals(listOf(closing, closing.copy(savedOffPending = true), null), io.writes)
+        assertNull(io.marker)
+        assertEquals(2, io.mode)
+        assertEquals(0, io.raiseAttempts)
+        assertEquals(1, io.savedOffAttempts)
+
+        for (mode in listOf(1, 2, 3)) {
+            val other = FakeIo().apply { marker = simple; this.mode = mode }
+            assertTrue(Lifecycle(other).release(null, "next-boot"))
+            assertNull(other.marker)
+            assertTrue(other.commands.isEmpty())
+            assertEquals(mode, other.mode)
+        }
+    }
+
+    @Test
+    fun savedSimpleRoundTripsUnderItsOwnJournalKey() {
+        val simple = owner.copy(savedSimple = true)
+        val simplePending = simple.copy(closing = true, savedOffPending = true)
+        for (candidate in listOf(simple, simplePending, simplePending.copy(rebootRestore = true))) {
+            assertEquals(candidate, Owner.decode(candidate.encode()))
+            val values = ownerJournalValues(candidate)
+            assertEquals("", values[MARKER])
+            assertEquals("", values[WAKE_MARKER])
+            assertEquals(candidate.encode(), values[SIMPLE_MARKER])
+            assertEquals(candidate, loadOwner(JSONObject(values)))
+        }
+        assertNull(Owner.decode(simple.copy(savedFullWake = true).encode()))
+        assertNull(Owner.decode(simple.copy(legacyMapFocus = true).encode()))
+        assertEquals("", ownerJournalValues(owner)[SIMPLE_MARKER])
+        assertEquals("", ownerJournalValues(owner.copy(savedFullWake = true))[SIMPLE_MARKER])
+        assertEquals("", ownerJournalValues(null)[SIMPLE_MARKER])
+
+        assertThrows(IllegalStateException::class.java) { loadOwner(JSONObject().put(MARKER, simple.encode())) }
+        assertThrows(IllegalStateException::class.java) { loadOwner(JSONObject().put(SIMPLE_MARKER, owner.encode())) }
+        assertThrows(IllegalStateException::class.java) { loadOwner(JSONObject().put(SIMPLE_MARKER, "{not-json")) }
+    }
+
+    @Test
+    fun ownerAnOlderBuildWroteBesideAStaleSavedSimpleWins() {
+        // An older build never blanks SIMPLE_MARKER, so its own owner is the newer one.
+        val simple = owner.copy(savedSimple = true)
+        val wake = owner.copy(savedFullWake = true)
+        assertEquals(owner, loadOwner(JSONObject().put(MARKER, owner.encode()).put(SIMPLE_MARKER, simple.encode())))
+        assertEquals(wake, loadOwner(JSONObject().put(WAKE_MARKER, wake.encode()).put(SIMPLE_MARKER, simple.encode())))
+        assertThrows(IllegalStateException::class.java) {
+            loadOwner(JSONObject().put(MARKER, owner.encode()).put(WAKE_MARKER, wake.encode())
+                .put(SIMPLE_MARKER, simple.encode()))
+        }
+    }
+
+    @Test
     fun sameBootRecoveryRetainsLegacyMapFocusCleanupUntilItsCommandIsSent() {
         for (closing in listOf(false, true)) {
             val legacy = Owner.decode("""{"generation":42,"bootId":"boot-id","closing":$closing}""")
@@ -655,7 +980,8 @@ class DiLink5InstrumentFullSessionTest {
         var raiseAttempts = 0
         var lowerAttempts = 0
         var savedFullAttempts = 0
-        var modeAfterPut = 1
+        // Null puts back the owner's saved mode.
+        var modeAfterPut: Int? = null
         var modeAfterRaise = 4
         var modeAfterLower = 1
         var modeAfterFullRestore = 4
@@ -667,6 +993,8 @@ class DiLink5InstrumentFullSessionTest {
         var nextReply: Reply? = null
         val writes = mutableListOf<Owner?>()
         val commands = mutableListOf<Owner>()
+        // Owner-less sends, never built here: a Bundle needs the framework.
+        val sends = mutableListOf<List<() -> Bundle>>()
 
         override fun readOwner() = marker
 
@@ -682,20 +1010,22 @@ class DiLink5InstrumentFullSessionTest {
             return shellMode?.invoke() ?: mode
         }
 
-        override fun raiseSavedOffToFull(): Boolean {
+        override fun raiseSavedToFull(saved: Int): Boolean {
             assertEquals(true, marker?.savedOffPending)
             assertEquals(false, marker?.rebootRestore)
-            assertEquals(1, mode)
+            assertEquals(marker?.savedMode, saved)
+            assertEquals(saved, mode)
             raiseAttempts++
             mode = modeAfterRaise
             return true
         }
 
-        override fun restoreSavedOffIfFull(): Boolean {
+        override fun restoreSavedIfFull(saved: Int): Boolean {
             assertEquals(true, marker?.savedOffPending)
+            assertEquals(marker?.savedMode, saved)
             assertEquals(4, mode)
             savedOffAttempts++
-            mode = modeAfterPut
+            mode = modeAfterPut ?: saved
             return true
         }
 
@@ -728,9 +1058,47 @@ class DiLink5InstrumentFullSessionTest {
             val declined = DiLink5InstrumentFullSession.savedModeDisposition(mode, owner)
             return if (declined != null) answered(declined) else reply
         }
+
+        override fun dispatch(commands: List<() -> Bundle>): Reply {
+            sends += commands
+            return nextReply ?: answered(RESULT_SENT, commands.size)
+        }
     }
 
     companion object {
         private fun answered(code: Int, sent: Int = 0) = Reply(true, true, code, "service/1", sent, "")
+    }
+
+    @Test
+    fun theSizeBetweenTwoPanelLooksIsReadOnlyWhereItSaysSomething() {
+        var reads = 0
+        fun now(applies: Boolean, value: () -> String?) = DiLink5InstrumentFullSession.sizeNow(applies) { reads++; value() }
+        // A measured build's open leaves the setting as it was: it would read as lost all the time.
+        assertNull(now(applies = false) { "1" })
+        assertEquals(0, reads)
+        assertEquals(4, now(applies = true) { "4" })
+        assertEquals(1, now(applies = true) { " 1\n" })
+        assertNull(now(applies = true) { null })
+        assertNull(now(applies = true) { "null" })
+        assertNull(now(applies = true) { throw IllegalStateException("no settings") })
+        assertEquals(5, reads)
+    }
+
+    @Test
+    fun eachBuildHearsOfTheMapInTheWordsItIsKnownToTake() {
+        val size = DiLink5InstrumentFullSession.Message.SIZE
+        val straight = DiLink5InstrumentFullSession.Message.SIZE_STRAIGHT
+        val up = DiLink5InstrumentFullSession.Message.MAP_UP
+        val focus = DiLink5InstrumentFullSession.Message.MAP_FOCUS
+        fun messages(words: Words, opens: Boolean) = DiLink5InstrumentFullSession.messages(words, opens)
+        assertEquals(listOf(size, straight, up, focus), messages(Words.STRAIGHT, opens = true))
+        // The owner's size going back, a step on the way, or a phone's map that keeps the cluster: the size alone.
+        assertEquals(listOf(size, straight), messages(Words.STRAIGHT, opens = false))
+        // Older than June 2026 (#1426): what BYD's own navigation says on that build and nothing past it. The size comes first,
+        // in a request of its own.
+        assertEquals(listOf(up), messages(Words.OWN, opens = true))
+        assertEquals(listOf(size), messages(Words.OWN, opens = false))
+        // Any other HDMI car keeps to BYD's own size request.
+        for (opens in listOf(true, false)) assertEquals(listOf(size), messages(Words.NONE, opens))
     }
 }

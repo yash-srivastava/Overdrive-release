@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cluster_text_title">การป้อนข้อความบนหน้าปัด</string>
+    <string name="cluster_text_service_label">การป้อนข้อความบนหน้าปัดของ OverDrive</string>
+    <string name="cluster_text_service_description">ช่วยให้คุณพิมพ์ข้อความบนหน้าจอกลางไปยังช่องข้อความที่เลือกอยู่ในแอปซึ่งฉายบนหน้าปัด DiLink 5 โดยไม่รองรับช่องรหัสผ่าน กรุณาเปิดการแสดงอัตโนมัติเฉพาะเมื่อต้องการให้หน้าต่างแป้นพิมพ์เปิดขึ้นเองเมื่อมีการเลือกช่องข้อความบนหน้าปัด</string>
+    <string name="cluster_text_hint">ข้อความสำหรับแอปบนหน้าปัด</string>
+    <string name="cluster_text_auto_prompt">เปิดอัตโนมัติเมื่อเลือกช่องข้อความบนหน้าปัด</string>
+    <string name="cluster_text_send">ส่งข้อความ</string>
+    <string name="cluster_text_send_submit">ส่งข้อความและกด Enter</string>
+    <string name="cluster_text_retry">ตรวจสอบช่องที่เลือก</string>
+    <string name="cluster_text_enable_service">การตั้งค่าการช่วยเหลือพิเศษ</string>
+    <string name="cluster_text_enable_hint">กรุณาเปิดใช้งาน “การป้อนข้อความบนหน้าปัดของ OverDrive” ในการตั้งค่าการช่วยเหลือพิเศษ จากนั้นเลือกช่องข้อความในแอปที่ฉายอยู่ แล้วตรวจสอบอีกครั้ง</string>
+    <string name="cluster_text_turning_on">กำลังเปิดการป้อนข้อความบนหน้าปัด…</string>
+    <string name="cluster_text_turn_on_failed">ไม่สามารถเปิดการป้อนข้อความบนหน้าปัดได้ กรุณาตรวจสอบว่า OverDrive ทำงานอยู่ แล้วลองใหม่อีกครั้ง</string>
+    <string name="cluster_text_checking">กำลังตรวจสอบช่องข้อความบนหน้าปัด…</string>
+    <string name="cluster_text_target">ช่องข้อความใน %1$s</string>
+    <string name="cluster_text_requires_android11">การป้อนข้อความบนหน้าปัดต้องใช้ DiLink 5 ที่เป็น Android 11 ขึ้นไป และต้องเข้าถึงหน้าต่างบนหน้าปัดผ่านการช่วยเหลือพิเศษได้ เฟิร์มแวร์นี้ไม่สามารถตรวจสอบได้ว่าช่องข้อความอยู่บนจอใด</string>
+    <string name="cluster_text_requires_cast">กรุณาเริ่มฉายแอปบน DiLink 5 ก่อนป้อนข้อความ</string>
+    <string name="cluster_text_no_field">ไม่พบช่องข้อความที่เลือกอยู่และเข้าถึงได้บนหน้าปัด กรุณาเลือกช่องข้อความในแอปที่ฉายอยู่ แล้วตรวจสอบอีกครั้ง ทั้งนี้ไม่รองรับช่องรหัสผ่าน</string>
+    <string name="cluster_text_field_changed">เซสชันการฉายภาพหรือช่องที่เลือกมีการเปลี่ยนแปลง กรุณาตรวจสอบช่องอีกครั้งก่อนส่ง</string>
+    <string name="cluster_text_unavailable">ไม่สามารถตรวจสอบช่องข้อความบนหน้าปัดได้ กรุณาตรวจสอบการฉายภาพและการเชื่อมต่อการช่วยเหลือพิเศษ แล้วลองใหม่อีกครั้ง</string>
+    <string name="cluster_text_rejected">แอปไม่ได้ยืนยันว่าได้รับข้อความ กรุณาตรวจสอบช่องข้อความบนหน้าปัดก่อนลองใหม่อีกครั้ง</string>
+    <string name="cluster_text_submit_rejected">ส่งข้อความแล้ว แต่แอปไม่รับคำสั่ง Enter กรุณากดยืนยันในแอปบนหน้าปัด</string>
+</resources>

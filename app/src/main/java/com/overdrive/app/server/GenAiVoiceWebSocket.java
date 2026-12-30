@@ -15,6 +15,7 @@ import com.overdrive.app.genai.RealtimeConnectStats;
 import com.overdrive.app.genai.VoiceActionTokens;
 import com.overdrive.app.logging.DaemonLogger;
 import com.overdrive.app.voice.VoiceAssistantConfig;
+import com.overdrive.app.voice.daemon.VoiceConfirmations;
 import com.overdrive.app.voice.daemon.VoiceIntentExecutor;
 import com.overdrive.app.server.WebSocketFrames.Frame;
 import com.overdrive.app.server.WebSocketFrames.IdleReadTimeout;
@@ -87,6 +88,7 @@ public final class GenAiVoiceWebSocket {
     private static final int MAX_TOOL_OUTPUT_CHARS = 48_000;
     // A typed command that has not answered by then is reported as unknown, never as done.
     private static final long COMMAND_TIMEOUT_MS = 10_000L;
+    static final int MAX_COMMANDS_PER_TURN = 4;
     // The session record keeps this much of what the model said (I15), sanitized like transcripts.
     private static final int REPLY_LOG_CHARS = 80;
     private static final int MAX_REMEMBERED_AUTOMATION_NAMES = 16;
@@ -230,6 +232,13 @@ public final class GenAiVoiceWebSocket {
                 }
                 logger.info("Realtime voice: replaced a far-field session still in setup after "
                         + (System.currentTimeMillis() - current.startedAt) + " ms");
+            }
+            // Looked at after ACTIVE is set, as CloudVoiceWebSocket does: two sessions that start
+            // together can both be refused, but can never both run.
+            if (CloudVoiceWebSocket.isActive()) {
+                session.failAndCloseText("voice_busy",
+                        "Another AI voice session is already active", 1013, "busy");
+                return;
             }
             session.run();
         } catch (Throwable error) {
@@ -434,6 +443,17 @@ public final class GenAiVoiceWebSocket {
         return text == null ? 0 : text.getBytes(StandardCharsets.UTF_8).length;
     }
 
+    /** Several car commands asked for at once, each with an id to answer: they may run in order. */
+    static boolean severalCommands(JSONArray calls) {
+        if (calls.length() < 2 || calls.length() > MAX_COMMANDS_PER_TURN) return false;
+        for (int i = 0; i < calls.length(); i++) {
+            JSONObject call = calls.optJSONObject(i);
+            if (call == null || !GenAiVoiceCommand.TOOL_NAME.equals(call.optString("name", ""))
+                    || call.optString("id", "").isEmpty()) return false;
+        }
+        return true;
+    }
+
     /** The context mode of a get_overdrive_context call when it is a known one, else null. */
     static String contextMode(JSONObject arguments, boolean farField) {
         JSONObject request = GenAiContext.realtimeToolRequest(arguments, farField);
@@ -445,9 +465,15 @@ public final class GenAiVoiceWebSocket {
         return openAiSetup(model, instructions, false);
     }
 
-    /** Far-field sessions get the typed-intent tool as a third tool; the page keeps two. */
     static JSONObject openAiSetup(String model, String instructions, boolean farField)
             throws Exception {
+        return openAiSetup(model, instructions, farField,
+                GenAiConfig.DEFAULT_OPENAI_VOICE);
+    }
+
+    /** Far-field sessions get the typed-intent tool as a third tool; the page keeps two. */
+    static JSONObject openAiSetup(String model, String instructions, boolean farField,
+                                  String voice) throws Exception {
         JSONArray tools = new JSONArray()
                 .put(GenAiAction.openAiTool())
                 .put(GenAiContext.openAiRealtimeTool(farField));
@@ -482,7 +508,7 @@ public final class GenAiVoiceWebSocket {
                                         .put("format", new JSONObject()
                                                 .put("type", "audio/pcm")
                                                 .put("rate", 24_000))
-                                        .put("voice", "marin")))
+                                        .put("voice", voice)))
                         .put("tools", tools)
                         .put("tool_choice", "auto")
                         .put("instructions", instructions));
@@ -532,9 +558,16 @@ public final class GenAiVoiceWebSocket {
         return geminiSetup(model, instructions, farField, googleSearch, false);
     }
 
-    /** {@code searchFunction} declares search_web last and appends its guidance to the instructions. */
     static JSONObject geminiSetup(String model, String instructions, boolean farField,
                                   boolean googleSearch, boolean searchFunction) throws Exception {
+        return geminiSetup(model, instructions, farField, googleSearch,
+                searchFunction, GenAiConfig.DEFAULT_GEMINI_VOICE);
+    }
+
+    /** {@code searchFunction} declares search_web last and appends its guidance to the instructions. */
+    static JSONObject geminiSetup(String model, String instructions, boolean farField,
+                                  boolean googleSearch, boolean searchFunction,
+                                  String voice) throws Exception {
         String resource = model.startsWith("models/")
                 ? model : "models/" + model;
         JSONArray declarations = new JSONArray()
@@ -574,7 +607,7 @@ public final class GenAiVoiceWebSocket {
                                 .put("voiceConfig", new JSONObject()
                                         .put("prebuiltVoiceConfig",
                                                 new JSONObject().put(
-                                                        "voiceName", "Kore")))))
+                                                        "voiceName", voice)))))
                 .put("systemInstruction", new JSONObject()
                         .put("parts", new JSONArray().put(
                                 new JSONObject().put(
@@ -600,16 +633,17 @@ public final class GenAiVoiceWebSocket {
      * tool (no vehicle tools, no search), so nothing else can run from it.
      */
     static JSONObject briefingSetup(boolean openAi, String model, String instructions,
-                                    com.overdrive.app.genai.GenAiTripBriefing briefing) throws Exception {
+                                    com.overdrive.app.genai.GenAiTripBriefing briefing,
+                                    String voice) throws Exception {
         if (openAi) {
-            JSONObject setup = openAiSetup(model, instructions, true);
+            JSONObject setup = openAiSetup(model, instructions, true, voice);
             setup.getJSONObject("session").put("tools", new JSONArray().put(briefing.openAiTool()));
             return setup;
         }
         JSONObject declaration = briefing.geminiTool();
         stripUnsupportedGeminiSchemaKeys(declaration.optJSONObject("parameters"));
         if (geminiDeclaresBehavior(model)) declaration.put("behavior", GEMINI_TOOL_BEHAVIOR);
-        JSONObject setup = geminiSetup(model, instructions, true, false, false);
+        JSONObject setup = geminiSetup(model, instructions, true, false, false, voice);
         setup.getJSONObject("setup").put("tools", new JSONArray().put(new JSONObject()
                 .put("functionDeclarations", new JSONArray().put(declaration))));
         return setup;
@@ -716,6 +750,9 @@ public final class GenAiVoiceWebSocket {
         // search_web calls in flight by provider call id, for Gemini's toolCallCancellation.
         private final Map<String, GenAiRuntime.Cancellation> searchCalls =
                 new java.util.concurrent.ConcurrentHashMap<>();
+        // Command calls Gemini withdrew: one still waiting its turn must not run.
+        private final java.util.Set<String> withdrawnCommands =
+                java.util.concurrent.ConcurrentHashMap.newKeySet();
         // That refusal, kept until an attempt without the tool shows whether the tool caused it.
         private String searchRefusal;
         private int preLiveAudioFrames;
@@ -1284,8 +1321,9 @@ public final class GenAiVoiceWebSocket {
             }
             Future<JSONObject> result;
             try {
-                result = commands.submit(() -> StepUpGate.callWithExemption(
-                        stepUpExempt, () -> VoiceIntentExecutor.execute(request)));
+                result = commands.submit(() -> withdrawnCommands.remove(callId) ? null
+                        : StepUpGate.callWithExemption(
+                                stepUpExempt, () -> VoiceIntentExecutor.execute(request)));
             } catch (RejectedExecutionException closed) {
                 return;
             }
@@ -1296,6 +1334,10 @@ public final class GenAiVoiceWebSocket {
                 String missing = "";
                 try {
                     JSONObject response = result.get(COMMAND_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+                    if (response == null) {
+                        logger.info("Realtime tool call withdrawn before it ran: intent=" + intent);
+                        return;
+                    }
                     code = response.optString("code", VoiceIntentExecutor.FAILED);
                     detail = response.optString("message", "");
                     token = response.optString("confirmToken", "");
@@ -1937,13 +1979,16 @@ public final class GenAiVoiceWebSocket {
                         + " ms (HTTP 101)");
                 try {
                     JSONObject setup = briefing != null
-                            ? briefingSetup(openAi, modelThisAttempt, instructions, briefing)
+                            ? briefingSetup(openAi, modelThisAttempt, instructions,
+                                    briefing, config.realtimeVoiceOrDefault())
                             : openAi
                             ? openAiSetup(
-                                    modelThisAttempt, instructions, farField)
+                                    modelThisAttempt, instructions, farField,
+                                    config.realtimeVoiceOrDefault())
                             : geminiSetup(
                                     modelThisAttempt, instructions, farField,
-                                    searchThisAttempt, searchFunctionThisAttempt);
+                                    searchThisAttempt, searchFunctionThisAttempt,
+                                    config.realtimeVoiceOrDefault());
                     String handle = resumeWith;
                     JSONObject resumption = openAi ? null
                             : setup.getJSONObject("setup").optJSONObject("sessionResumption");
@@ -2091,6 +2136,7 @@ public final class GenAiVoiceWebSocket {
                     return;
                 }
                 if ("input_audio_buffer.speech_started".equals(type)) {
+                    VoiceConfirmations.driverTurn(sessionId);
                     speechStarts++;
                     endOfSpeechAt = 0;
                     boolean bargeIn = openAiResponseActive;
@@ -2348,13 +2394,21 @@ public final class GenAiVoiceWebSocket {
                 JSONObject cancellation = event.optJSONObject("toolCallCancellation");
                 if (cancellation != null) {
                     toolCancellations++;
-                    logger.info("Realtime event: toolCallCancellation ids="
-                            + idsForLog(cancellation.optJSONArray("ids")));
+                    JSONArray ids = cancellation.optJSONArray("ids");
+                    logger.info("Realtime event: toolCallCancellation ids=" + idsForLog(ids));
+                    for (int i = 0; ids != null && i < ids.length(); i++) {
+                        withdrawnCommands.add(ids.optString(i, ""));
+                    }
                 }
                 if (cancelSearchCalls(cancellation)) return;
                 JSONObject content = event.optJSONObject(
                         "serverContent");
                 if (content == null) return;
+                // Gemini's own turn ended, or the driver cut it short: either way the driver has the floor.
+                // Its transcripts can come too late to tell.
+                if (content.optBoolean("interrupted", false) || content.optBoolean("turnComplete", false)) {
+                    VoiceConfirmations.driverTurn(sessionId);
+                }
                 if (content.optBoolean("interrupted", false)) {
                     interruptions++;
                     noteUserSpeech();
@@ -2471,6 +2525,19 @@ public final class GenAiVoiceWebSocket {
                 long calledAt = System.currentTimeMillis();
                 JSONArray responses = new JSONArray();
                 boolean oneCall = calls.length() == 1;
+                if (farField && briefing == null && severalCommands(calls)) {
+                    // "Both seat heaters on": the command thread runs them in the order given, and
+                    // each call gets its own toolResponse once it has run.
+                    logger.info("Realtime tool calls: " + calls.length() + " commands in one turn");
+                    sendJson(new JSONObject()
+                            .put("type", "state")
+                            .put("state", "thinking"));
+                    for (int i = 0; i < calls.length(); i++) {
+                        JSONObject call = calls.getJSONObject(i);
+                        runVoiceCommand(call.optJSONObject("args"), call.optString("id", ""));
+                    }
+                    return true;
+                }
                 for (int i = 0; i < calls.length(); i++) {
                     JSONObject call = calls.optJSONObject(i);
                     if (call == null) continue;

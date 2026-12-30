@@ -48,7 +48,7 @@
     <string name="cluster_layouts_stop_to_edit">Stop the layout before editing or deleting its preset</string>
     <string name="cluster_layouts_app_unavailable">An assigned app is no longer installed</string>
     <string name="cluster_layouts_unavailable">Layouts are unavailable on this platform</string>
-    <string name="cluster_layouts_di5_unavailable">Layouts are unavailable in DI5 mode. This firmware’s overlay route has not been verified.</string>
+    <string name="cluster_layouts_di5_unavailable">Layouts are unavailable in DiLink 5 mode. They have not been verified on this firmware yet.</string>
     <string name="cluster_layouts_no_apps">No installed apps were found. RoadSense is still available.</string>
     <string name="cluster_layouts_intro">Arrange your cluster around the apps you use.</string>
     <string name="cluster_layouts_touch_help">Touch a pane in the cluster mirror to select it for Back, Home and volume controls.</string>

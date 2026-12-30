@@ -69,8 +69,15 @@ final class SftpDestination implements Destination {
         }
     }
 
+    private final JSONObject cleanupSecrets;
+
     SftpDestination(String destId, JSONObject params, HttpFactory.ProxyMode proxyMode) {
+        this(destId, params, proxyMode, null);
+    }
+
+    SftpDestination(String destId, JSONObject params, HttpFactory.ProxyMode proxyMode, JSONObject cleanupSecrets) {
         this.destId = destId;
+        this.cleanupSecrets = cleanupSecrets;
         this.host = params.optString("host", "").trim();
         if (host.isEmpty()) throw new IllegalArgumentException("SFTP host required");
         this.port = params.optInt("port", 22);
@@ -174,10 +181,13 @@ final class SftpDestination implements Destination {
         if (pin.isEmpty()) {
             throw new DestError(DestError.Kind.PERMANENT, Messages.get("errors.safekeep_sftp_host_key_unconfirmed"));
         }
-        JSONObject s = SafeKeepSecrets.get(destId);
+        JSONObject s = cleanupSecrets != null ? cleanupSecrets : SafeKeepSecrets.get(destId);
         List<Proxy> routes = proxies();
         DestError last = null;
+        long deadline = cleanupSecrets == null ? 0 : System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(3);
         for (Proxy proxy : routes) {
+            if (cleanupSecrets != null && (Thread.currentThread().isInterrupted()
+                    || deadline - System.nanoTime() <= 0)) break;
             Session session = null;
             PinnedHostKeys repo = new PinnedHostKeys(pin, pinBlob);
             try {
@@ -195,11 +205,12 @@ final class SftpDestination implements Destination {
                 session.setConfig("StrictHostKeyChecking", "yes");
                 session.setConfig("PreferredAuthentications", "publickey,password,keyboard-interactive");
                 session.setServerAliveInterval(15_000);
-                session.setTimeout(30_000);
+                session.setTimeout(cleanupSecrets == null ? 30_000 : 2_000);
                 if (proxy != null) session.setProxy(proxy);
-                session.connect(15_000);
+                int timeout = cleanupSecrets == null ? 15_000 : 2_000;
+                session.connect(timeout);
                 ChannelSftp ch = (ChannelSftp) session.openChannel("sftp");
-                ch.connect(15_000);
+                ch.connect(timeout);
                 Conn c = new Conn(session, ch);
                 lastFingerprint = repo.seen;
                 return c;
@@ -216,7 +227,9 @@ final class SftpDestination implements Destination {
                 last = new DestError(DestError.Kind.NETWORK, "SFTP: " + msg);
             }
         }
-        throw last != null ? last : new DestError(DestError.Kind.NETWORK, "SFTP: no route");
+        // All permitted routes failed before a channel could be established.
+        // Give the queue a short destination-wide cooldown, not just a per-file retry.
+        throw DestError.destinationUnavailable(last != null ? last.getMessage() : "SFTP: no route", 30_000L);
     }
 
     private volatile String lastFingerprint;
@@ -358,18 +371,43 @@ final class SftpDestination implements Destination {
             }
             return offset + len;
         } catch (SftpException e) {
-            DestError err = fullDiskOr(c, job, offset, map("SFTP write", e));
-            release(job);
-            throw err;
-        } catch (java.io.IOException e) {
-            if (job.cancelled()) {
+            try {
+                if (job.cancelled()) throw DestError.aborted();
+                throw writeError(c, job, offset, map("SFTP write", e), e);
+            } finally {
                 release(job);
-                throw DestError.aborted();
             }
-            DestError err = fullDiskOr(c, job, offset, DestError.network(e));
-            release(job);
-            throw err;
+        } catch (java.io.IOException e) {
+            try {
+                if (job.cancelled()) throw DestError.aborted();
+                throw writeError(c, job, offset,
+                        new DestError(DestError.Kind.NETWORK, "SFTP write: " + e.getMessage()), e);
+            } finally {
+                release(job);
+            }
         }
+    }
+
+    private DestError writeError(Conn c, UploadJob job, long offset, DestError fallback, Throwable cause) {
+        if (shouldProbeDisk(fallback, cause) && c.session.isConnected() && c.sftp.isConnected()) {
+            return fullDiskOr(c, job, offset, fallback);
+        }
+        return fallback;
+    }
+
+    /** Only an ambiguous write failure on a usable transport warrants another SFTP round trip. */
+    static boolean shouldProbeDisk(DestError fallback, Throwable cause) {
+        if (fallback.kind != DestError.Kind.NETWORK) return false;
+        // JSch sometimes exposes a closed channel as an IOException with only a message.
+        for (int depth = 0; cause != null && depth < 8; depth++, cause = cause.getCause()) {
+            if (cause instanceof java.net.SocketException || cause instanceof java.net.SocketTimeoutException
+                    || cause instanceof java.io.EOFException) return false;
+            String message = String.valueOf(cause.getMessage()).toLowerCase(java.util.Locale.ROOT);
+            if (message.contains("inputstream is closed") || message.contains("stream closed")
+                    || message.contains("channel is not opened") || message.contains("session is down")
+                    || message.contains("connection reset") || message.contains("broken pipe")) return false;
+        }
+        return true;
     }
 
     /** Servers report a full disk as a generic failure: ask how much room is left before retrying. */
