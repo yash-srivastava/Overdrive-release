@@ -608,6 +608,55 @@ public class BarTopTest {
     }
 
     @Test
+    public void lateLanding_startsTheCountAgain() {
+        Unit u = up();
+        u.expandOpens = false;
+        u.swipeOpens = false;
+        u.top.openPullDown(700);
+        u.advance(3_000L);
+        assertEquals(BarContract.TOP_ASIDE_PULLDOWN, state(u.top).topAside);
+        // The panel lands about 1 s after the failure was marked: our open, late.
+        u.pull = TopDumps.PULL_OPEN;
+        u.advance(2_000L);
+        u.pull = TopDumps.PULL_CLOSED;
+        u.advance(1_000L);
+        assertEquals("aside ends with the panel, not after 60 s", BarContract.TOP_ASIDE_NONE, state(u.top).topAside);
+        // A failure again: the first in a row, aside, not off.
+        u.top.openPullDown(700);
+        u.advance(5_000L);
+        BarState s = state(u.top);
+        assertEquals("seen open between, so this is 1 of 2", BarContract.TOP_OK, s.topSupport);
+        assertEquals(BarContract.TOP_ASIDE_PULLDOWN, s.topAside);
+        assertTrue(u.shown);
+        u.advance(BarTop.PULL_FAILED_ASIDE_MS);
+        assertEquals(BarContract.TOP_ASIDE_NONE, state(u.top).topAside);
+    }
+
+    @Test
+    public void bydsOwnOpenLateInTheAside_stillTurnsOff() {
+        Unit u = up();
+        u.expandOpens = false;
+        u.swipeOpens = false;
+        u.top.openPullDown(700);
+        u.advance(3_000L);
+        assertEquals(BarContract.TOP_ASIDE_PULLDOWN, state(u.top).topAside);
+        // BYD's bar swiped just past the late window: not a late landing, count stays.
+        u.advance(BarTop.PULL_LATE_MS);
+        u.pull = TopDumps.PULL_OPEN;
+        u.advance(2_000L);
+        u.pull = TopDumps.PULL_CLOSED;
+        u.advance(BarTop.PULL_FAILED_ASIDE_MS);
+        assertEquals(BarContract.TOP_ASIDE_NONE, state(u.top).topAside);
+        u.top.openPullDown(700);
+        u.advance(5_000L);
+        BarState s = state(u.top);
+        assertEquals(BarContract.TOP_PULLDOWN_FAILED, s.topSupport);
+        assertEquals(BarContract.TOP_ASIDE_OFF, s.topAside);
+        assertEquals(BarContract.PHASE_FAILED, s.topPhase);
+        assertFalse(u.shown);
+    }
+
+    @Test
     public void pullDownReplay_waitsForTheBandsFingerUp() {
         Unit u = up();
         u.expandOpens = false;
