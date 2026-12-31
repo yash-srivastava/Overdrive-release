@@ -285,6 +285,11 @@ public final class VehicleActuatorBridge {
         return ticket == null ? request.call() : ticket.callIfActive(request, cancelledResult);
     }
 
+    /** Daemon side: this thread is dispatching a phone-key (proximity) command. */
+    public static boolean isProximityCommand() {
+        return PROXIMITY_COMMAND_SCOPE.get() != null;
+    }
+
     /** The daemon binds only automated proximity dispatches; manual control is unchanged. */
     public static <T> T withProximityCommand(
             com.overdrive.app.remoteaccess.DiLink5ProximityCommandGuard.Scope scope,

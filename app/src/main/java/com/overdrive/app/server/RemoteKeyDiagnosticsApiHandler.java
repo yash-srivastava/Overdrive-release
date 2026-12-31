@@ -1,6 +1,8 @@
 package com.overdrive.app.server;
 
 import com.overdrive.app.byd.RemoteKeyControl;
+import com.overdrive.app.byd.dilink5.DirectDoorWrite;
+import com.overdrive.app.camera.dilink5.DiLink5Platform;
 import com.overdrive.app.config.UnifiedConfigManager;
 import com.overdrive.app.daemon.CameraDaemon;
 import com.overdrive.app.logging.DaemonLogger;
@@ -12,12 +14,13 @@ import java.io.OutputStream;
 
 /**
  * Remote-key diagnostics API — the experimental command-format selector and the MCU readiness
- * gate toggle, plus a read-only status snapshot. Two settings, both under the {@code vehicle}
+ * gate toggle, plus a read-only status snapshot. Three settings, all under the {@code vehicle}
  * section:
  * <ul>
  *   <li>{@code remoteKeyFrameFormat} = {@code "fixed"} (default) | {@code "dynamic"}</li>
  *   <li>{@code remoteKeyMcuReadyGateDisabled} = boolean (default false → gate ON). Exposed to the
  *       UI as {@code mcuReadyGate} (enabled), i.e. the inverse of the stored flag.</li>
+ *   <li>{@code directDoorWrite} = boolean (default false; DiLink 5 only, see {@link DirectDoorWrite})</li>
  * </ul>
  *
  * <p>Endpoints:
@@ -66,6 +69,8 @@ public class RemoteKeyDiagnosticsApiHandler {
         boolean mcuReadyGate();
         boolean localRailEnabled();
         int mcuStatus();
+        boolean directDoorWriteSupported();
+        boolean directDoorWrite();
         /** Persist the {@code vehicle}-section patch (per-key merge); true on success. */
         boolean save(JSONObject patch);
     }
@@ -77,6 +82,8 @@ public class RemoteKeyDiagnosticsApiHandler {
         public int mcuStatus() {
             return RemoteKeyControl.readMcuStatus(CameraDaemon.getAppContext());
         }
+        public boolean directDoorWriteSupported() { return DiLink5Platform.isSelected(); }
+        public boolean directDoorWrite() { return DirectDoorWrite.isSwitchedOn(); }
         public boolean save(JSONObject patch) {
             return UnifiedConfigManager.runUnderConfigLock(
                     () -> UnifiedConfigManager.setVehicle(patch));
@@ -90,6 +97,8 @@ public class RemoteKeyDiagnosticsApiHandler {
         response.put("mcuReadyGate", config.mcuReadyGate());
         response.put("localRailEnabled", config.localRailEnabled());
         response.put("mcuStatus", config.mcuStatus());
+        response.put("directDoorWriteSupported", config.directDoorWriteSupported());
+        response.put("directDoorWrite", config.directDoorWrite());
         HttpResponse.sendJson(out, response.toString());
     }
 
@@ -132,6 +141,19 @@ public class RemoteKeyDiagnosticsApiHandler {
             patch.put("remoteKeyMcuReadyGateDisabled", !((Boolean) raw));
         }
 
+        if (incoming.has("directDoorWrite")) {
+            Object raw = incoming.opt("directDoorWrite");
+            if (!(raw instanceof Boolean)) {
+                HttpResponse.sendJsonError(out, "directDoorWrite must be a boolean");
+                return;
+            }
+            if ((Boolean) raw && !config.directDoorWriteSupported()) {
+                HttpResponse.sendJsonError(out, "directDoorWrite needs a DiLink 5 car");
+                return;
+            }
+            patch.put(DirectDoorWrite.CONFIG_KEY, raw);
+        }
+
         if (patch.length() == 0) {
             HttpResponse.sendJsonError(out, "Nothing to update");
             return;
@@ -150,6 +172,8 @@ public class RemoteKeyDiagnosticsApiHandler {
         response.put("mcuReadyGate", config.mcuReadyGate());
         response.put("localRailEnabled", config.localRailEnabled());
         response.put("mcuStatus", config.mcuStatus());
+        response.put("directDoorWriteSupported", config.directDoorWriteSupported());
+        response.put("directDoorWrite", config.directDoorWrite());
         HttpResponse.sendJson(out, response.toString());
     }
 }

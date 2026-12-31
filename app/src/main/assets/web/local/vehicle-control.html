@@ -957,6 +957,17 @@
                                         <span class="toggle-slider"></span>
                                     </label>
                                 </div>
+                                <!-- DiLink 5 only: shown when the car reports directDoorWriteSupported. -->
+                                <div class="vc-safety-row" id="vcRkdiagDirectRow" style="display:none;">
+                                    <div class="vc-safety-info">
+                                        <span class="vc-safety-name" id="vcRkdiagDirectName" data-i18n="vehicle.rkdiag_direct">Experimental: direct door command (BYD UI method)</span>
+                                        <span class="vc-safety-desc" id="vcRkdiagDirectDesc" data-i18n="vehicle.rkdiag_direct_desc">Lock and Unlock send the single door command the BYD UI app uses, with no BYD Cloud fallback from the Lock and Unlock buttons. Unlocking by phone proximity does not change. Reported working on one DiLink 5 car while switched on; keep a key with you.</span>
+                                    </div>
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" role="switch" id="vcRkdiagDirect" aria-labelledby="vcRkdiagDirectName" aria-describedby="vcRkdiagDirectDesc">
+                                        <span class="toggle-slider"></span>
+                                    </label>
+                                </div>
                                 <div class="vc-rkdiag-status-grid">
                                     <div class="vc-rkdiag-stat"><span class="vc-safety-desc" data-i18n="vehicle.rkdiag_mcu_status">Live MCU status</span><span id="vcRkdiagMcuStatus">—</span></div>
                                     <div class="vc-rkdiag-stat"><span class="vc-safety-desc" data-i18n="vehicle.rkdiag_active_format">Active format</span><span id="vcRkdiagActiveFormat">—</span></div>
@@ -1086,7 +1097,7 @@
                 '../shared/vendor/gsap.min.js?v=12'
             ];
             var chain = window.VC_LITE ? [] : window.VC_VENDOR_CHAIN.slice();
-            chain.push('../shared/vehicle-control.js?v=vclite72');
+            chain.push('../shared/vehicle-control.js?v=vclite73');
             for (var i = 0; i < chain.length; i++) {
                 var s = document.createElement('script');
                 s.src = chain[i];

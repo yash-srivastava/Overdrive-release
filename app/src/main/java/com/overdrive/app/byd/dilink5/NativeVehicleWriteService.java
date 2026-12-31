@@ -43,7 +43,7 @@ public final class NativeVehicleWriteService extends Binder {
             "com.overdrive.app.vehicle.ITailgateStopCallback";
     public static final int TX_NOTIFY_TAILGATE_STOP = IBinder.FIRST_CALL_TRANSACTION;
     public static final int TX_OFFER = IBinder.FIRST_CALL_TRANSACTION;
-    private static final int AUTOSERVICE_WRITE_TRANSACTION = 6;
+    static final int AUTOSERVICE_WRITE_TRANSACTION = 6;
 
     private static volatile NativeVehicleWriteService instance;
     private static volatile NativeVehicleBinderHandoff handoff;
@@ -454,7 +454,7 @@ public final class NativeVehicleWriteService extends Binder {
                 && speedKmh >= 0.0 && speedKmh <= 80.0;
     }
 
-    private static IBinder resolveAutoservice() {
+    static IBinder resolveAutoservice() {
         try {
             Class<?> sm = Class.forName("android.os.ServiceManager");
             Object value = sm.getMethod("getService", String.class)

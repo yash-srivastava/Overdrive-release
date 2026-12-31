@@ -4103,6 +4103,12 @@ public final class VehicleCommandRouter {
     private static boolean executeSdkCommand(VehicleCommand cmd) {
         BydDataCollector collector = BydDataCollector.getInstance();
         if (shouldDispatchViaDiLink5Bridge(cmd)) {
+            // Proximity keeps its own path: it carries a scope the bridge re-checks before the write.
+            if ((cmd instanceof LockCommand || cmd instanceof UnlockCommand)
+                    && !com.overdrive.app.byd.VehicleActuatorBridge.isProximityCommand()
+                    && com.overdrive.app.byd.dilink5.DirectDoorWrite.isActive()) {
+                return com.overdrive.app.byd.dilink5.DirectDoorWrite.write(cmd instanceof LockCommand);
+            }
             return com.overdrive.app.byd.VehicleActuatorBridge.dispatchDiLink5Command(
                     collector.getRuntimeContext(), cmd);
         }

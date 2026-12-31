@@ -105,6 +105,20 @@ public class RemoteKeyDiagnosticsApiHandlerTest {
         assertFalse(gateOnly.lastPatch.has("remoteKeyFrameFormat"));
     }
 
+    @Test public void directDoorWriteIsABooleanAndNeedsDiLink5() throws Exception {
+        FakeConfig cfg = new FakeConfig();
+        assertTrue(get(cfg).contains("\"directDoorWrite\":false"));
+        assertTrue(post(cfg, "{\"directDoorWrite\":\"true\"}").contains("\"success\":false"));
+        cfg.directSupported = false;
+        assertTrue(post(cfg, "{\"directDoorWrite\":true}").contains("\"success\":false"));
+        assertEquals(0, cfg.saveCalls);
+
+        cfg.directSupported = true;
+        assertTrue(post(cfg, "{\"directDoorWrite\":true}").contains("\"success\":true"));
+        assertTrue(cfg.lastPatch.getBoolean("directDoorWrite"));
+        assertEquals(1, cfg.lastPatch.length());
+    }
+
     @Test public void postSaveFailureReturnsAnError() throws Exception {
         FakeConfig cfg = new FakeConfig();
         cfg.saveResult = false;
@@ -132,6 +146,8 @@ public class RemoteKeyDiagnosticsApiHandlerTest {
         boolean mcuReadyGate = true;
         boolean localRailEnabled = true;
         int mcuStatus = -1;
+        boolean directSupported = true;
+        boolean direct;
         boolean saveResult = true;
         int saveCalls;
         JSONObject lastPatch;
@@ -140,6 +156,8 @@ public class RemoteKeyDiagnosticsApiHandlerTest {
         public boolean mcuReadyGate() { return mcuReadyGate; }
         public boolean localRailEnabled() { return localRailEnabled; }
         public int mcuStatus() { return mcuStatus; }
+        public boolean directDoorWriteSupported() { return directSupported; }
+        public boolean directDoorWrite() { return direct; }
 
         public boolean save(JSONObject patch) {
             saveCalls++;
