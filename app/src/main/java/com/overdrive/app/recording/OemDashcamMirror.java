@@ -28,6 +28,18 @@ public final class OemDashcamMirror {
         kickLifecycle();
     }
 
+    /** True while the OEM dashcam pipeline has its camera open. */
+    public static boolean isDashcamCameraOpen() {
+        com.overdrive.app.camera.OemDashcamPipeline oem = oemPipeline();
+        return oem != null && oem.isRunning();
+    }
+
+    /** The gear left R with the pano dashcam recording: start a mirror that waited (#2898). */
+    public static void onReverseEnded() {
+        com.overdrive.app.camera.OemDashcamPipeline oem = oemPipeline();
+        if (oem == null || !oem.isRecording()) onPanoRecordingStarted();
+    }
+
     /** Pano dashcam stopped writing cam_*.mp4. Stop the OEM mirror iff smart;
      *  applyTriggerLifecycleFromUcm decides whether the pipeline can fully
      *  tear down (no other consumer left) or merely stop recording.
@@ -91,6 +103,12 @@ public final class OemDashcamMirror {
         try {
             return com.overdrive.app.config.UnifiedConfigManager.getOemRecordingMode();
         } catch (Throwable t) { return "off"; }
+    }
+
+    private static com.overdrive.app.camera.OemDashcamPipeline oemPipeline() {
+        try {
+            return com.overdrive.app.daemon.CameraDaemon.getOemDashcamPipeline();
+        } catch (Throwable t) { return null; }
     }
 
     private static void kickLifecycle() {
