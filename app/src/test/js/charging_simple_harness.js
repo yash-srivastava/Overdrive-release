@@ -1,8 +1,8 @@
 'use strict';
 
 // Run with: node app/src/test/js/charging_simple_harness.js
-// The new interface's Charging page: one month, figures only as sure as their charges, nothing written or claimed
-// that the car did not say, nothing in classic.
+// The new interface's Charging page: one month, one charge, figures only as sure as their charges, nothing written
+// or claimed that the car did not say, nothing in classic.
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -40,20 +40,25 @@ function open(ui) {
             state.requests.push({ url, options: options || {}, resolve, reject });
         }),
         BYD: {
-            i18n: { t: (k, v) => k.replace('charge.simple.', '') + (v ? '(' + Object.values(v).join(',') + ')' : ''), plural: (k, n) => 'charges(' + n + ')', getLang: () => 'en' },
+            i18n: { t: (k, v) => k.replace('charge.simple.', '') + (v ? '(' + Object.values(v).join(',') + ')' : ''), plural: (k, n) => 'charges(' + n + ')', getLang: () => 'en', onChange: fn => { state.language = fn; } },
             units: { money: (v, s, d) => s + v.toFixed(d), num: (v, d) => Number(v).toFixed(d), dist: v => Math.round(v) + ' km', minuteSuffix: () => 'm', hourSuffix: () => 'h' },
             clock: { time: d => ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2) },
             utils: { toast: m => state.toasts.push(m), confirmDialog: o => { state.asked.push(o.title); return Promise.resolve(state.answer); } }
         }
     };
     sandbox.window = sandbox;
+    sandbox.scrollTo = (x, y) => { sandbox.scrollY = y; };
+    sandbox.scrollY = 0;
+    state.sandbox = sandbox;
     vm.runInNewContext(src, sandbox, { filename: 'charging.js' });
     const p = sandbox.page;
     const drawCards = p._renderSessionCards;
     // Classic drawing is not under test.
     ['_renderLiveTile', '_renderSummaryCharts', '_renderSessionCards', '_renderSummaryStrip', '_showSkeleton', '_hideSkeleton', 'renderTariffs',
         '_renderLocationFilterControl', '_renderTariffFallbackNote', '_ensureLocationSessions', '_syncTabPresentation', '_repaintAll', '_nameAdvancedTile',
-        '_pageIsVisible', 'renderCircleGauge'].forEach((name) => { if (name in p) p[name] = () => {}; });
+        '_pageIsVisible', 'renderCircleGauge', '_clearDetailHoverState'].forEach((name) => { if (name in p) p[name] = () => {}; });
+    state.drawn = 0;
+    p._renderDetailCharts = () => { state.drawn++; };
     p.currency = '€';
     return { p, els, state, cards, get, sandbox, drawCards };
 }
@@ -71,7 +76,7 @@ const posts = env => env.state.requests.filter(r => r.options.method === 'POST')
 
 const HOME = { id: 't1', label: 'Home', lat: 48.85, lng: 2.12, radiusM: 150, acRate: 0.18, currency: '€', enabled: true };
 const WORK = { id: 't2', label: 'Work', lat: 48.89, lng: 2.24, radiusM: 150, acRate: 0.12, currency: '€', enabled: true };
-const row = o => Object.assign({ id: 1, startTime: new Date(2026, 11, 20, 22, 0).getTime(), inProgress: false, startSoc: 40, endSoc: 80, energyAdded: 30, energySource: 'metered_counter',
+const row = o => Object.assign({ id: 1, startTime: new Date(2026, 11, 20, 22, 0).getTime(), endTime: new Date(2026, 11, 21, 2, 40).getTime(), inProgress: false, startSoc: 40, endSoc: 80, energyAdded: 30, energySource: 'metered_counter',
     energyIncomplete: false, energyEstimated: false, powerDataQuality: 'valid', isDc: false, cost: 5, currency: '€', durationMinutes: 280, lat: null, lng: null, placeLabel: null, tariffId: '', tariffLabel: '' }, o);
 const atHome = { lat: HOME.lat, lng: HOME.lng }, atWork = { lat: WORK.lat, lng: WORK.lng };
 const summary = o => Object.assign({ lifetimeSessions: 61, lifetimeEnergyKwh: 1874, live: { charging: false, socPercent: 64, rangeKm: 267, sohPercent: 97 } }, o);
@@ -281,7 +286,9 @@ async function loaded(rows, o) {
         const { p, get } = env;
         p.tariffs = [Object.assign({}, HOME, { label: bad })];
         p.renderSimple();
-        ['chList', 'chMonthBody', 'chNowWhere'].forEach(id => {
+        p.showDetail(9);
+        await flush();
+        ['chList', 'chMonthBody', 'chNowWhere', 'chDetailUnder', 'chDetailFigures'].forEach(id => {
             assert.ok(get(id).innerHTML.includes('&lt;img') && !get(id).innerHTML.includes('<img'), id);
         });
     }
@@ -402,13 +409,185 @@ async function loaded(rows, o) {
         p.saveTariff();
         assert.strictEqual(JSON.parse(posts(env)[0].options.body).currency, 'CHF');
     }
+    // ---- one charge: date and time as title, cost first, opened at the top and left where the list was
+    {
+        const env = await loaded([row(Object.assign({ id: 7, avgPower: 6.7, peakPower: 7.2, rangeGained: 232, electricityRate: 0.18, tariffId: 't1', tariffLabel: 'Home', tempAvg: 22, startOdometerKm: 18000, kmSinceLastCharge: 148 }, atHome))]);
+        const { p, get, state } = env;
+        state.sandbox.scrollY = 700;
+        p.showDetail(7);
+        assert.strictEqual(state.sandbox.scrollY, 0);
+        await flush();
+        assert.ok(!/AC|charge\.type/.test(get('detailTitle').textContent) && get('detailTitle').textContent.includes('22:00'));
+        const figures = () => get('chDetailFigures').innerHTML;
+        const labels = [...figures().matchAll(/<span>([a-z_]+)<\/span>/g)].map(m => m[1]);
+        assert.deepStrictEqual(labels, ['detail_cost', 'energy_added', 'duration', 'battery', 'range_added', 'avg_power', 'charger', 'detail_price']);
+        assert.ok(figures().includes('<b><bdi>6.7 kW</bdi></b>') && figures().includes('<b><bdi>\u200e~232 km</bdi></b>') && figures().includes('charger_normal') && figures().includes('cs-location">Home'));
+        assert.ok(get('chDetailUnder').innerHTML.includes('estimated'), 'the range is always an estimate');
+        assert.ok(get('chDetailDelete').cls['ts-off'] && !get('chDetailUnder').innerHTML.includes('editCost'), 'nothing to write before the car gave the charge');
+        // Curves: nothing claimed while they load, and a failure is not "none".
+        assert.strictEqual(get('chDetailCurves').textContent, '');
+        await answer(env, '/api/charging/7/samples', { success: true, samples: [] });
+        assert.strictEqual(get('chDetailCurves').textContent, 'no_curves');
+        await answer(env, '/api/charging/7', { success: true, session: row({ id: 7 }) });
+        assert.ok(!get('chDetailDelete').cls['ts-off'] && get('chDetailUnder').innerHTML.includes('editCost') && get('chDetailUnder').innerHTML.includes('change_cost'));
+        p.simpleMore();
+        assert.ok(get('chargingDetail').cls['cs-more'] && get('chMoreBtn').attr['aria-expanded'] === 'true');
+        p.showDetail(7);
+        await flush();
+        assert.ok(!get('chargingDetail').cls['cs-more'], '"More details" is closed on each open');
+        p.hideDetail();
+        assert.strictEqual(state.sandbox.scrollY, 700);
+    }
+    // ---- curves: a failed read, and a charge older than the car keeps them
+    for (const [when, ok, note] of [[NOW - 61 * 86400000, true, 'curves_old'], [NOW, false, 'curves_failed']]) {
+        const env = await loaded([row({ id: 7, startTime: when })]);
+        env.p.showDetail(7);
+        await answer(env, '/api/charging/7/samples', ok ? { success: true, samples: [] } : { success: false });
+        assert.strictEqual(env.get('chDetailCurves').textContent, note);
+    }
+    // ---- how it ended: a known reason in words, never a raw code
+    for (const [stopSource, shown] of [['edge-unplug', true], ['some-new-code', false], [undefined, false]]) {
+        const { p, get, sandbox } = await loaded([row({ id: 7, stopSource })]);
+        const t = sandbox.BYD.i18n.t;
+        sandbox.BYD.i18n.t = (k, v) => (k === 'charge.stop_source_edge_unplug' ? 'Unplugged' : t(k, v));
+        p.showDetail(7);
+        await flush();
+        const facts = get('chDetailFacts').innerHTML;
+        assert.strictEqual(facts.includes('<bdi>Unplugged</bdi></b><span>ended'), shown);
+        assert.ok(!facts.includes('some-new-code') && facts.includes('>ended<') === shown);
+    }
+    // ---- wrong and partial figures
+    {
+        const { p, get, state } = await loaded([row({ id: 7, energyAdded: 50, avgPower: 30, peakPower: 40, rangeGained: 300, electricityRate: 0.2, cost: 10, powerDataQuality: 'poisoned' }),
+            row({ id: 8, energyAdded: 5, cost: 1, rangeGained: 30, energyIncomplete: true, electricityRate: 0.2 }),
+            row({ id: 9, energyAdded: 5, cost: 1, energyIncomplete: true, electricityRate: 0.2, tariffId: 't1' })]);
+        p.showDetail(7);
+        await flush();
+        const figures = get('chDetailFigures').innerHTML;
+        ['energy_added', 'range_added', 'avg_power', 'detail_price'].forEach(k => assert.ok(!figures.includes('>' + k + '<'), 'no ' + k + ' from contradictory data'));
+        assert.ok(figures.includes('€10.00') && !get('chDetailFacts').innerHTML.includes('peak'));
+        assert.ok(get('detailQualityWarning').innerHTML.includes('wrong_figures') && !get('detailQualityWarning').innerHTML.includes('quality-info'));
+        get('detailQualityWarning').innerHTML = get('detailTitle').textContent = '';
+        state.language();
+        assert.ok(get('detailQualityWarning').innerHTML.includes('wrong_figures') && get('detailTitle').textContent, 'said again in the new language');
+        p.showDetail(8);
+        await flush();
+        assert.ok(get('chDetailFigures').innerHTML.includes('at_least(5.0) kWh') && get('chDetailFigures').innerHTML.includes('at_least(€1.00)'));
+        assert.ok(get('chDetailUnder').innerHTML.includes('part_missing'));
+        assert.ok(!get('chDetailFigures').innerHTML.includes('detail_price'), 'a price made from a part of the energy');
+        p.showDetail(9);
+        await flush();
+        assert.ok(get('chDetailFigures').innerHTML.includes('€0.20'), 'the price of the place is known');
+    }
+    // ---- a failed or saved-copy read: the row's figures stay, nothing to change
+    for (const copy of [false, true]) {
+        const env = await loaded([row({ id: 7 })]);
+        const { p, get } = env;
+        p.showDetail(7);
+        await answer(env, '/api/charging/7', copy ? { success: true, session: row({ id: 7 }) } : { success: false }, copy);
+        assert.strictEqual(!get('chDetailFail').cls['ts-off'], !copy);
+        assert.ok(get('chDetailFigures').innerHTML.includes('€5.00'));
+        assert.ok(get('chDetailDelete').cls['ts-off'] && !get('chDetailUnder').innerHTML.includes('editCost'));
+        // Retry, as the button does it: read again, the failure gone, the charge can be changed.
+        if (!copy) {
+            assert.ok(/id="chDetailFail"[\s\S]{0,200}onclick="CHARGING\.showDetail\(CHARGING\.currentSessionId\)"/.test(html));
+            p.showDetail(p.currentSessionId);
+            await answer(env, '/api/charging/7', { success: false });   // the curves of the first try
+            await answer(env, '/api/charging/7', { success: true, session: row({ id: 7 }) });
+            assert.ok(get('chDetailFail').cls['ts-off'] && !get('chDetailDelete').cls['ts-off']);
+        }
+        // The car answers again while the charge is open: read once more, then no longer.
+        p.showDetail(7);
+        await answer(env, '/api/charging/7/samples', { success: true, samples: [] });
+        await answer(env, '/api/charging/7/samples', { success: true, samples: [] });
+        await answer(env, '/api/charging/7', copy ? { success: true, session: row({ id: 7 }) } : { success: false }, copy);
+        assert.ok(get('chDetailDelete').cls['ts-off']);
+        const reads = () => env.state.requests.filter(r => /charging\/7$/.test(r.url)).length, before = reads();
+        const tick = async (saved) => { p._loadCurrentLivePair(); await answer(env, '/api/charging/overview', { success: true, summary: summary(), sessions: [row({ id: 7 })] }, saved); };
+        await tick();
+        assert.strictEqual(reads(), before + 1);
+        await answer(env, '/api/charging/7', { success: true, session: row({ id: 7 }) }, true);
+        assert.ok(get('chDetailDelete').cls['ts-off'], 'a saved copy again: still nothing to change');
+        await tick();
+        await answer(env, '/api/charging/7', { success: true, session: row({ id: 7 }) });
+        assert.ok(get('chDetailFail').cls['ts-off'] && !get('chDetailDelete').cls['ts-off'] && get('chDetailUnder').innerHTML.includes('editCost'));
+        await tick(true);
+        assert.ok(get('chDetailDelete').cls['ts-off'], 'the car is gone again');
+        await tick();
+        assert.strictEqual(reads(), before + 2, 'the car gave it: not read again');
+        p.showDetail(99);
+        await flush();
+        assert.ok(get('chDetailCard').cls['ts-off'] && get('detailTitle').textContent === '', 'no figure of the charge before');
+        assert.ok(get('chDetailFail').cls['ts-off'], 'nor its failure');
+    }
+    // ---- under way, from another month: the power is live, the charge is read again, nothing to change
+    {
+        const live = { charging: true, socPercent: 47, powerKw: 6.9, powerSource: 'measured', timeToFullMin: 380 };
+        const open9 = row({ id: 9, inProgress: true, chargingNow: true, endTime: 0, energyAdded: 9.6, cost: 1.73, avgPower: 6.5, durationMinutes: 85 });
+        const env = await loaded([], { summary: { live } });
+        const { p, get, state } = env;
+        await answer(env, 'days=0&limit=5', { success: true, sessions: [open9] });
+        p.showDetail(9);
+        await answer(env, '/api/charging/9', { success: true, session: open9 });
+        await answer(env, '/api/charging/9/samples', { success: true, samples: [] });
+        const figures = () => get('chDetailFigures').innerHTML;
+        assert.ok(figures().includes('<b><bdi>6.9 kW</bdi></b><span>power_now') && figures().includes('time_so_far'));
+        assert.ok(get('chDetailDelete').cls['ts-off'] && !get('chDetailUnder').innerHTML.includes('editCost'));
+        assert.ok(get('chDetailFacts').innerHTML.includes('to_full'));
+        assert.strictEqual(get('chDetailCurves').textContent, '', 'its curve is only not there yet');
+        assert.ok(get('chPager').cls['is-none'], 'not in the month shown');
+        p._loadCurrentLivePair();
+        await answer(env, '/api/charging/overview', { success: true, summary: summary({ live: Object.assign({}, live, { powerKw: 3.2 }) }), sessions: [] });
+        assert.ok(figures().includes('<b><bdi>3.2 kW</bdi></b>'), 'the power follows the car');
+        // A power the car only assumes is not shown as live, nor one of a car that stopped charging.
+        for (const [o, label] of [[{ powerSource: 'nominalPlaceholder' }, 'time_so_far'], [{ charging: false }, 'duration']]) {
+            await answer(env, '/api/charging/9', { success: true, session: open9 });
+            p._loadCurrentLivePair();
+            await answer(env, '/api/charging/overview', { success: true, summary: summary({ live: Object.assign({}, live, o) }), sessions: [] });
+            assert.ok(!figures().includes('power_now') && figures().includes('>' + label + '<'), label);
+        }
+        await answer(env, '/api/charging/9', { success: true, session: Object.assign({}, open9, { inProgress: false, endTime: NOW, cost: 2.5 }) });
+        assert.ok(figures().includes('€2.50') && figures().includes('<b><bdi>6.5 kW</bdi></b><span>avg_power') && !get('chDetailDelete').cls['ts-off']);
+        assert.strictEqual(get('chDetailCurves').textContent, '', 'nor said once it ended');
+        assert.strictEqual(state.requests.filter(r => r.options.method === 'POST').length, 0);
+    }
+    // ---- cost and delete: the prefilled amount sends nothing, Cancel sends nothing
+    {
+        const env = await loaded([row({ id: 7, cost: 5.004 })]);
+        const { p, get, state } = env;
+        p.showDetail(7);
+        await answer(env, '/api/charging/7', { success: true, session: row({ id: 7, cost: 5.004 }) });
+        let asked, typed = '5.00';
+        state.sandbox.BYD.utils.promptDialog = o => { asked = o; return Promise.resolve(typed); };
+        await p.editCost();
+        assert.deepStrictEqual([asked.title, asked.label, asked.value], ['pay_title', 'pay_label(€)', '5.00']);
+        assert.strictEqual(posts(env).length, 0);
+        typed = '6';
+        await p.editCost();
+        assert.strictEqual(posts(env)[0].options.body, '{"cost":6}');
+        state.answer = false;
+        p.deleteCurrent();
+        await flush();
+        assert.deepStrictEqual(state.asked, ['delete_title']);
+        assert.strictEqual(posts(env).length, 1);
+        state.answer = true;
+        p.deleteCurrent();
+        await flush();
+        assert.strictEqual(posts(env)[1].url, '/api/charging/7/delete');
+        assert.ok(get('chList').innerHTML.includes('data-id="7"'));
+        await answer(env, '/api/charging/7/delete', { success: true });
+        assert.ok(!get('chList').innerHTML.includes('data-id="7"'), 'gone at once');
+    }
     // ---- every text the script asks for exists
     const code = web('shared/charging-simple.js') + web('shared/charging.js');
     const used = [...code.matchAll(/_cs\('([a-z_]+)'/g)].map(m => m[1])
         .concat([...(code + html).matchAll(/charge\.simple\.([a-z_]+)/g)].map(m => m[1]))
-        .concat([...web('shared/charging-simple.js').matchAll(/'charge\.tariff_[a-z_]+': '([a-z_]+)'/g)].map(m => m[1]))
+        .concat([...web('shared/charging-simple.js').matchAll(/'charge\.[a-z_]+': '([a-z_]+)'/g)].map(m => m[1]))
         .concat(['refresh_failed', 'load_failed', 'off_live', 'off', 'fault', 'full', 'plugged', 'range_left', 'range_left_electric', 'fast_charge', 'charge'])
-        .concat(['stop', 'clear'].flatMap(k => [k + '_title', k + '_body', k + '_yes']));
+        // The detail's captions and lines, named where they are drawn.
+        .concat([...web('shared/charging-simple.js').matchAll(/(?:cell|line)\((?:now \? )?'([a-z_]+)'(?: : '([a-z_]+)')?/g)].flatMap(m => m.slice(1).filter(Boolean)))
+        .concat(['charger_fast', 'charger_normal', 'add_cost', 'change_cost', 'curves_failed', 'curves_old', 'no_curves', 'time_so_far', 'duration'])
+        .concat(['stop', 'clear', 'delete'].flatMap(k => [k + '_title', k + '_body', k + '_yes']));
     used.filter(k => !k.endsWith('_')).forEach(k => assert.ok(k in en, 'missing text charge.simple.' + k));
     // ---- a language not translated yet: one charge is still "1 charge"
     const fresh = open('simple');

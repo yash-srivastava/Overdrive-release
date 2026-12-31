@@ -2184,6 +2184,7 @@ var CHARGING = {
     showDetail: function (id) {
         var self = this;
         var generation = ++this._detailGeneration;
+        if (this._monthOn && this.currentSessionId == null) this._listScroll = window.scrollY;
         this.currentSessionId = id;
         this._paintSessionPager();
         this._detailSessionId = null;
@@ -2216,6 +2217,7 @@ var CHARGING = {
             if (this.sessions[i].id === id) { row = this.sessions[i]; break; }
         }
         if (row) this._fillDetailHeader(row, id);
+        if (this._simpleDetailOpen) this._simpleDetailOpen();
 
         this._fetchJson('/api/charging/' + id)
             .then(function (d) {
@@ -2225,9 +2227,14 @@ var CHARGING = {
                 if (session === null) {
                     throw new Error('invalid detail payload');
                 }
+                if (!d.savedCopy) self._detailCar = id;
                 self._fillDetailHeader(session, id);
             })
-            .catch(function () {});
+            .catch(function () {
+                if (!self._isCurrentDetail(id, generation)) return;
+                self._detailFailed = true;
+                if (self._drawSimple) self._drawSimple();
+            });
 
         this._fetchJson('/api/charging/' + id + '/samples')
             .then(function (d) {
@@ -2238,12 +2245,16 @@ var CHARGING = {
                     throw new Error('invalid samples payload');
                 }
                 self.samplesCache = samples;
+                self._curves = 'ok';
                 self._renderDetailCharts(self.samplesCache);
+                if (self._drawSimple) self._drawSimple();
             })
             .catch(function () {
                 if (!self._isCurrentDetail(id, generation)) return;
                 self.samplesCache = [];
+                self._curves = 'failed';
                 self._renderDetailCharts([]);
+                if (self._drawSimple) self._drawSimple();
             });
     },
 
@@ -2261,6 +2272,7 @@ var CHARGING = {
         if (document.body) {
             document.body.classList.remove('charging-detail-open');
         }
+        if (this._monthOn && this.currentSessionId != null) window.scrollTo(0, this._listScroll || 0);
         this._detailGeneration++;
         this.currentSessionId = null;
         this._detailSessionId = null;
@@ -2373,7 +2385,7 @@ var CHARGING = {
                 ? fillSoc + '%' : '0%';
         }
 
-        this._setText('detailTitle', this._typeLabel(s) + ' · ' + this._fmtDate(s.startTime));
+        this._setText('detailTitle', (this._monthOn ? '' : this._typeLabel(s) + ' · ') + this._fmtDate(s.startTime));
         var sub = [];
         if (chargingNow) sub.push(this._t('charge.in_progress', 'Charging now'));
         if (socText !== '--') sub.push(socText);
@@ -2381,12 +2393,13 @@ var CHARGING = {
         this._setText('detailSubtitle', sub.join('  ·  '));
 
         var poisoned = s.powerDataQuality === 'poisoned';
-        var calibration = s.calibration && s.calibration.qualified === true;
+        var calibration = !this._monthOn && s.calibration && s.calibration.qualified === true;
         var qualityWarning = document.getElementById('detailQualityWarning');
         if (qualityWarning) {
             var warningText = (calibration ? this._t('charge.lfp_candidate_note', 'LFP calibration candidate.') + ' ' : '') +
                 (poisoned ? this._t('charge.legacy_power_hidden', 'Contradictory power and charging energy are hidden because this session contains invalid legacy power data.') : '');
-            qualityWarning.innerHTML = poisoned
+            if (poisoned && this._monthOn) warningText = this._cs('wrong_figures');
+            qualityWarning.innerHTML = poisoned && !this._monthOn
                 ? this._qualityWarningContent(warningText)
                 : '<span class="quality-warning-text">' + this._esc(warningText) + '</span>';
             qualityWarning.style.display = (calibration || poisoned) ? '' : 'none';
@@ -2505,6 +2518,7 @@ var CHARGING = {
             }
         }
         this._fillDetailSampleSummary(this.samplesCache || []);
+        if (this._drawSimple) this._drawSimple();
     },
 
     _fillDetailSampleSummary: function (samples) {
@@ -2716,12 +2730,14 @@ var CHARGING = {
         var message = this._t(
             'charge.edit_cost_prompt',
             'Enter the total cost of this charge. Leave empty to reset it.');
+        var simple = this._monthOn;
         var input = window.BYD && BYD.utils
                 && typeof BYD.utils.promptDialog === 'function'
             ? await BYD.utils.promptDialog({
-                title: this._t('charge.detail_cost', 'Cost'),
-                body: message,
-                label: this._t('charge.edit_cost', 'Edit cost'),
+                title: simple ? this._cs('pay_title') : this._t('charge.detail_cost', 'Cost'),
+                body: simple ? this._cs('pay_body') : message,
+                label: simple ? this._cs('pay_label', { currency: s.currency || this.currency })
+                    : this._t('charge.edit_cost', 'Edit cost'),
                 value: oldCostText,
                 placeholder: '0.00',
                 inputType: 'number',
@@ -2731,6 +2747,8 @@ var CHARGING = {
         if (input === null) return;
 
         var trimmed = input.trim();
+        // The prefilled text is rounded: sending it back would overwrite the cost and drop its place price.
+        if (simple && trimmed === oldCostText) return;
         var newCost = trimmed === '' ? -1 : Number(trimmed);
         if (!isFinite(newCost) || (newCost < 0 && newCost !== -1)) {
             this._toast(this._t(
@@ -2795,7 +2813,9 @@ var CHARGING = {
     deleteSession: function (id) {
         var self = this;
         var msg = this._t('charge.delete_confirm', 'Delete this charging session?');
-        if (!window.confirm(msg)) return;
+        if (this._monthOn
+            ? this._simpleAsk('delete', function () { self.deleteSession(id); })
+            : !window.confirm(msg)) return;
         // POST fallback path — the in-app WebView can drop DELETE bodies/methods.
         fetch('/api/charging/' + id + '/delete', { method: 'POST' })
             .then(function (r) { return r.json(); })
