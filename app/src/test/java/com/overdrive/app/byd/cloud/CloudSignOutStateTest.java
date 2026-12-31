@@ -94,6 +94,50 @@ public class CloudSignOutStateTest {
     }
 
     @Test
+    public void aFailedSignInAgainStaysSignedOut() throws Exception {
+        CloudSignOutState.resetForTest(1L);
+        CountingCalls calls = new CountingCalls("1005");
+        BydCloudClient client = client(calls);
+        try {
+            client.signInAgainByUser();
+            fail("the login was refused");
+        } catch (BydCloudClient.ReplyCodeException expected) {
+            // BYD refused the login
+        }
+        assertTrue("the login was sent", calls.created.get() == 1);
+        assertTrue(CloudSignOutState.isSignedOutElsewhere());
+        try {
+            client.ensureSession();
+            fail("the next automatic call must not sign in");
+        } catch (BydCloudClient.SignedOutElsewhereException expected) {
+            // refused locally
+        }
+        assertTrue(calls.created.get() == 1);
+    }
+
+    @Test
+    public void checkingAnotherAccountLeavesTheSavedOneSignedOut() throws Exception {
+        CloudSignOutState.resetForTest(1L);
+        CountingCalls calls = new CountingCalls("1005");
+        try {
+            client(calls).loginForSetup();
+            fail("the login was refused");
+        } catch (BydCloudClient.ReplyCodeException expected) {
+            // BYD refused the login
+        }
+        assertTrue("the pause does not stop the check", calls.created.get() == 1);
+        assertTrue(CloudSignOutState.isSignedOutElsewhere());
+    }
+
+    private static final String KEY = "00000000000000000000000000000001";
+
+    private static BydCloudClient client(Call.Factory calls) throws Exception {
+        IdentityCodec codec = new IdentityCodec();
+        BydCloudConfig config = BydCloudConfig.forSetup("fixture", KEY, KEY, KEY, "", "NL", "en", "eu");
+        return new BydCloudClient(config, codec, new BydCloudTransport(config, codec, calls));
+    }
+
+    @Test
     public void otherCodesDoNotPause() throws Exception {
         CountingCalls calls = new CountingCalls("1005");
         IdentityCodec codec = new IdentityCodec();

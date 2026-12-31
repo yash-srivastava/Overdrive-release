@@ -35,6 +35,40 @@ public class BydCloudApiHandlerContractTest {
     }
 
     @Test
+    public void setupSavesOnceAfterEveryCheckAndKeepsTheMergeSwitch() throws IOException {
+        String source = readRepositoryFile(
+                "app/src/main/java/com/overdrive/app/server/BydCloudApiHandler.java");
+        String setup = source.substring(source.indexOf("private static void handleSetup"),
+                source.indexOf("private static void restartCloudRuntime"));
+
+        int save = setup.indexOf("BydCloudConfig.saveCredentials(");
+        assertTrue(save > setup.indexOf("client.verifyControlPassword(vin)"));
+        assertEquals(save, setup.lastIndexOf("BydCloudConfig.saveCredentials("));
+        assertTrue(setup.substring(save).contains("BydCloudConfig.isCloudDataMergeEnabled())"));
+        assertTrue(setup.indexOf("clearRemoteClimateSession()")
+                > setup.indexOf("client.verifyControlPassword(vin)"));
+    }
+
+    @Test
+    public void failuresCarryAReasonCode() {
+        Exception offline = new IOException("HTTP 502");
+        Exception busy = new BydCloudClient.ReplyCodeException("log", "1009");
+        Exception refused = new BydCloudClient.ReplyCodeException("log", "5005");
+        assertEquals("no_answer", BydCloudApiHandler.signInReason(offline));
+        assertEquals("busy", BydCloudApiHandler.signInReason(busy));
+        assertEquals("signin", BydCloudApiHandler.signInReason(refused));
+        assertEquals("no_answer", BydCloudApiHandler.pinStepReason(offline));
+        assertEquals("busy", BydCloudApiHandler.pinStepReason(busy));
+        assertEquals("pin_rejected", BydCloudApiHandler.pinStepReason(refused));
+        assertEquals("pin_refused", BydCloudApiHandler.pinStepReason(
+                new BydCloudClient.ReplyCodeException("log", "240")));
+        assertEquals("no_car", BydCloudApiHandler.carListReason(
+                new BydCloudClient.NoVehicleException("log")));
+        assertEquals("busy", BydCloudApiHandler.carListReason(busy));
+        assertEquals("car_list", BydCloudApiHandler.carListReason(offline));
+    }
+
+    @Test
     public void cloudMergeWriteReportsPersistenceFailure() throws IOException {
         String source = readRepositoryFile(
                 "app/src/main/java/com/overdrive/app/server/BydCloudApiHandler.java");
