@@ -1,6 +1,6 @@
 /**
  * New interface of the Charging page (#1944): the charge under way, the battery in one line, then the month with
- * its cost and its charges. charging.js reads the data and calls _drawSimple() when some of it changed.
+ * its cost and its charges; one charge, its cost first and its power. charging.js reads the data and calls _drawSimple() when some of it changed.
  * Nothing here runs in classic. Same syntax floor as charging.js; no flex gap.
  */
 Object.assign(CHARGING, {
@@ -16,7 +16,8 @@ Object.assign(CHARGING, {
         'charge.tariff_confirm_delete': 'delete_price_body', 'charge.tariff_unnamed': 'unnamed_place',
         'charge.tariff_no_rate': 'no_price_set', 'charge.tariff_no_gps': 'no_position',
         'charge.tariff_ac_short': 'per_kwh', 'charge.tariff_dc_short': 'fast_charger', 'charge.tariff_pill_here': 'here',
-        'charge.tariff_fallback_global': 'elsewhere_price', 'charge.tariff_fallback_default': 'elsewhere_place'
+        'charge.tariff_fallback_global': 'elsewhere_price', 'charge.tariff_fallback_default': 'elsewhere_place',
+        'charge.deleted': 'charge_deleted', 'charge.delete_failed': 'err_delete_charge'
     },
     SIMPLE_CHEVRON: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>',
 
@@ -61,12 +62,21 @@ Object.assign(CHARGING, {
             // Worded per interface, and going back to classic does not read them again.
             if (this.tariffs.length) this.renderTariffs();
             else this._renderTariffFallbackNote();
+            this._redrawHeader();
             // Charts drawn while hidden had no size.
             setTimeout(() => this._repaintAll(), 0);
             this._drawSimple();
         });
-        if (BYD.i18n.onChange) BYD.i18n.onChange(() => this._drawSimple());
+        if (BYD.i18n.onChange) BYD.i18n.onChange(() => {
+            if (this._simpleOn()) this._redrawHeader();
+            this._drawSimple();
+        });
         this._drawSimple();
+    },
+
+    /** The open charge's title and warning are worded per interface and language. */
+    _redrawHeader() {
+        if (this._currentDetailSession) this._fillDetailHeader(this._currentDetailSession, this.currentSessionId);
     },
 
     /** This page shows information, not options: the app-wide switch says what it brings here, and that it is app-wide. */
@@ -136,6 +146,24 @@ Object.assign(CHARGING, {
         if (retry && !this._tariffsCar) this.loadTariffs();
         this._findOpen();
         this._findOlder();
+        this._readShownAgain();
+    },
+
+    /**
+     * The shown charge, read again until the car itself gave it (not a phone's saved copy), then while it is under way
+     * from another month: the list keeps the others current.
+     */
+    _readShownAgain() {
+        const id = this.currentSessionId, shown = this._currentDetailSession, generation = this._detailGeneration;
+        if (!this._monthOn || id == null || !shown
+            || (this._detailCar === id && (!shown.inProgress || this._sessionPagerIndex(this.sessions) >= 0))) return;
+        this._fetchJson('/api/charging/' + id).then((d) => {
+            const session = this._payload(d, 'session', false, true);
+            if (!session || d.savedCopy || !this._isCurrentDetail(id, generation)) return;
+            this._detailCar = id;
+            this._detailFailed = false;
+            this._fillDetailHeader(session, id);
+        }).catch(() => {});
     },
 
     _isCharging(row) {
@@ -265,6 +293,7 @@ Object.assign(CHARGING, {
         this._simpleNow(live, open);
         this._simpleBattery(live);
         if (!this._monthOn) return;
+        if (this.currentSessionId != null) this._simpleDetail(live);
         const name = new Date(this._month).toLocaleDateString(BYD.i18n.getLang(), { month: 'long', year: 'numeric' });
         this._simpleMonthCard(rows, open, name, read);
         this._simpleList(rows, open);
@@ -463,6 +492,110 @@ Object.assign(CHARGING, {
             + '<b class="cs-place' + (place ? ' cs-location' : '') + '">' + this._esc(place || this._cs(this._typeKind(r) === 'dc' ? 'fast_charge' : 'charge')) + '</b>'
             + '<span class="cs-what">' + this._facts(what) + '</span>'
             + '<b class="ts-cost' + (f.cost == null ? ' cs-muted' : '') + '">' + this._esc(cost) + '</b>' + this.SIMPLE_CHEVRON + '</button>';
+    },
+
+    // ==================== ONE CHARGE ====================
+
+    /** From showDetail: a charge opens at its top, with "More details" closed. */
+    _simpleDetailOpen() {
+        this._detailCar = null;
+        this._detailFailed = false;
+        this._curves = null;
+        this._detailMore = false;
+        if (this._monthOn) window.scrollTo(0, 0);
+        this._drawSimple();
+    },
+
+    simpleMore() {
+        this._detailMore = !this._detailMore;
+        this.renderSimple();
+    },
+
+    /** The cost first, then what came in and how fast; power is live while the charge runs. */
+    _simpleDetail(live) {
+        const r = this._currentDetailSession;
+        const now = !!r && r.inProgress === true && r.chargingNow !== false && live.charging === true;
+        // Changing or deleting needs the finished charge as the car has it, not a saved copy or a list row.
+        const writable = !!r && !r.inProgress && r.endTime > 0 && this._detailCar === this.currentSessionId && !this._liveCopy;
+        document.getElementById('chPager').classList.toggle('is-none', this._sessionPagerIndex(this._displayedSessions()) < 0);
+        document.getElementById('chargingDetail').classList.toggle('cs-more', !!this._detailMore);
+        document.getElementById('chMoreBtn').setAttribute('aria-expanded', this._detailMore ? 'true' : 'false');
+        this._show('chDetailFail', !!this._detailFailed);
+        this._show('chDetailCard', !!r);
+        this._show('chDetailMore', !!r);
+        this._show('chDetailDelete', writable);
+        if (!r) {
+            // showDetail leaves the previous charge's words in place.
+            this._setText('detailTitle', '');
+            this._showCard('detailQualityWarning', false);
+            this._showCard('detailLivePill', false);
+            return;
+        }
+        const f = this._fig(r), usable = r.powerDataQuality !== 'poisoned';
+        const cell = (label, value, sub) => value ? '<div class="ts-cell"><b><bdi>' + this._esc(value) + '</bdi></b><span>' + this._esc(this._cs(label)) + '</span>'
+            + (sub ? '<span class="cs-location">' + this._esc(sub) + '</span>' : '') + '</div>' : '';
+        const km = (value) => value != null && value > 0 ? this._dist(value) : '';
+        const kw = (value) => value > 0 ? this._num(value, 1) + ' kW' : '';
+        const soc = this._socRangeText(r), kind = this._typeKind(r);
+        const range = usable ? km(r.rangeGained) : '';
+        let power = usable && !r.inProgress ? kw(r.avgPower) : '';
+        if (now) {
+            power = live.powerSource === 'nominalPlaceholder' ? '' : kw(live.powerKw);
+            if (power && live.isEstimated) power = this.ABOUT + power;
+        }
+        const figures = cell('detail_cost', f.cost != null ? this._costText(f.cost, r.currency, f) : '')
+            + cell('energy_added', f.kwh ? this._marked(this._num(f.kwh, 1), f) + ' kWh' : '')
+            + cell(now ? 'time_so_far' : 'duration', r.durationMinutes != null ? this._fmtDuration(r.durationMinutes) : '')
+            + cell('battery', soc === '--' ? '' : soc)
+            // Always an estimate.
+            + cell('range_added', range && (f.least ? this._cs('at_least', { value: range }) : this.ABOUT + range))
+            + cell(now ? 'power_now' : 'avg_power', power)
+            + cell('charger', kind === 'unk' ? '' : this._cs(kind === 'dc' ? 'charger_fast' : 'charger_normal'))
+            // Worked out from a typed cost and a part of the energy, it would be too high.
+            + cell('detail_price', usable && !(f.least && !r.tariffId) && r.electricityRate > 0 ? this._money(r.electricityRate, r.currency) : '', r.tariffLabel);
+        this._simpleHtml('chDetailFigures', figures);
+
+        const line = (key) => '<p class="cs-line">' + this._esc(this._cs(key)) + '</p>';
+        const button = (cls, call, text) => '<button type="button" class="' + cls + '" onclick="CHARGING.' + call + '()">' + this._esc(text) + '</button>';
+        const place = this._place(r) || this._locationLabel(r);
+        let under = r.energyIncomplete === true ? line('part_missing') : '';
+        if (figures.indexOf('<bdi>' + this.ABOUT) >= 0) under += line('estimated');
+        const buttons = (writable ? button('btn btn-secondary', 'editCost', this._cs(f.cost == null ? 'add_cost' : 'change_cost')) : '')
+            + (place && r.lat != null && r.lng != null ? button('btn btn-secondary', 'openSessionMap', BYD.i18n.t('charge.view_on_map')) : '');
+        if (place || buttons) under += '<div class="cs-where"><b class="cs-location">' + this._esc(place) + '</b>' + buttons + '</div>';
+        this._simpleHtml('chDetailUnder', under);
+
+        const temp = r.tempAvg != null ? r.tempAvg : r.tempHigh;
+        this._simpleHtml('chDetailFacts', cell('peak', kw(this._displayPeakKw(r)))
+            + cell('temp', temp != null ? Math.round(temp) + '°C' : '')
+            + cell('odometer', km(r.startOdometerKm))
+            + cell('since', this._kmSinceLastCharge(r) != null ? this._dist(this._kmSinceLastCharge(r)) : '')
+            + cell('to_full', now && live.timeToFullMin > 0 ? this._fmtDuration(live.timeToFullMin) : '')
+            // Only a reason that has words: a raw code says nothing to a driver.
+            + cell('ended', r.stopSource ? this._t('charge.stop_source_' + r.stopSource.replace(/-/g, '_'), '') : ''));
+        this._simpleCurves(r);
+    },
+
+    /** The two classic charts, only those with a curve; nothing is claimed while they load. */
+    _simpleCurves(r) {
+        const samples = this.samplesCache || [];
+        const power = this._powerCurveValueCount(this._powerCurvePoints(samples)) > 1;
+        const temps = this._temperaturePoints(samples).length > 1;
+        document.getElementById('chPowerCard').classList.toggle('is-none', !power);
+        document.getElementById('chTempCard').classList.toggle('is-none', !temps);
+        // Read while the charge runs, a curve that is not there yet is not a missing one.
+        if (r.inProgress && this._curves === 'ok') this._curves = null;
+        let note = '';
+        if (this._curves === 'failed') note = 'curves_failed';
+        // The car drops the curves after 60 days.
+        else if (this._curves === 'ok' && !power && !temps) note = r.startTime < Date.now() - 60 * 86400000 ? 'curves_old' : 'no_curves';
+        this._setText('chDetailCurves', note ? this._cs(note) : '');
+        // A canvas drawn while hidden has no size: draw when shown.
+        if (!this._detailMore) this._curvesDrawn = null;
+        else if (this._curvesDrawn !== samples) {
+            this._curvesDrawn = samples;
+            this._renderDetailCharts(samples);
+        }
     },
 
     /** Not scrollIntoView: Chrome 58 can only put it at the very top, under the "Back to classic" strip. */

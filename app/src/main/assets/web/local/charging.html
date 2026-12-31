@@ -1260,9 +1260,34 @@
         html[data-od-ui] .charging-page-heading p, html[data-od-ui] .cs-cfg:not(.is-read),
         html[data-od-ui="simple"] .tariff-sub, html[data-od-ui="simple"] .tariff-pill.default,
         html[data-od-ui="simple"] .tariff-icon-btn[data-act="default"], html[data-od-ui="simple"] #tariffFallbackNote,
-        html[data-od-ui="simple"] #chRadiusRow.is-default { display: none !important; }
-        html[data-od-ui] .tariff-icon-btn { min-width: 48px; min-height: 48px; }
-        html[data-od-ui] #sessionFilters { position: static; background: none; }
+        html[data-od-ui="simple"] #chRadiusRow.is-default,
+        /* One charge: its figures; "More details" opens the facts and the charts. */
+        html[data-od-ui="simple"] #detailSubtitle, html[data-od-ui="simple"] #detailDeleteBtn,
+        html[data-od-ui="simple"] .ch-detail-overview, html[data-od-ui="simple"] .ch-detail-metrics,
+        html[data-od-ui="simple"] .ch-detail-chart-stats, html[data-od-ui="simple"] #detailNoSamples,
+        html[data-od-ui="simple"] #detailTempNoSamples, html[data-od-ui="simple"] .ch-detail-chart-card.is-none,
+        html[data-od-ui="simple"] #chargingDetail:not(.cs-more) .ch-detail-chart-grid,
+        html[data-od-ui="simple"] #chargingDetail:not(.cs-more) #chDetailFacts,
+        html[data-od-ui="simple"] #chargingDetail:not(.cs-more) #chDetailCurves,
+        html[data-od-ui="simple"] #chDetailCurves:empty, html[data-od-ui="simple"] #chPager.is-none { display: none !important; }
+        html[data-od-ui="simple"] .ch-detail-chart-grid { margin-bottom: 12px; }
+        #chDetailCard.card, #chDetailMore.card { padding: 8px 20px; }
+        #chDetailCard .ts-cell, #chDetailMore .ts-cell { flex: 0 0 25%; min-width: auto; }
+        #chDetailCard .cs-location { overflow-wrap: break-word; word-break: break-word; }
+        @media (max-width: 768px) { #chDetailCard .ts-cell, #chDetailMore .ts-cell { flex-basis: 50%; } }
+        #chDetailCard .cs-line { margin-top: 6px; }
+        .cs-where { display: flex; flex-wrap: wrap; align-items: center; }
+        .cs-where > b { flex: 1 1 200px; min-width: 0; overflow-wrap: break-word; }
+        .cs-where > .btn { min-height: 56px; margin: 4px 12px 4px 0; }
+        [dir="rtl"] .cs-where > .btn { margin: 4px 0 4px 12px; }
+        #chMoreBtn > span > span { display: block; font-size: var(--fs-body); font-weight: 600; }
+        .cs-more #chMoreBtn > svg { transform: rotate(180deg); }
+        #chDetailFail.card { margin: 0 0 12px; }
+        #chDetailDelete, #chDetailFail > .btn { min-height: 56px; }
+        html[data-od-ui] .ch-back-btn, html[data-od-ui] .tariff-icon-btn { min-width: 48px; min-height: 48px; }
+        html[data-od-ui] #sessionFilters, html[data-od-ui] .ch-detail-nav { position: static; background: none; }
+        /* Car: these buttons start below the tap area of "Back to classic". */
+        html[data-od-ui][data-android-embed="1"] .ch-detail-nav { padding-top: 16px; }
         html[data-od-ui] #sessionListView { min-width: 0; }
         html[data-od-ui] #sessionListView > .card.card { margin: 0 0 12px; }
         html[data-od-ui] #sessionListView > .charging-session-list { margin-bottom: 12px; }
@@ -1816,9 +1841,9 @@
                     <div class="ch-detail-nav">
                         <button class="ch-back-btn" onclick="CHARGING.hideDetail()">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6"/></svg>
-                            <span data-i18n="charge.detail_back">Back to sessions</span>
+                            <span><span class="rec-classic" data-i18n="charge.detail_back">Back to sessions</span><span class="rec-new" data-i18n="common.back">Back</span></span>
                         </button>
-                        <span class="ch-pager">
+                        <span class="ch-pager" id="chPager">
                             <button type="button" class="ch-back-btn ch-pager-btn" id="detailPrevBtn" onclick="CHARGING.navigateSession(-1)" disabled>
                                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
                                 <span data-i18n="common.nav_previous">Previous</span>
@@ -1843,6 +1868,20 @@
                         </button>
                     </div>
                     <div id="detailQualityWarning" class="quality-warning" style="display:none;"></div>
+
+                    <!-- New interface, Simple: charging-simple.js _simpleDetail(). The charts below open with "More details". -->
+                    <div class="rec-new ts-simple">
+                        <div class="card rec-fix ts-off" id="chDetailFail" role="status"><span data-i18n="charge.simple.detail_failed">Can't load this charge.</span><button type="button" class="btn btn-primary" onclick="CHARGING.showDetail(CHARGING.currentSessionId)" data-i18n="common.retry">Retry</button></div>
+                        <div class="card ts-off" id="chDetailCard">
+                            <div class="ts-cells" id="chDetailFigures"></div>
+                            <div id="chDetailUnder"></div>
+                        </div>
+                        <div class="card ts-off" id="chDetailMore">
+                            <button type="button" class="ts-open" id="chMoreBtn" aria-expanded="false" onclick="CHARGING.simpleMore()"><span><span data-i18n="charge.simple.more">More details</span><small data-i18n="charge.simple.more_hint">Charts, odometer and more</small></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+                            <div class="ts-cells" id="chDetailFacts"></div>
+                            <p class="cs-line" id="chDetailCurves"></p>
+                        </div>
+                    </div>
 
                     <section class="ch-detail-panel ch-detail-overview app-surface-card">
                         <div class="ch-detail-overview-item">
@@ -1882,7 +1921,7 @@
                     </section>
 
                     <div class="ch-detail-chart-grid">
-                        <section class="ch-detail-panel ch-detail-chart-card app-surface-card">
+                        <section class="ch-detail-panel ch-detail-chart-card app-surface-card" id="chPowerCard">
                             <div class="ch-detail-chart-head"><h3 data-i18n="charge.chart_power_title">Charge power &amp; curve</h3><svg class="ch-detail-info" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg></div>
                             <canvas id="detailPowerChart"></canvas><div class="ch-note" id="detailNoSamples" style="display:none;" data-i18n="charge.detail_no_samples">No detailed curve recorded for this session</div>
                             <div class="ch-detail-chart-stats">
@@ -1891,7 +1930,7 @@
                                 <div class="ch-detail-chart-stat ch-detail-stat--soc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="5" width="14" height="17" rx="2"/><path d="M9 2h6v3M9 10h6M9 14h6"/></svg><div><strong id="detailChartSoc">--</strong><span id="detailChartSocLabel">Start → End</span></div></div>
                             </div>
                         </section>
-                        <section class="ch-detail-panel ch-detail-chart-card app-surface-card">
+                        <section class="ch-detail-panel ch-detail-chart-card app-surface-card" id="chTempCard">
                             <div class="ch-detail-chart-head"><h3 data-i18n="charge.chart_temp_title">Cell temperature (high–low)</h3><svg class="ch-detail-info" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg></div>
                             <canvas id="detailTempChart"></canvas><div class="ch-note" id="detailTempNoSamples" style="display:none;" data-i18n="charge.detail_no_samples">No detailed curve recorded for this session</div>
                             <div class="ch-detail-chart-stats">
@@ -1901,6 +1940,7 @@
                             </div>
                         </section>
                     </div>
+                    <div class="rec-new ts-simple"><button type="button" class="btn btn-danger ts-off" id="chDetailDelete" onclick="CHARGING.deleteCurrent()" data-i18n="charge.simple.delete_charge">Delete charge</button></div>
                 </div>
             </div>
         </main>
@@ -1928,8 +1968,8 @@
     <script src="../shared/core.js?v=34"></script>
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/range-calendar.js?v=3"></script>
-    <script src="../shared/charging.js?v=64-stopdiag2-simple1"></script>
-    <script src="../shared/charging-simple.js?v=1"></script>
+    <script src="../shared/charging.js?v=64-stopdiag2-simple2"></script>
+    <script src="../shared/charging-simple.js?v=2"></script>
     <script>
         function toggleSidebar() {
             var sb = document.getElementById('sidebar');
