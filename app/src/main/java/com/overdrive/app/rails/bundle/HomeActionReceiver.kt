@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.widget.Toast
 import com.overdrive.app.R
+import com.overdrive.app.config.ServiceVisit
 import com.overdrive.app.util.AppLocaleContext
 import com.overdrive.app.util.DaemonHttpClient
 import com.overdrive.rails.ProjectionApps
@@ -22,6 +23,11 @@ class HomeActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != ACTION_RESTORE) return
         val app = context.applicationContext
+        // Service Mode: during a hidden visit the notice only goes; nothing of OverDrive opens and HOME stays put.
+        if (ServiceVisit.isHiddenInConfig()) {
+            HomeNotices.cancel(app)
+            return
+        }
         val pending = goAsync()
         // carplay: what is in front of the head unit under the shade (only the daemon can see it), asked while core
         // restores HOME: CarPlay there is told the head unit took the screen once our home is up, as BYD's bar does

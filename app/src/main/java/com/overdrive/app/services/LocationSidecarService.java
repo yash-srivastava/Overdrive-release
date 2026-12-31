@@ -576,7 +576,8 @@ public class LocationSidecarService extends Service implements LocationListener 
 
         long ern = location.getElapsedRealtimeNanos();
         if (ern > 0) {
-            fixElapsedMs = ern / 1_000_000L;
+            // Some head units stamp fixes on the uptime clock; this puts them on the boot clock.
+            fixElapsedMs = com.overdrive.app.geo.FixCaptureTime.onBootClock(location.getProvider(), ern / 1_000_000L, fixUtcRaw);
         } else {
             long fixUtc = location.getTime();
             long ageByUtc = (fixUtc > 0) ? (now - fixUtc) : -1L;
@@ -603,14 +604,14 @@ public class LocationSidecarService extends Service implements LocationListener 
             lastProcessedTime = now;
 
             if (isFirstFix) {
-                Log.i(TAG, "First location fix: " + latitude + ", " + longitude);
+                Log.i(TAG, "First location fix");
             } else if (Log.isLoggable(TAG, Log.DEBUG)) {
                 // Per-fix logging is runtime opt-in: `setprop log.tag.LocationSidecar DEBUG`
                 // (same pattern as KeepAliveAccessibilityService.onKeyEvent). The old
                 // BuildConfig.DEBUG gate was compile-time: always on in debug builds
                 // (~1 Hz spam) and unreachable in release-type builds — including
                 // braveheart, where logcat survives R8 and this line is actually useful.
-                Log.d(TAG, "Location update (moved=" + String.format("%.1f", distanceMoved) + "m): " + latitude + ", " + longitude);
+                Log.d(TAG, "Location update (moved=" + String.format("%.1f", distanceMoved) + "m)");
             }
             
             // Send to daemon via IPC — NOT throttled. This is the live path the
@@ -763,7 +764,7 @@ public class LocationSidecarService extends Service implements LocationListener 
                 
                 long cacheTime = json.optLong("time", 0);
                 long ageMs = cacheTime > 0 ? System.currentTimeMillis() - cacheTime : -1;
-                Log.i(TAG, "Loaded cached location (" + (ageMs > 0 ? (ageMs / 1000) + "s old" : "unknown age") + "): " + lat + ", " + lng);
+                Log.i(TAG, "Loaded cached location (" + (ageMs > 0 ? (ageMs / 1000) + "s old" : "unknown age") + ")");
                 
                 // Send cached location to daemon immediately — better than nothing
                 sendGpsViaTcp();

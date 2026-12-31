@@ -40,7 +40,9 @@
                    { cam: 'rear', x: 0, y: 0.5, w: 0.5, h: 0.5 }, { cam: 'left', x: 0.5, y: 0.5, w: 0.5, h: 0.5 }],
         dashcam: [{ cam: 'front', x: 0, y: 0, w: 1, h: 0.7 }, { cam: 'left', x: 0, y: 0.7, w: 1 / 3, h: 0.3 },
                   { cam: 'rear', x: 1 / 3, y: 0.7, w: 1 / 3, h: 0.3 }, { cam: 'right', x: 2 / 3, y: 0.7, w: 1 / 3, h: 0.3 }],
-        single: [{ cam: 'front', x: 0, y: 0, w: 1, h: 1 }]
+        single: [{ cam: 'front', x: 0, y: 0, w: 1, h: 1 }],
+        // One 360 camera saved alone: the picture is one camera, so no tile labels.
+        camera: []
     };
 
     // English literals; every key mirrors i18n "tlview" and backs untranslated locales.
@@ -1961,7 +1963,7 @@
         if (sp && typeof sp.layout === 'string' && LAYOUTS[sp.layout.toLowerCase()]) return sp.layout.toLowerCase();
         if (!seg) return 'standard';
         if (seg.type === 'oemDashcam' || seg.layout === 'single') return 'single';
-        return seg.layout === 'dashcam' ? 'dashcam' : 'standard';
+        return seg.layout === 'dashcam' || seg.layout === 'camera' ? seg.layout : 'standard';
     }
     function layoutOverlays() {
         if (!V.built) return;
@@ -2004,6 +2006,7 @@
     /** Chip sits at the bottom of its camera's tile, on the outer side for bottom tiles to clear the controls. */
     function placeObj(cam) {
         var tiles = LAYOUTS[V.camLayout || 'standard'], tile = tiles[0];
+        if (!tile) { els.obj.hidden = true; return; }
         for (var i = 0; i < tiles.length; i++) if (tiles[i].cam === cam) tile = tiles[i];
         var r = contentRect(), W = els.video.clientWidth, H = els.video.clientHeight;
         var bottomEdge = tile.y + tile.h >= 0.99, rightSide = bottomEdge && tile.x >= 0.5 && tile.w < 1;

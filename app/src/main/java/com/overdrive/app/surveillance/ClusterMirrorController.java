@@ -482,8 +482,9 @@ public final class ClusterMirrorController {
         }
 
         // Decide the capture path with a one-shot probe. If the SurfaceFlinger direct
-        // path yields real pixels, use it (best). Else try the still-poll fallback.
-        if (probeDirectCapture()) {
+        // path yields real pixels, use it (best). Else try the still-poll fallback, also
+        // where a display that renders into a layer stops the whole screen (PaneDrawing).
+        if (!com.overdrive.app.rails.panes.PaneDrawing.copies() && probeDirectCapture()) {
             if (beginDirectMirror()) {
                 mode = MODE_DIRECT;
                 logger.info("mirror DIRECT on stack " + fissionStack + " (" + panelW + "x" + panelH

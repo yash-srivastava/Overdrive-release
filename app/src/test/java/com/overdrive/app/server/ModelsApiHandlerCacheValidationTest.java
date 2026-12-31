@@ -1,5 +1,6 @@
 package com.overdrive.app.server;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
@@ -58,6 +59,44 @@ public class ModelsApiHandlerCacheValidationTest {
                             entry.getLong("sizeBytes"),
                             entry.getString("sha256")));
         }
+    }
+
+    @Test
+    public void atto2PickerTrimsHaveTheirOwnPacksAndReuseOneMesh() throws Exception {
+        Path path = repositoryPath("app/src/main/assets/web/shared/models/manifest.json");
+        JSONObject manifest = new JSONObject(new String(Files.readAllBytes(path), StandardCharsets.UTF_8));
+        JSONArray models = manifest.getJSONArray("models");
+        JSONObject ev = model(models, "atto2");
+        assertEquals(45.1, ev.getDouble("nominalKwh"), 0.0);
+        assertFalse(ev.optBoolean("phev"));
+
+        JSONObject active = model(models, "atto2-dmi-7-8");
+        JSONObject boost = model(models, "atto2-dmi-18");
+        assertEquals("BYD ATTO 2 DM-i Active (7.8 kWh)", active.getString("name"));
+        assertEquals("BYD ATTO 2 DM-i Boost (18.0 kWh)", boost.getString("name"));
+        assertEquals(7.8, active.getDouble("nominalKwh"), 0.0);
+        assertEquals(18.0, boost.getDouble("nominalKwh"), 0.0);
+        for (JSONObject trim : new JSONObject[]{active, boost}) {
+            assertTrue(trim.getBoolean("phev"));
+            for (String field : new String[]{"file", "sizeBytes", "sha256", "bundled",
+                    "forwardAxis", "paintMeshHint"}) {
+                assertEquals(field, ev.get(field), trim.get(field));
+            }
+        }
+
+        assertTrue(ModelsApiHandler.changesExplicitTrim(manifest, "atto2", "atto2-dmi-7-8"));
+        assertTrue(ModelsApiHandler.changesExplicitTrim(manifest, "atto2-dmi-18", "atto2-dmi-7-8"));
+        assertTrue(ModelsApiHandler.changesExplicitTrim(manifest, "atto2-dmi-7-8", "atto2"));
+        assertFalse(ModelsApiHandler.changesExplicitTrim(manifest, "atto2-dmi-7-8", "atto2-dmi-7-8"));
+        assertFalse(ModelsApiHandler.changesExplicitTrim(manifest, "atto2", "seal"));
+    }
+
+    private static JSONObject model(JSONArray models, String id) throws org.json.JSONException {
+        for (int i = 0; i < models.length(); i++) {
+            JSONObject entry = models.getJSONObject(i);
+            if (id.equals(entry.getString("id"))) return entry;
+        }
+        throw new AssertionError("Missing vehicle choice " + id);
     }
 
     private static String hex(byte[] bytes) {

@@ -1,5 +1,7 @@
 package com.overdrive.app.ui
 
+import com.overdrive.app.diagnostics.bindDebugIndicator
+
 import android.animation.ValueAnimator
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -72,7 +74,7 @@ import com.overdrive.app.byd.TrafficMonitorPolicy
  * `invoke*Action` thin wrappers that the new SettingsFragment / Diagnostics
  * fragment call.
  */
-open class MainActivity : AppCompatActivity() {
+open class MainActivity : AppCompatActivity(), com.overdrive.app.overlay.SetupGuideDialog.Host {
 
     private lateinit var navController: NavController
     private lateinit var appBarConfiguration: AppBarConfiguration
@@ -138,6 +140,14 @@ open class MainActivity : AppCompatActivity() {
     // each task completed; repeated visits accumulated idle threads.
     private val actionIoExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "MainActivity-ActionIO").apply { isDaemon = true }
+    }
+    // DiLink 5: the RoadSense overlay's config reads, alone, so a contended config lock (up to 10 s) holds up no
+    // other work. Its one thread ends when idle.
+    private val roadSenseSyncExecutor by lazy {
+        java.util.concurrent.ThreadPoolExecutor(1, 1, 10L, java.util.concurrent.TimeUnit.SECONDS,
+            java.util.concurrent.LinkedBlockingQueue()) { runnable ->
+            Thread(runnable, "MainActivity-RoadSenseSync").apply { isDaemon = true }
+        }.apply { allowCoreThreadTimeOut(true) }
     }
     private var updateCheckRunnable: Runnable? = null
 
@@ -218,6 +228,7 @@ open class MainActivity : AppCompatActivity() {
                 NavigationRailCatalog.PROJECTION,
                 NavigationRailCatalog.CUSTOM_LAYOUTS,
                 NavigationRailCatalog.CHARGING,
+                NavigationRailCatalog.MAINTENANCE,
             )
         ),
         RailSection(
@@ -321,6 +332,7 @@ open class MainActivity : AppCompatActivity() {
         }
 
         setContentView(R.layout.activity_main_new)
+        bindDebugIndicator(com.overdrive.app.diagnostics.DebugSessions)
         showThemeSnapshot()
 
         // Storage setup is posted off the onCreate critical path so a failure
@@ -531,6 +543,9 @@ open class MainActivity : AppCompatActivity() {
         }, 2000)
     }
 
+    /** A setup guide that waited on the automatic re-apply doesn't open over the running tour. */
+    override fun isGuideHeldOff(): Boolean = onboardingHost?.isRunning == true
+
     private fun maybeStartOnboarding(delayMs: Long) {
         val runner = Runnable {
             if (isFinishing || isDestroyed) return@Runnable
@@ -693,6 +708,7 @@ open class MainActivity : AppCompatActivity() {
         val destinationId = when (target) {
             "trips" -> R.id.tripsFragment
             "charging" -> R.id.chargingFragment
+            "maintenance" -> R.id.maintenanceFragment
             "roadsense" -> R.id.roadSenseFragment
             "widgets" -> R.id.widgetsFragment
             "custom_layouts" -> R.id.customLayoutsFragment
@@ -786,7 +802,7 @@ open class MainActivity : AppCompatActivity() {
      * The 1-second postDelayed gives ADB / device-id sync time to settle.
      */
     private fun runDaemonStartup(intent: android.content.Intent?, fromOnCreate: Boolean) {
-        val isPostUpdate = com.overdrive.app.updater.UpdateLifecycle
+        val marked = com.overdrive.app.updater.UpdateLifecycle
             .isPostUpdateLaunch(this, intent)
         if (intent?.getBooleanExtra(
                 com.overdrive.app.updater.UpdateLifecycle.EXTRA_POST_UPDATE,
@@ -799,7 +815,7 @@ open class MainActivity : AppCompatActivity() {
         // Skip the postDelayed boilerplate when called from onNewIntent for
         // a non-post-update intent — daemons are already up from onCreate
         // and re-running initializeOnAppLaunch() in that case just churns.
-        if (!fromOnCreate && !isPostUpdate) {
+        if (!fromOnCreate && !marked) {
             android.util.Log.d("MainActivity",
                 "runDaemonStartup: onNewIntent without post-update marker — no-op")
             return
@@ -841,6 +857,8 @@ open class MainActivity : AppCompatActivity() {
                         }
                     }
 
+                    val isPostUpdate = marked || com.overdrive.app.updater.UpdateLifecycle
+                        .claimManualInstall(this)
                     if (isPostUpdate) {
                         // Watchdog: if hardResetDaemons silently drops its
                         // callback (synchronous throw inside the launcher,
@@ -1012,8 +1030,18 @@ open class MainActivity : AppCompatActivity() {
         super.onStop()
     }
 
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        if (ev.actionMasked == android.view.MotionEvent.ACTION_UP) {
+            com.overdrive.app.diagnostics.DebugTrace.active?.event(
+                "ui", "touchUp", 1, "ui.MainActivity#dispatchTouchEvent")
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
     override fun onResume() {
         super.onResume()
+        screenshotPrivacyController?.refresh()
+        com.overdrive.app.diagnostics.DebugTrace.active?.event("ui", "resume", site = "ui.MainActivity#onResume")
         // PIN gate: if Settings → Security has the app lock enabled and the
         // session isn't currently unlocked (or the auto-lock timeout has
         // elapsed since last pause), bring up the lock screen on top of
@@ -1081,6 +1109,32 @@ open class MainActivity : AppCompatActivity() {
      * daemon isn't producing hazards simply shows the idle "scanning" pill.
      */
     private fun syncRoadSenseOverlay() {
+        // DiLink 5: this config read (disk and parse) moves off the main thread the cluster HUD may share; the
+        // service's own start check still reads there. The start or stop stays on the UI thread.
+        if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
+            val app = applicationContext
+            try {
+                roadSenseSyncExecutor.execute {
+                    val shouldShow = try {
+                        com.overdrive.app.roadsense.config.RoadSenseConfig.snapshot(forceReload = true).overlayShouldShow()
+                    } catch (t: Throwable) {
+                        // As syncWithConfig(context): an unreadable config stops the overlay.
+                        android.util.Log.w("MainActivity", "RoadSense visibility config unavailable - stopping: ${t.message}")
+                        false
+                    }
+                    runOnUiThread {
+                        try {
+                            com.overdrive.app.roadsense.overlay.RoadSenseOverlayService.syncWithConfig(app, shouldShow)
+                        } catch (t: Throwable) {
+                            android.util.Log.w("MainActivity", "syncRoadSenseOverlay failed: ${t.message}")
+                        }
+                    }
+                }
+            } catch (t: Throwable) {
+                android.util.Log.w("MainActivity", "syncRoadSenseOverlay failed: ${t.message}")
+            }
+            return
+        }
         try {
             // One policy owns both the RoadSense master gate and the user's
             // display-only overlay preference.
@@ -1103,6 +1157,7 @@ open class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
+        com.overdrive.app.diagnostics.DebugTrace.active?.event("ui", "pause", site = "ui.MainActivity#onPause")
         // Consume the one-shot headless-boot silence latch here rather than at
         // the end of onCreate. A minimized boot/post-update launch goes
         // onCreate (latch set, maybeShowPinLock suppressed) → onResume (still
@@ -1954,6 +2009,7 @@ open class MainActivity : AppCompatActivity() {
                 R.id.customLayoutsFragment,
                 R.id.tripsFragment,
                 R.id.chargingFragment,
+                R.id.maintenanceFragment,
                 R.id.automationsFragment,
                 R.id.keyMappingFragment,
                 R.id.integrationsFragment,
@@ -1974,6 +2030,9 @@ open class MainActivity : AppCompatActivity() {
         // up caret; it has to be restored when Recordings opens it as a child.
         // The toolbar is a sub-page header: shown only where there is an up caret.
         navController.addOnDestinationChangedListener { _, destination, arguments ->
+            com.overdrive.app.diagnostics.DebugTrace.active?.event(
+                "ui", "destination", site = "ui.MainActivity#onDestinationChanged"
+            ) { put("destinationId", destination.id) }
             val fromRecordings = destination.id == R.id.settingsFragment &&
                 arguments?.getBoolean(SettingsFragment.KEY_FROM_RECORDINGS) == true
             if (fromRecordings) {
@@ -2034,6 +2093,9 @@ open class MainActivity : AppCompatActivity() {
             RailItem(NavigationRailCatalog.CHARGING, R.id.railDestCharging,
                 R.id.chargingFragment,
                 R.drawable.ic_charging, R.string.rail_charging),
+            RailItem(NavigationRailCatalog.MAINTENANCE, R.id.railDestMaintenance,
+                R.id.maintenanceFragment,
+                R.drawable.ic_maintenance, R.string.rail_maintenance),
             RailItem(NavigationRailCatalog.TRIPS, R.id.railDestTrips, R.id.tripsFragment,
                 R.drawable.ic_trips, R.string.rail_trips),
             RailItem(NavigationRailCatalog.ROAD_SENSE, R.id.railDestRoadSense,
@@ -2062,6 +2124,7 @@ open class MainActivity : AppCompatActivity() {
                     R.id.mqttFragment,
                     R.id.bydCloudFragment,
                     R.id.safeKeepFragment,
+                    R.id.museFragment,
                 )),
             RailItem(NavigationRailCatalog.NOTIFICATIONS, R.id.railDestNotifications,
                 R.id.notificationsFragment,
@@ -4722,6 +4785,8 @@ open class MainActivity : AppCompatActivity() {
                     val badgeText = when (finalNominalSource) {
                         "user" -> getString(R.string.soh_dialog_source_user)
                         "auto" -> getString(R.string.soh_dialog_source_auto)
+                        "user_model" -> getString(R.string.soh_dialog_source_model)
+                        "user_model_variant" -> getString(R.string.soh_dialog_source_car)
                         else -> null
                     }
                     if (badgeText != null) {
@@ -4893,6 +4958,8 @@ open class MainActivity : AppCompatActivity() {
             "atto3", "atto-3" -> "BYD Atto 3"
             "atto3evo", "atto3-evo", "atto-3-evo" -> "BYD Atto 3 Evo"
             "atto2", "atto-2" -> "BYD Atto 2"
+            "atto2-dmi-7-8" -> "BYD ATTO 2 DM-i Active"
+            "atto2-dmi-18" -> "BYD ATTO 2 DM-i Boost"
             "atto1", "atto-1" -> "BYD Atto 1"
             "han" -> "BYD Han"
             "tang" -> "BYD Tang"
@@ -4905,6 +4972,8 @@ open class MainActivity : AppCompatActivity() {
             "shark" -> "BYD Shark"
             "sealu", "seal-u" -> "BYD Seal U"
             "seal6ev", "seal6-ev", "seal-6-ev" -> "BYD Seal 6 EV / Qin L EV"
+            "qinldmi", "qin-l-dmi" -> "BYD Qin L DM-i"
+            "songplusev", "song-plus-ev" -> "BYD Song Plus EV"
             "destroyer", "destroyer05", "king", "kinggs", "king-gs" ->
                 "BYD King GS / Destroyer 05"
             else -> modelId.replaceFirstChar { it.uppercase() }
@@ -5269,6 +5338,24 @@ open class MainActivity : AppCompatActivity() {
 
             override fun onLaunched() {
                 val verified = TrafficMonitorPolicy.stateAfterApply(shellOutput)
+                if (TrafficMonitorPolicy.isChangeBlocked(shellOutput)) {
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        trafficMonitorEnabled = when (verified) {
+                            TrafficMonitorPolicy.STATE_ENABLED -> true
+                            TrafficMonitorPolicy.STATE_DISABLED -> false
+                            else -> null
+                        }
+                        trafficMonitorEnabled?.let { updateTrafficMonitorMenuItem(it) }
+                        com.google.android.material.dialog.MaterialAlertDialogBuilder(this@MainActivity, R.style.Theme_Overdrive_M3_Dialog)
+                            .setIcon(R.drawable.ic_warning)
+                            .setTitle(getString(R.string.dialog_traffic_blocked_title))
+                            .setMessage(getString(R.string.dialog_traffic_blocked_message))
+                            .setPositiveButton(getString(R.string.dialog_ok), null)
+                            .show()
+                    }
+                    return
+                }
                 val expected = if (wantDisabled) TrafficMonitorPolicy.STATE_DISABLED
                                else TrafficMonitorPolicy.STATE_ENABLED
                 if (verified != expected) {

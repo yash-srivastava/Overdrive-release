@@ -75,8 +75,11 @@ public final class VehicleCloudSnapshot {
     public final double outsideTempC;        // tempOutCar
 
     // ── Air Quality (mergeable) ─────────────────────────────────────────
+    /**
+     * The cabin's PM2.5 ({@code pm}). The cloud's outside field ({@code pm25StateOutCar}) is a
+     * state, not µg/m³, so it is not kept: it was shown as the outside reading.
+     */
     public final int pm25Inside;
-    public final int pm25Outside;
 
     // ── Doors (snapshot only, not merged) ───────────────────────────────
     public final int leftFrontDoor;          // 0=CLOSED, 1=OPEN
@@ -125,7 +128,6 @@ public final class VehicleCloudSnapshot {
         this.insideTempC = b.insideTempC;
         this.outsideTempC = b.outsideTempC;
         this.pm25Inside = b.pm25Inside;
-        this.pm25Outside = b.pm25Outside;
         this.leftFrontDoor = b.leftFrontDoor;
         this.rightFrontDoor = b.rightFrontDoor;
         this.leftRearDoor = b.leftRearDoor;
@@ -310,14 +312,6 @@ public final class VehicleCloudSnapshot {
         return !Double.isNaN(outsideTempC) && !(outsideTempC == 0.0 && !isOnline());
     }
 
-    public boolean hasPm25Inside() {
-        return pm25Inside > 0 || (pm25Inside == 0 && isOnline());
-    }
-
-    public boolean hasPm25Outside() {
-        return pm25Outside > 0 || (pm25Outside == 0 && isOnline());
-    }
-
     // ── Charging state translation ──────────────────────────────────────
     // Cloud: -1=UNKNOWN, 0=NOT_CHARGING, 1=CHARGING, 15=CONNECTED
     // SDK:   0=ready, 1=charging, 2=finished, 3=discharging
@@ -390,11 +384,7 @@ public final class VehicleCloudSnapshot {
 
         // Air quality
         b.pm25Inside = vi.optInt("pm", SENTINEL_INT);
-        b.pm25Outside = vi.optInt("pm25StateOutCar", SENTINEL_INT);
-        if (hvac != null) {
-            if (b.pm25Inside == SENTINEL_INT) b.pm25Inside = hvac.optInt("pm", SENTINEL_INT);
-            if (b.pm25Outside == SENTINEL_INT) b.pm25Outside = hvac.optInt("pm25StateOutCar", SENTINEL_INT);
-        }
+        if (hvac != null && b.pm25Inside == SENTINEL_INT) b.pm25Inside = hvac.optInt("pm", SENTINEL_INT);
 
         // Doors
         b.leftFrontDoor = vi.optInt("leftFrontDoor", SENTINEL_INT);
@@ -523,7 +513,6 @@ public final class VehicleCloudSnapshot {
         double outsideTempC = Double.NaN;
 
         int pm25Inside = SENTINEL_INT;
-        int pm25Outside = SENTINEL_INT;
 
         int leftFrontDoor = SENTINEL_INT;
         int rightFrontDoor = SENTINEL_INT;

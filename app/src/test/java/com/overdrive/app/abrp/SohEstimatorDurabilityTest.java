@@ -934,6 +934,29 @@ public class SohEstimatorDurabilityTest {
     }
 
     @Test
+    public void selectedSmallHybridPackPersistsWithoutAUserOverride() throws Exception {
+        File destination = new File(temporaryFolder.newFolder("small-hybrid-pack"), "soh.properties");
+        SohEstimator.PersistenceWriter writer = (file, properties) -> {
+            store(file, properties);
+            return SohEstimator.PersistenceOutcome.DURABLE;
+        };
+        SohEstimator.UserNominalConfig config = fixedConfig(0.0, true);
+        SohEstimator estimator = new SohEstimator(destination, writer, config);
+        estimator.init();
+
+        estimator.autoDetectCarModelFromConfigSnapshot(null, 7.8, new double[0], true);
+
+        assertEquals(7.8, estimator.getNominalCapacityKwh(), 0.0);
+        assertEquals("user_model", estimator.getNominalSource());
+
+        SohEstimator restarted = new SohEstimator(destination, writer, config);
+        restarted.init();
+        assertTrue(restarted.isInitializationReady());
+        assertEquals(7.8, restarted.getNominalCapacityKwh(), 0.0);
+        assertEquals("user_model", restarted.getNominalSource());
+    }
+
+    @Test
     public void currentSchemaIsRepublishedDurablyBeforeReady()
             throws Exception {
         File directory = temporaryFolder.newFolder("current-schema-resync");

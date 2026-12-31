@@ -156,6 +156,58 @@ public class VehicleControlAction extends DeclaredAction {
         return triggerInternal(automationAction, true);
     }
 
+    /**
+     * Car controls on the OverDrive Launcher's Home: runs {@code automationAction} as an automation does (the same
+     * entity, payload and routed command, so the router's motion safety and capability guards apply) and hands back the
+     * router's result; null when the entity or its command can't be built.
+     */
+    public VehicleCommandRouter.CommandResult run(AutomationAction automationAction) {
+        Resolved r = resolve(automationAction);
+        if (r == null) return null;
+        VehicleCommandRouter.CommandResult result = VehicleCommandRouter.getInstance().execute(r.action.command);
+        if (result != null) r.action.commitIfAttempted(result.outcome);
+        if (result != null && result.outcome != VehicleCommandRouter.Outcome.SUCCESS) {
+            logger.warn("Vehicle control '" + getLabel().getId() + "' payload='" + r.payload
+                    + "' -> " + r.action.command.name() + " " + result.outcome + " (" + result.displayMessage + ")");
+        }
+        return result;
+    }
+
+    /** The catalog entity {@code automationAction} names (its variables joined onto the action's id), or null. */
+    public VehicleControlCatalog.ControlEntity entityOf(AutomationAction automationAction) {
+        VehicleControlCatalog.ControlEntity entity = null;
+        if (automationAction.getVariables().size() > 1) {
+            String suffix = super.getVariables().stream()
+                    .filter(variable -> !"payload".equals(variable.getLabel().getId()))
+                    .map(variable -> Objects.requireNonNullElse(automationAction.getVariables().get(variable.getLabel().getId()), "").toString())
+                    .filter(variable -> !variable.isBlank())
+                    .collect(Collectors.joining("_"));
+            if (!suffix.isBlank()) entity = VehicleControlCatalog.get(getLabel().getId() + "_" + suffix);
+        }
+        return entity != null ? entity : VehicleControlCatalog.get(getLabel().getId());
+    }
+
+    private static final class Resolved {
+        final String payload;
+        final VehicleControlCatalog.ControlAction action;
+
+        Resolved(String payload, VehicleControlCatalog.ControlAction action) {
+            this.payload = payload;
+            this.action = action;
+        }
+    }
+
+    private Resolved resolve(AutomationAction automationAction) {
+        VehicleControlCatalog.ControlEntity entity = entityOf(automationAction);
+        if (entity == null) return null;
+        String rawPayload = Objects.requireNonNullElse(automationAction.getVariables().get("payload"), "").toString();
+        String payload = controlPayload(rawPayload, entity);
+        BydVehicleData snapshot = BydDataCollector.getInstance().getData();
+        VehicleControlCatalog.ControlAction action = entity.toAction(null, payload, snapshot);
+        if (action == null || action.command == null) return null;
+        return new Resolved(payload, action);
+    }
+
     private boolean triggerInternal(
             AutomationAction automationAction, boolean stateSetterOnly) {
         VehicleControlCatalog.ControlEntity entity = null;
@@ -174,6 +226,7 @@ public class VehicleControlAction extends DeclaredAction {
         if (entity == null) entity = VehicleControlCatalog.get(getLabel().getId());
         if (entity == null) {
             logger.error("Entity for vehicle control automation missing: " + getLabel().getId());
+            com.overdrive.app.automation.Automations.noteActionFailure("not_supported", null);
             return false;
         }
         // Vehicle control currently only uses a single variable for an action
@@ -188,6 +241,7 @@ public class VehicleControlAction extends DeclaredAction {
         VehicleControlCatalog.ControlAction action = entity.toAction(null, payload, snapshot);
         if (action == null || action.command == null) {
             logger.error("Action for vehicle control automation entity missing: " + getLabel().getId());
+            com.overdrive.app.automation.Automations.noteActionFailure("not_supported", null);
             return false;
         }
 
@@ -294,6 +348,11 @@ public class VehicleControlAction extends DeclaredAction {
             logger.warn("Vehicle control '" + entityId + "' payload='" + payload
                     + "' -> " + action.command.name() + " " + result.outcome
                     + " (" + result.displayMessage + ")");
+            // The router's own outcome and user-facing message; never the payload.
+            com.overdrive.app.automation.Automations.noteActionFailure(
+                    result.outcome.name(), result.displayMessage);
+        } else if (result == null) {
+            com.overdrive.app.automation.Automations.noteActionFailure("failed", null);
         }
         return result != null
                 && result.outcome == VehicleCommandRouter.Outcome.SUCCESS;

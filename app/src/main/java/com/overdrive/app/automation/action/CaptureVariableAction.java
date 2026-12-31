@@ -15,11 +15,13 @@ import com.overdrive.app.byd.BydDataCollector;
 import com.overdrive.app.byd.BydVehicleData;
 import com.overdrive.app.camera.dilink5.DiLink5Platform;
 import com.overdrive.app.daemon.CameraDaemon;
+import com.overdrive.app.server.MediaDuckControl;
 
 import org.json.JSONObject;
 
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 
 /**
  * Captures a current vehicle value into a named automation variable.
@@ -37,6 +39,8 @@ public class CaptureVariableAction extends DeclaredAction {
     private static final String SOURCE_AMBIENT_BRIGHTNESS_FRONT = "ambientBrightnessFront";
     private static final String SOURCE_AMBIENT_BRIGHTNESS_REAR = "ambientBrightnessRear";
     private static final int AMBIENT_LEVEL_MAX = 5;
+    /** DiLink 5 levels go to 6 (the Sealion 7's slider); Set Ambient Brightness maps percent back by 6. */
+    private static final int DI5_AMBIENT_LEVEL_MAX = 6;
     private static final long DI5_READ_WINDOW_MS = 2000;
     private static final long DI5_READ_RETRY_MS = 400;
 
@@ -94,6 +98,16 @@ public class CaptureVariableAction extends DeclaredAction {
     }
 
     private static String readMediaVolume() {
+        return mediaVolume(MediaDuckControl.channelLevel("media"),
+                CaptureVariableAction::readStreamMediaVolume);
+    }
+
+    /** DiLink 5 fixes the Android stream's maximum at 0, so the car's volume group comes first. */
+    static String mediaVolume(int[] carLevel, Supplier<String> stream) {
+        return carLevel == null ? stream.get() : Integer.toString(carLevel[0]);
+    }
+
+    private static String readStreamMediaVolume() {
         try {
             Context context = CameraDaemon.getAppContext();
             if (context == null) return null;
@@ -167,6 +181,11 @@ public class CaptureVariableAction extends DeclaredAction {
         if (!brightness) return colour >= 1 ? Integer.toString(colour) : null;
         if (!z.has("brightness")) return null;
         int level = z.optInt("brightness", -1);
+        // DI5: round(level * 100 / 6) restores as the same level through round(percent / 100 * 6).
+        if (DiLink5Platform.isSelected()) {
+            if (level < 0 || level > DI5_AMBIENT_LEVEL_MAX || (level == 0 && colour < 1)) return null;
+            return Integer.toString(Math.round(level * 100f / DI5_AMBIENT_LEVEL_MAX));
+        }
         if (level < 0 || level > AMBIENT_LEVEL_MAX || (level == 0 && colour < 1)) return null;
         return Integer.toString(level * 20);
     }

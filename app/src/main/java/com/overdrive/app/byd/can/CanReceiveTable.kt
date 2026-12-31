@@ -2,6 +2,7 @@ package com.overdrive.app.byd.can
 
 import android.content.Context
 import com.overdrive.app.byd.BydDeviceHelper
+import com.overdrive.app.byd.CarWrites
 import com.overdrive.app.util.ScratchRoot
 import java.io.File
 import java.io.IOException
@@ -431,6 +432,7 @@ internal class VehicleDataTableWriter(private val context: () -> Context?) : Can
         val method = sendTable ?: target.javaClass.getMethod("sendRegisterTable", Int::class.javaPrimitiveType, ByteArray::class.java)
         device = target
         sendTable = method
+        CarWrites.SENT.other("CAN table")
         return method.invoke(target, 1, record) == 0
     }
 

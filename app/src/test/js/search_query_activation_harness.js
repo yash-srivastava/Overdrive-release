@@ -42,7 +42,9 @@ function browser(cached, mode) {
     // A live-harvested setting carries the served path, without .html.
     const entries = pages.concat([{ type: 'setting', href: 'mqtt', label: 'Broker host', pageLabel: 'MQTT' },
         { type: 'setting', href: 'charging.html', label: 'Charge limit', pageLabel: 'Charging' },
-        { type: 'setting', href: 'charging.html', label: 'Charge curve', pageLabel: 'Charging', adv: 1 }]);
+        { type: 'setting', href: 'charging.html', label: 'Charge curve', pageLabel: 'Charging', adv: 1 },
+        { type: 'setting', href: 'recording.html', label: 'Dashcam new', ui: 'new' },
+        { type: 'setting', href: 'recording.html', label: 'Dashcam old', ui: 'classic' }]);
     const window = {
         location: { pathname: '/index.html', href: '/index.html' },
         OverdriveAppShell: { getPages: () => pages, uiMode: () => mode || '' },
@@ -146,6 +148,9 @@ for (const mode of ['', 'simple', 'advanced']) {
     b.flushQuery();
     assert.ok(b.results.innerHTML.includes('Charge limit'), mode + ' row');
     assert.strictEqual(b.results.innerHTML.includes('Charge curve'), shown, mode + ' advanced row');
+    b.type('dashcam');
+    b.flushQuery();
+    assert.deepStrictEqual(['new', 'old'].map(x => b.results.innerHTML.includes('Dashcam ' + x)), [!!mode, !mode], mode + ' interface rows');
     b.type('mqtt');
     b.flushQuery();
     b.enter();

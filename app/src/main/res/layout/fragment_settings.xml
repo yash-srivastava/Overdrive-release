@@ -656,6 +656,12 @@
             android:text="@string/settings_overline_about_data"
             android:textAppearance="@style/TextAppearance.Overdrive.Overline" />
 
+        <ViewStub
+            android:id="@+id/debugModeCard"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout="@layout/card_debug_capture" />
+
         <!-- Reset data: the only destructive action on this page. -->
         <com.google.android.material.card.MaterialCardView
             android:id="@+id/cardResetData"

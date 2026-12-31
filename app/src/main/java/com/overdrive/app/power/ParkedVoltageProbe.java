@@ -16,15 +16,19 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
+import java.util.function.Predicate;
 
 /**
- * Log-only 12 V probe for a parked keep-awake session. It only reads; it never writes to the car.
+ * Watches the 12 V battery during a parked keep-awake session. It only reads; it never writes to the car.
+ *
+ * <p>Every {@link #WATCH_INTERVAL_MS} it gives {@link Low12vGuard} the car's reading and charging state, and reports
+ * when the battery is nearly empty.
  *
  * <p>The car's own 12 V reading ({@code BYDAutoOtaDevice.getBatteryPowerVoltage}) stops changing
- * once the car's network sleeps, so a head unit that keeps itself awake cannot see the 12 V fall.
+ * once the car's network sleeps, so a head unit that keeps itself awake cannot always see the 12 V fall.
  * Every {@link #SAMPLE_INTERVAL_MS} this logs every candidate 12 V source side by side, with how
  * long the car's reading has stayed the same, so a field log shows which source keeps moving while
- * the car sleeps. A low-12V stop can only be built on a source that does.
+ * the car sleeps. No other source has so far.
  *
  * <p>Owned by the acc_sentry monitor reconciler: started with the parked monitors, stopped with
  * them. Not run on DiLink 5, whose parked hold has its own 12 V sampling.
@@ -36,6 +40,7 @@ public final class ParkedVoltageProbe {
 
     static final long FIRST_SAMPLE_DELAY_MS = 30_000L;
     static final long SAMPLE_INTERVAL_MS = 5 * 60_000L;
+    static final long WATCH_INTERVAL_MS = 60_000L;
 
     // DiCarServer feature ids.
     static final int POWER_LOW_VOLTAGE = 0x12D0003D;
@@ -57,8 +62,12 @@ public final class ParkedVoltageProbe {
 
     private ParkedVoltageProbe() {}
 
-    /** Starts sampling; a no-op when already running or on DiLink 5. Never throws. */
-    public static void start(Context context) {
+    /**
+     * Starts sampling; a no-op when already running or on DiLink 5. Never throws.
+     *
+     * @param onNearlyEmpty told why the 12 V battery is nearly empty, again every minute until it returns true
+     */
+    public static void start(Context context, Predicate<String> onNearlyEmpty) {
         synchronized (lock) {
             if (executor != null) return;
             try {
@@ -68,6 +77,7 @@ public final class ParkedVoltageProbe {
                 }
                 final Sampler sampler = new Sampler(
                         productionSources(context), ParkedVoltageProbe::formatEventValue);
+                final Watch watch = new Watch(carVoltage(context), dcWorkMode(context), onNearlyEmpty);
                 final long startedMs = SystemClock.elapsedRealtime();
                 final Context ctx = context;
                 ScheduledThreadPoolExecutor ex = new ScheduledThreadPoolExecutor(1,
@@ -80,12 +90,15 @@ public final class ParkedVoltageProbe {
                         if (sampler.samples() == 0) {
                             logger.info("getters: " + getterNames(ctx));
                         }
-                        logger.info(sampler.sample(SystemClock.elapsedRealtime(), startedMs));
+                        long now = SystemClock.elapsedRealtime();
+                        logger.info(sampler.sample(now, startedMs) + watch.guard.status(now));
                     } catch (Throwable t) {
                         // A throw would cancel the periodic task; one bad sample must not.
                         logger.warn("sample failed: " + t.getClass().getSimpleName());
                     }
                 }, FIRST_SAMPLE_DELAY_MS, SAMPLE_INTERVAL_MS, TimeUnit.MILLISECONDS);
+                ex.scheduleWithFixedDelay(() -> watch.tick(SystemClock.elapsedRealtime()),
+                        FIRST_SAMPLE_DELAY_MS, WATCH_INTERVAL_MS, TimeUnit.MILLISECONDS);
                 executor = ex;
                 logger.info("started: one line every " + (SAMPLE_INTERVAL_MS / 60_000L)
                         + " min while parked (read only)");
@@ -111,6 +124,54 @@ public final class ParkedVoltageProbe {
     static boolean isRunning() {
         synchronized (lock) {
             return executor != null;
+        }
+    }
+
+    // ── Nearly empty ────────────────────────────────────────────────
+
+    /** One reading a minute for {@link Low12vGuard}. One thread only; a failed read or report never ends it. */
+    static final class Watch {
+        final Low12vGuard guard = new Low12vGuard();
+        private final Callable<Object> volts;
+        private final Callable<Object> dcMode;
+        private final Predicate<String> onNearlyEmpty;
+        private boolean wasLithium;
+        private String unreported;
+
+        Watch(Callable<Object> volts, Callable<Object> dcMode, Predicate<String> onNearlyEmpty) {
+            this.volts = volts;
+            this.dcMode = dcMode;
+            this.onNearlyEmpty = onNearlyEmpty;
+        }
+
+        void tick(long nowMs) {
+            try {
+                Object v = volts.call();
+                if (v instanceof Number) {
+                    String why = guard.observe(nowMs, ((Number) v).doubleValue(), dcMode(dcMode));
+                    if (why != null) {
+                        logger.warn("12 V battery nearly empty: " + why);
+                        unreported = why;
+                    }
+                }
+                if (guard.isLithium() != wasLithium) {
+                    wasLithium = guard.isLithium();
+                    logger.info("lithium 12 V battery: " + v + " V" + guard.status(nowMs));
+                }
+                if (unreported != null && onNearlyEmpty.test(unreported)) unreported = null;
+            } catch (Throwable t) {
+                logger.warn("12 V watch failed: " + t.getClass().getSimpleName());
+            }
+        }
+
+        /** ENERGY_DC_WORK_MODE: 0 = off, 2 = charging the 12 V battery; null when the car doesn't say. */
+        private static Integer dcMode(Callable<Object> read) {
+            try {
+                int mode = BydDeviceHelper.getIntValue(read.call());
+                return mode >= 0 && mode < 16 ? mode : null;
+            } catch (Throwable t) {
+                return null;
+            }
         }
     }
 
@@ -204,8 +265,7 @@ public final class ParkedVoltageProbe {
                 "getBatteryVoltage")));
         s.add(new Source("huLow", () -> BydDeviceHelper.callGetProbing(
                 device(POWER_DEVICE, ctx), POWER_LOW_VOLTAGE, true)));
-        s.add(new Source(CAR_SOURCE, () -> BydDeviceHelper.callGetter(device(OTA_DEVICE, ctx),
-                "getBatteryPowerVoltage")));
+        s.add(new Source(CAR_SOURCE, carVoltage(ctx)));
         s.add(new Source("carAlt", () -> {
             Object ota = device(OTA_DEVICE, ctx);
             Object v = BydDeviceHelper.callGetter(ota, "getBatteryVoltage");
@@ -215,11 +275,18 @@ public final class ParkedVoltageProbe {
                 device(ENERGY_DEVICE, ctx), ENERGY_LOW_VOLTAGE_SIDE_VOLTAGE, false)));
         s.add(new Source("lvA", () -> BydDeviceHelper.callGetProbing(
                 device(ENERGY_DEVICE, ctx), ENERGY_LOW_VOLTAGE_SIDE_CURRENT, false)));
-        s.add(new Source("dc", () -> BydDeviceHelper.callGetProbing(
-                device(ENERGY_DEVICE, ctx), ENERGY_DC_WORK_MODE, true)));
+        s.add(new Source("dc", dcWorkMode(ctx)));
         s.add(new Source("level", () -> BydDeviceHelper.callGetter(device(BODYWORK_DEVICE, ctx),
                 "getBatteryVoltageLevel")));
         return s;
+    }
+
+    private static Callable<Object> carVoltage(Context ctx) {
+        return () -> BydDeviceHelper.callGetter(device(OTA_DEVICE, ctx), "getBatteryPowerVoltage");
+    }
+
+    private static Callable<Object> dcWorkMode(Context ctx) {
+        return () -> BydDeviceHelper.callGetProbing(device(ENERGY_DEVICE, ctx), ENERGY_DC_WORK_MODE, true);
     }
 
     private static Object device(String className, Context ctx) {

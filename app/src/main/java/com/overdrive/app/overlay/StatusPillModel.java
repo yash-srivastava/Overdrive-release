@@ -58,6 +58,15 @@ public final class StatusPillModel {
         @NonNull public String replay = "idle";
         public boolean tripEnabled;
         public boolean tripActive;
+        /** Wireless-pad chip (home only): off by default. */
+        public boolean wirelessVisible;
+        /** Left pad state known (raw != UNAVAILABLE); on means raw == 1. */
+        public boolean wirelessLeftKnown;
+        public boolean wirelessLeftOn;
+        public boolean wirelessRightKnown;
+        public boolean wirelessRightOn;
+        /** The voice assistant as the launcher's talk buttons show it ({@link com.overdrive.rails.bar.VoiceTalk}). */
+        public int voiceTalk = com.overdrive.rails.bar.VoiceTalk.NONE;
 
         /** A copy with every field. */
         @NonNull
@@ -85,6 +94,12 @@ public final class StatusPillModel {
             c.replay = replay;
             c.tripEnabled = tripEnabled;
             c.tripActive = tripActive;
+            c.wirelessVisible = wirelessVisible;
+            c.wirelessLeftKnown = wirelessLeftKnown;
+            c.wirelessLeftOn = wirelessLeftOn;
+            c.wirelessRightKnown = wirelessRightKnown;
+            c.wirelessRightOn = wirelessRightOn;
+            c.voiceTalk = voiceTalk;
             return c;
         }
     }
@@ -106,12 +121,19 @@ public final class StatusPillModel {
     public final boolean tripShown;
     public final boolean tripIconActive;
     @NonNull public final Tone tripTone;
+    /** Wireless-pad chip shows; {@link #padStates} is {@link HomeStatus#PAD_LEFT}/{@link HomeStatus#PAD_RIGHT}. */
+    public final boolean padShown;
+    public final int padStates;
+    @NonNull public final Tone padTone;
+    /** The launcher's talk buttons' state ({@link com.overdrive.rails.bar.VoiceTalk}), which the home's chips carry. */
+    public final int talk;
 
     private StatusPillModel(boolean recShown, boolean recIconActive, RecLabel recLabel, Tone recTone,
                             boolean micShown, boolean micIconActive, boolean micOpen, Tone micTone,
                             String micTarget,
                             boolean clipShown, ClipIcon clipIcon, Tone clipTone,
-                            boolean tripShown, boolean tripIconActive, Tone tripTone) {
+                            boolean tripShown, boolean tripIconActive, Tone tripTone, int talk,
+                            boolean padShown, int padStates, Tone padTone) {
         this.recShown = recShown;
         this.recIconActive = recIconActive;
         this.recLabel = recLabel;
@@ -127,6 +149,10 @@ public final class StatusPillModel {
         this.tripShown = tripShown;
         this.tripIconActive = tripIconActive;
         this.tripTone = tripTone;
+        this.talk = talk;
+        this.padShown = padShown;
+        this.padStates = padStates;
+        this.padTone = padTone;
     }
 
     /** A recording mode is set (not off, and known). */
@@ -244,10 +270,14 @@ public final class StatusPillModel {
         }
 
         boolean tripShown = in.tripEnabled && in.tripVisible;
+        int padStates = (in.wirelessLeftKnown && in.wirelessLeftOn ? HomeStatus.PAD_LEFT : 0)
+                | (in.wirelessRightKnown && in.wirelessRightOn ? HomeStatus.PAD_RIGHT : 0);
+        boolean padShown = in.wirelessVisible && padStates != 0;
         return new StatusPillModel(recShown, recIconActive, recLabel, recTone,
                 micShown, micIconActive, micOpen, micTone, micTarget,
                 clipShown, clipIcon, clipTone,
-                tripShown, in.tripActive, in.tripActive ? Tone.LIVE : Tone.FAULT);
+                tripShown, in.tripActive, in.tripActive ? Tone.LIVE : Tone.FAULT, in.voiceTalk,
+                padShown, padStates, padStates != 0 ? Tone.LIVE : Tone.OFF);
     }
 
     /**
@@ -280,34 +310,42 @@ public final class StatusPillModel {
 
     /** True when at least one segment shows. */
     public boolean anyShown() {
-        return recShown || micShown || clipShown || tripShown;
+        return recShown || micShown || clipShown || tripShown || padShown;
     }
 
     /** Labels in the app's language for the home's chips: REC's three, then MIC, CLIP and TRIP. */
     public static final class Labels {
-        @NonNull public final String off, rec, prox, mic, clip, trip;
+        @NonNull public final String off, rec, prox, mic, clip, trip, pad;
 
         public Labels(@NonNull String off, @NonNull String rec, @NonNull String prox,
                       @NonNull String mic, @NonNull String clip, @NonNull String trip) {
+            this(off, rec, prox, mic, clip, trip, "PAD");
+        }
+
+        public Labels(@NonNull String off, @NonNull String rec, @NonNull String prox,
+                      @NonNull String mic, @NonNull String clip, @NonNull String trip, @NonNull String pad) {
             this.off = off;
             this.rec = rec;
             this.prox = prox;
             this.mic = mic;
             this.clip = clip;
             this.trip = trip;
+            this.pad = pad;
         }
     }
 
     /**
      * The OverDrive home's chips: the segments that show, in the pill's order (REC, MIC, CLIP, TRIP); the MIC chip names
-     * the page a tap opens ({@link #micTarget}), the others leave it to the home.
+     * the page a tap opens ({@link #micTarget}), the others leave it to the home. The talk state ({@link #talk}) goes
+     * with them, chip or not.
      */
     @NonNull
     public HomeStatus homeStatus(@NonNull Labels labels) {
-        int[] kinds = new int[4];
-        int[] tones = new int[4];
-        String[] text = new String[4];
-        String[] targets = new String[4];
+        int[] kinds = new int[5];
+        int[] tones = new int[5];
+        String[] text = new String[5];
+        String[] targets = new String[5];
+        int[] pads = new int[5];
         int n = 0;
         if (recShown) {
             kinds[n] = HomeStatus.KIND_REC;
@@ -330,8 +368,15 @@ public final class StatusPillModel {
             tones[n] = tone(tripTone);
             text[n++] = labels.trip;
         }
+        if (padShown) {
+            kinds[n] = HomeStatus.KIND_PAD;
+            tones[n] = tone(padTone);
+            pads[n] = padStates;
+            text[n++] = labels.pad;
+        }
         return HomeStatus.of(java.util.Arrays.copyOf(kinds, n), java.util.Arrays.copyOf(tones, n),
-                java.util.Arrays.copyOf(text, n), java.util.Arrays.copyOf(targets, n));
+                java.util.Arrays.copyOf(text, n), java.util.Arrays.copyOf(targets, n), talk,
+                java.util.Arrays.copyOf(pads, n));
     }
 
     private static int tone(@NonNull Tone t) {

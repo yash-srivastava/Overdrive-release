@@ -1,5 +1,6 @@
 package com.overdrive.app.ui.vehicle;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
 import org.json.JSONArray;
@@ -28,6 +29,22 @@ public class VehicleArtCoverageTest {
             assertTrue("Missing static vehicle art for " + id,
                     VehicleArt.INSTANCE.drawableFor(id) != fallback);
         }
+    }
+
+    @Test
+    public void aQinShowsTheHanAsItsThreeDViewsDo() {
+        int han = VehicleArt.INSTANCE.drawableFor("han");
+        for (String id : new String[] {"qin", "qin-l-dmi", "seal6-ev", "Seal 6 EV"}) {
+            assertTrue(id, VehicleArt.INSTANCE.drawableFor(id) == han);
+        }
+        assertTrue(VehicleArt.INSTANCE.drawableFor("seal") != han);
+    }
+
+    @Test
+    public void atto2HybridTrimsReuseTheAtto2Render() {
+        int atto2 = VehicleArt.INSTANCE.drawableFor("atto2");
+        assertEquals(atto2, VehicleArt.INSTANCE.drawableFor("atto2-dmi-7-8"));
+        assertEquals(atto2, VehicleArt.INSTANCE.drawableFor("atto2-dmi-18"));
     }
 
     @Test

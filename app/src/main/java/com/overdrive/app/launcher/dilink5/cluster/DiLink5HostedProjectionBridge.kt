@@ -14,8 +14,10 @@ import android.view.Display
 import android.view.Surface
 import com.overdrive.app.byd.VehicleActuatorBridge
 import com.overdrive.app.byd.dilink5.TrustedAppUidResolver
+import com.overdrive.app.camera.dilink5.ClusterTransport
 import com.overdrive.app.logging.DaemonLogger
 import com.overdrive.app.monitor.BoundedShell
+import com.overdrive.app.remoteaccess.KeyFobD50fExperiment
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -43,6 +45,10 @@ object DiLink5HostedProjectionBridge {
     const val ACTION_PROBE_DISPLAY = "com.overdrive.app.action.PROBE_HOSTED_PROJECTION_DISPLAY"
     const val ACTION_CREATE = "com.overdrive.app.action.CREATE_HOSTED_PROJECTION"
     const val ACTION_RELEASE = "com.overdrive.app.action.RELEASE_HOSTED_PROJECTION"
+    /** Sealion 7: the hosted window goes back on top of its panel (removed and added again). */
+    const val ACTION_RAISE = "com.overdrive.app.action.RAISE_HOSTED_PROJECTION"
+    /** The hosted window's title, which its SurfaceFlinger layers carry (the window's, and its SurfaceView's). */
+    const val WINDOW_TITLE = "OverDrive cluster projection"
     const val EXTRA_BRIDGE = "hosted_projection_bridge"
     const val EXTRA_RESULT_RECEIVER = "hosted_projection_result_receiver"
     const val EXTRA_GENERATION = "hosted_projection_generation"
@@ -66,6 +72,8 @@ object DiLink5HostedProjectionBridge {
 
     private const val TX_CREATE = IBinder.FIRST_CALL_TRANSACTION
     internal const val TX_RELEASE_FROM_APP = IBinder.FIRST_CALL_TRANSACTION + 1
+    /** Sealion 7: the app re-added its hidden window; its new Surface backs the same content display. */
+    internal const val TX_SWAP_SURFACE = IBinder.FIRST_CALL_TRANSACTION + 2
     internal const val WAIT_MS = 3_000L
     private const val APP_OPS_WAIT_MS = 3_000L
     internal const val SHELL_UID = 2000
@@ -119,9 +127,12 @@ object DiLink5HostedProjectionBridge {
         val session: HostedSession,
         val display: VirtualDisplay,
         val owner: IBinder,
-        val death: IBinder.DeathRecipient
+        val death: IBinder.DeathRecipient,
+        val sealion7Hdmi: Boolean = false,
     ) {
         @Volatile var surfaceLost = false
+        /** Sealion 7: why the daemon withdrew the window; the app's release of it then reports this, not its own. */
+        @Volatile var withdrawTrigger = ""
     }
 
     private val binder = object : Binder() {
@@ -131,6 +142,7 @@ object DiLink5HostedProjectionBridge {
             when (code) {
                 TX_CREATE -> handleCreate(data, reply)
                 TX_RELEASE_FROM_APP -> handleAppRelease(data, reply)
+                TX_SWAP_SURFACE -> handleSurfaceSwap(data, reply)
                 else -> super.onTransact(code, data, reply, flags)
             }
     }
@@ -189,12 +201,14 @@ object DiLink5HostedProjectionBridge {
             if (Binder.getCallingUid() != expectedUid || version != PROTOCOL_VERSION ||
                 generation <= 0 || data.dataAvail() != 0
             ) return rejected(reply)
+            var trigger = ""
             val expectedRelease = synchronized(lock) {
                 pending.remove(generation)?.let {
                     it.cancelled = true
                     it.complete.countDown()
                 }
                 sessions[generation]?.surfaceLost = true
+                sessions[generation]?.takeIf { it.sealion7Hdmi }?.let { trigger = it.withdrawTrigger.ifEmpty { "window_released" } }
                 pendingReleases[generation]
             }
             // An unexpected Surface loss must not destroy the display that a density lease
@@ -204,7 +218,7 @@ object DiLink5HostedProjectionBridge {
                 overlayReleased,
                 releaseDisplay = { releaseDisplayOnly(generation) },
                 onUnexpectedLoss = {
-                    com.overdrive.app.launcher.DiLink5ClusterCast.onHostedSurfaceLost(generation)
+                    com.overdrive.app.launcher.DiLink5ClusterCast.onHostedSurfaceLost(generation, trigger)
                 },
             )
             expectedRelease?.let {
@@ -216,6 +230,41 @@ object DiLink5HostedProjectionBridge {
             true
         } catch (_: Throwable) {
             rejected(reply)
+        }
+    }
+
+    /** Sealion 7: a re-added window's Surface replaces the one its hide left behind; no new session. */
+    private fun handleSurfaceSwap(data: Parcel, reply: Parcel?): Boolean {
+        var surface: Surface? = null
+        try {
+            data.enforceInterface(DESCRIPTOR)
+            val daemonContext = context ?: return rejected(reply)
+            val expectedUid = TrustedAppUidResolver(daemonContext).resolve()
+            val version = data.readInt()
+            val generation = data.readLong()
+            val owner = data.readStrongBinder()
+            val present = data.readInt()
+            if (Binder.getCallingUid() != expectedUid || version != PROTOCOL_VERSION || generation <= 0 ||
+                owner == null || present != 1
+            ) return rejected(reply)
+            val next = Surface.CREATOR.createFromParcel(data).also { surface = it }
+            if (data.dataAvail() != 0 || !next.isValid) return rejected(reply)
+            val record = synchronized(lock) {
+                sessions[generation]?.takeIf { it.sealion7Hdmi && !it.surfaceLost && it.owner == owner }
+            }
+            val swapped = record != null && try {
+                record.display.setSurface(next)
+                true
+            } catch (_: Throwable) {
+                false
+            }
+            reply?.writeNoException()
+            reply?.writeInt(if (swapped) 1 else 0)
+            return true
+        } catch (_: Throwable) {
+            return rejected(reply)
+        } finally {
+            try { surface?.release() } catch (_: Throwable) {}
         }
     }
 
@@ -305,11 +354,25 @@ object DiLink5HostedProjectionBridge {
         }
     }
 
-    private fun dispatchService(request: Intent, sealion7Hdmi: Boolean, diagnostic: String?): Boolean {
+    /**
+     * AMS knows no app behind the daemon's own context and refuses its service starts, so every HDMI-cluster head unit
+     * goes out as the shell, including a cast into the small map area. On a D50F only the owner's test switch lets a cast
+     * begin this way (#2716); one that did can always be ended.
+     */
+    private fun startsAsShell(request: Intent, sealion7Hdmi: Boolean): Boolean = HostedProjectionBoundary.startsAsShell(
+        sealion7Hdmi = sealion7Hdmi,
+        d50f = KeyFobD50fExperiment.isD50f(),
+        d50fMayStart = request.action != ACTION_PROBE_DISPLAY || D50fClusterDisplay.isAllowed(),
+        aaosHdmi = ClusterTransport.isAaosHdmi(),
+    )
+
+    private fun dispatchService(request: Intent, sealion7Hdmi: Boolean, sealionDiagnostic: String?): Boolean {
         val appContext = context ?: return false
+        val viaShell = startsAsShell(request, sealion7Hdmi)
+        val diagnostic = sealionDiagnostic ?: if (viaShell) "Hosted ${request.action?.substringAfterLast('.')}" else null
         val component = try {
             HostedProjectionBoundary.startService(
-                sealion7Hdmi, android.os.Process.myUid(),
+                viaShell, android.os.Process.myUid(),
                 asShell = {
                     val started = VehicleActuatorBridge.startDiLink5BackgroundServiceAsShell(appContext, request)
                     if (started == null) diagnostic?.let { logger.warn("$it shell start returned null, trying context") }
@@ -331,7 +394,9 @@ object DiLink5HostedProjectionBridge {
         }
         diagnostic?.let {
             if (component == null) logger.warn("$it startService returned null uid=${android.os.Process.myUid()}")
-            else logger.info("$it startService accepted")
+            else if (sealionDiagnostic != null || request.action != ACTION_PROBE_DISPLAY) {
+                logger.info("$it startService accepted")
+            }
         }
         return component != null
     }
@@ -488,6 +553,31 @@ object DiLink5HostedProjectionBridge {
         }
     }
 
+    /**
+     * Sealion 7: asks the app to put [generation]'s live hosted window back on top of its panel, as it re-adds one it
+     * hid (its new Surface backs the same content display). Only the bridge that created it is obeyed. False without a
+     * live Sealion 7 session, or when the request could not be sent.
+     */
+    @JvmStatic
+    fun raise(generation: Long): Boolean {
+        val live = synchronized(lock) { sessions[generation]?.takeIf { it.sealion7Hdmi && !it.surfaceLost } } != null
+        val appContext = context
+        if (generation <= 0 || !live || appContext == null) return false
+        return try {
+            val request = Intent(appContext, DiLink5HostedProjectionService::class.java)
+                .setAction(ACTION_RAISE)
+                .putExtras(Bundle().apply { putBinder(EXTRA_BRIDGE, binder) })
+                .putExtra(EXTRA_GENERATION, generation)
+                .putExtra(EXTRA_SEALION7_HDMI, true)
+            dispatchService(request, sealion7Hdmi = true, sealionDiagnostic = "Sealion 7 hosted raise generation=$generation")
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     @JvmStatic
     fun contentDisplayId(generation: Long): Int = synchronized(lock) {
         sessions[generation]?.session?.contentDisplayId ?: -1
@@ -498,11 +588,18 @@ object DiLink5HostedProjectionBridge {
         sessions[generation]?.surfaceLost == false
     }
 
+    /** Sealion 7: the trigger [withdrawMapArea] recorded for [generation], or "". */
+    internal fun withdrawTrigger(generation: Long): String = synchronized(lock) { sessions[generation]?.withdrawTrigger.orEmpty() }
+
     /** Withdraw the physical window immediately; Cast restores the task before releasing its VD. */
-    internal fun withdrawMapArea(generation: Long, sealion7Hdmi: Boolean) {
-        synchronized(lock) { sessions[generation]?.surfaceLost = true }
+    internal fun withdrawMapArea(generation: Long, sealion7Hdmi: Boolean, trigger: String = "") {
+        synchronized(lock) {
+            sessions[generation]?.surfaceLost = true
+            // Kept before the app is asked to release, so its release reports the same trigger.
+            if (sealion7Hdmi) sessions[generation]?.takeIf { it.withdrawTrigger.isEmpty() }?.withdrawTrigger = trigger
+        }
         requestAppRelease(generation, sealion7Hdmi)
-        com.overdrive.app.launcher.DiLink5ClusterCast.onHostedSurfaceLost(generation)
+        com.overdrive.app.launcher.DiLink5ClusterCast.onHostedSurfaceLost(generation, if (sealion7Hdmi) trigger else "")
     }
 
     /**
@@ -532,7 +629,8 @@ object DiLink5HostedProjectionBridge {
         val daemonContext = context ?: return null
         val shell = shellDisplayContext(
             daemonContext,
-            sealion7Hdmi = ownership.sealion7Hdmi && Sealion7HdmiProjection.mayRestoreInstrumentMode(),
+            frameworkName = ownership.sealion7Hdmi && Sealion7HdmiProjection.mayRestoreInstrumentMode() ||
+                KeyFobD50fExperiment.isD50f(),
         ) ?: return null
         return try {
             val manager = shell.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
@@ -567,7 +665,9 @@ object DiLink5HostedProjectionBridge {
             }
         } ?: return null
         try {
-        val diagnostic = ticket.sealion7Geometry?.let { "Sealion 7 hosted allocation generation=$generation" }
+        val d50f = KeyFobD50fExperiment.isD50f()
+        val diagnostic = if (ticket.sealion7Geometry == null && !d50f) null
+            else "${if (d50f) "D50F" else "Sealion 7"} hosted allocation generation=$generation"
         ticket.sealion7Geometry?.let {
             val rejection = Sealion7HdmiProjection.createConfigRejection(checkNotNull(ticket.deadlineMs))
             if (rejection != null) {
@@ -581,7 +681,8 @@ object DiLink5HostedProjectionBridge {
                 return null
             }
         }
-        val displayContext = shellDisplayContext(daemonContext, ticket.sealion7Geometry != null, diagnostic) ?: return null
+        val ownContent = ticket.sealion7Geometry != null || d50f
+        val displayContext = shellDisplayContext(daemonContext, ownContent, diagnostic) ?: return null
         val manager = displayContext.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
         if (manager == null) {
             diagnostic?.let { logger.warn("$it could not obtain the shell display manager") }
@@ -594,7 +695,7 @@ object DiLink5HostedProjectionBridge {
             diagnostic?.let { logger.warn("$it flags=$flags failed: ${hostedProjectionFailure(error)}") }
             null
         }
-        val allocation = HostedProjectionBoundary.allocateDisplay(ticket.sealion7Geometry != null, ::create)
+        val allocation = HostedProjectionBoundary.allocateDisplay(ownContent, ::create)
         if (allocation == null) {
             diagnostic?.let { logger.warn("$it produced no virtual display") }
             return null
@@ -615,13 +716,16 @@ object DiLink5HostedProjectionBridge {
                     it.complete.countDown()
                 }
             }
-            com.overdrive.app.launcher.DiLink5ClusterCast.onHostedSurfaceLost(generation)
+            val trigger = if (ticket.sealion7Geometry == null) "" else synchronized(lock) {
+                sessions[generation]?.withdrawTrigger.orEmpty().ifEmpty { "app_process_died" }
+            }
+            com.overdrive.app.launcher.DiLink5ClusterCast.onHostedSurfaceLost(generation, trigger)
         }
         try { owner.linkToDeath(death, 0) } catch (_: Throwable) {
             releaseOrRetain(generation, display)
             return null
         }
-        val record = Record(session, display, owner, death)
+        val record = Record(session, display, owner, death, ticket.sealion7Geometry != null)
         val published = synchronized(lock) {
             if (!HostedProjectionBoundary.canPublish(
                     pending[generation] === ticket,
@@ -648,7 +752,8 @@ object DiLink5HostedProjectionBridge {
         }
     }
 
-    private fun shellDisplayContext(base: Context, sealion7Hdmi: Boolean, diagnostic: String? = null): Context? {
+    /** [frameworkName]: accept the framework's own name as the context's op package, which is what the daemon's has. */
+    private fun shellDisplayContext(base: Context, frameworkName: Boolean, diagnostic: String? = null): Context? {
         val uid = android.os.Process.myUid()
         if (uid != SHELL_UID) {
             diagnostic?.let { logger.warn("$it rejected display context: process UID=$uid") }
@@ -664,7 +769,7 @@ object DiLink5HostedProjectionBridge {
             val opPackage = Context::class.java.getMethod("getOpPackageName").invoke(shell) as? String
             val packageName = shell.packageName
             val accepted = HostedProjectionBoundary.shellIdentityAccepted(
-                uid, packageName, app.uid, installed.uid, opPackage, sealion7Hdmi,
+                uid, packageName, app.uid, installed.uid, opPackage, frameworkName,
             )
             diagnostic?.let {
                 val attribution = when (opPackage) {
@@ -747,6 +852,14 @@ object DiLink5HostedProjectionBridge {
 
 /** Pure admission/allocation seam used by the daemon Binder and lifecycle tests. */
 internal object HostedProjectionBoundary {
+    /** Whether this start goes out as the shell; a D50F follows its own switch. */
+    fun startsAsShell(
+        sealion7Hdmi: Boolean,
+        d50f: Boolean,
+        d50fMayStart: Boolean,
+        aaosHdmi: Boolean,
+    ): Boolean = sealion7Hdmi || if (d50f) d50fMayStart else aaosHdmi
+
     inline fun <T : Any> startService(
         sealion7Hdmi: Boolean, uid: Int, asShell: () -> T?, fromContext: () -> T?,
     ): T? {

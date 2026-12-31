@@ -2,6 +2,7 @@ package com.overdrive.app.monitor;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import org.json.JSONArray;
@@ -20,6 +21,18 @@ import java.nio.file.Paths;
 public class PerformanceMonitorSysfsDiscoveryTest {
 
     @Rule public final TemporaryFolder temp = new TemporaryFolder();
+
+    @Test
+    public void identifiesRamThermalZonesWithoutMatchingOtherComponents() {
+        assertTrue(PerformanceMonitor.isMemoryThermalZoneType("ddr-usr"));
+        assertTrue(PerformanceMonitor.isMemoryThermalZoneType("dram-thermal"));
+        assertTrue(PerformanceMonitor.isMemoryThermalZoneType("memory"));
+        assertTrue(PerformanceMonitor.isMemoryThermalZoneType("mem-therm"));
+        assertFalse(PerformanceMonitor.isMemoryThermalZoneType("cpuss-0-usr"));
+        assertFalse(PerformanceMonitor.isMemoryThermalZoneType("gpu-usr"));
+        assertFalse(PerformanceMonitor.isMemoryThermalZoneType("wlan-step"));
+        assertFalse(PerformanceMonitor.isMemoryThermalZoneType(null));
+    }
 
     @Test
     public void meminfoDistinguishesMissingOrMalformedValuesFromRealZero() {

@@ -15,9 +15,10 @@ class VehicleVersionInfoWebAssetTest {
         val server = readRepositoryFile("app/src/main/java/com/overdrive/app/server/HttpServer.java")
 
         assertTrue(html.contains("fetch('/api/about/vehicle-info'"))
-        for (key in listOf("firmware", "dsp", "mcu", "android", "securityPatch", "headUnit")) {
+        for (key in listOf("vehicleModel", "firmware", "dsp", "mcu", "android", "securityPatch", "headUnit")) {
             assertTrue("Missing web About field: $key", html.contains("data-vehicle-info=\"$key\""))
         }
+        assertTrue(html.contains("data-i18n=\"about.vehicle_model\""))
         assertFalse(html.contains("data-vehicle-info=\"vin\""))
         assertTrue(html.contains("data-i18n=\"about.vehicle_vin_private\""))
         assertTrue(server.contains("path.equals(\"/api/about/vehicle-info\")"))

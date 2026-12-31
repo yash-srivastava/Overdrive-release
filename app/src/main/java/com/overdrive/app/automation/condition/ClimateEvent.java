@@ -23,11 +23,15 @@ import com.overdrive.app.automation.Automations;
  */
 public final class ClimateEvent {
     static final long POLL_MS = 500L;
+    /** Wanted by a Home tile alone, once a second: a tile shows no more. */
+    static final long HOME_POLL_MS = 1_000L;
     private static final ConditionalPoller poller = new ConditionalPoller(
             "climate and light modes",
             POLL_MS,
             ClimateEvent::referenced,
-            BydEvent::pollClimate);
+            BydEvent::pollClimate,
+            true,
+            () -> HOME_POLL_MS);
 
     private ClimateEvent() {}
 
@@ -53,5 +57,10 @@ public final class ClimateEvent {
 
     static boolean isScheduledForTest() {
         return poller.isScheduledForTest();
+    }
+
+    /** The pace it runs at now, ms; 0 while it doesn't run. */
+    static long periodForTest() {
+        return poller.scheduledPeriodForTest();
     }
 }

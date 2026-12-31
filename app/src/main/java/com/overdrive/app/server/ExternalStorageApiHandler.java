@@ -232,6 +232,8 @@ public class ExternalStorageApiHandler {
         
         // Cleanup configuration
         response.put("cleanupEnabled", cleaner.isEnabled());
+        // Choosing the SD card for recordings or Sentry turns it on (StorageManager.autoEnableCdrCleanup).
+        response.put("sdTurnsCleanupOn", !cleaner.isEnabled() && !cleaner.wasTurnedOffByUser());
         response.put("reservedSpaceMb", cleaner.getReservedSpaceMb());
         response.put("protectedHours", cleaner.getProtectedHours());
         response.put("minFilesKeep", cleaner.getMinFilesKeep());

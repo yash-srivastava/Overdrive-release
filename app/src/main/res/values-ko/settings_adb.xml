@@ -24,9 +24,14 @@
     <string name="settings_adb_tools_unavailable">현재 모드 또는 설치된 BYD 도구에서는 수동 활성화를 사용할 수 없습니다.</string>
     <string name="settings_adb_recovery_availability">로컬 복원에는 ADB 설정 중 부여된 설정 변경 권한이 필요합니다. Wi-Fi나 DiLink 5 모드는 필요하지 않습니다.</string>
     <string name="settings_adb_details_title">마지막 시도 세부정보</string>
+    <string name="settings_adb_status_wireless">ADB가 무선 디버깅으로 작동 중입니다</string>
+    <string name="settings_adb_wireless_note">이 헤드 유닛은 포트 5555를 닫아 두므로 OverDrive가 무선 디버깅을 사용합니다. 헤드 유닛이 시작될 때마다 Wi-Fi가 필요합니다.</string>
     <string name="settings_adb_recovery_confirm_body">로컬 복원은 이미 부여된 설정 변경 권한을 사용하며 Wi-Fi가 필요하지 않습니다. DiLink 5는 검증된 Wi-Fi와 이전에 승인된 키도 사용할 수 있습니다. 포트 5555의 네트워크 ADB가 열리거나 복원되어 차량 네트워크의 다른 기기에서 접근할 수 있습니다. 신뢰하는 네트워크에서만 계속하세요. ADB 키 인증은 계속 활성화됩니다.</string>
     <string name="settings_adb_recovery_permission_missing">설정 변경 권한이 없습니다. ADB도 사용할 수 없다면 먼저 ADB 활성화 또는 개발자 옵션을 사용한 다음 ADB 설정을 다시 완료하세요.</string>
     <string name="settings_adb_recovery_setting_enabled">ADB 설정이 활성화되었습니다. 인증된 ADB 연결은 확인되지 않았습니다.</string>
     <string name="settings_adb_recovery_setting_failed">ADB 설정을 활성화하고 확인할 수 없습니다. 펌웨어가 변경을 거부할 수 있습니다.</string>
     <string name="settings_adb_recovery_save_failed">자동 복원 설정을 저장할 수 없습니다. ADB를 확인하고 다시 시도하세요.</string>
+    <string name="settings_adb_keys_kept">Android는 보통 일주일 동안 포트 5555를 사용하지 않은 ADB 키를 잊습니다. 이 헤드 유닛은 포트를 닫아 두므로 OverDrive가 이 기능을 껐습니다. 허용한 모든 컴퓨터도 계속 허용됩니다.</string>
+    <string name="settings_adb_off_title">자동 복구를 끄시겠습니까?</string>
+    <string name="settings_adb_off_body">그러면 Android는 일주일 동안 포트 5555를 사용하지 않은 ADB 키를 다시 잊습니다. OverDrive의 키가 바로 사라질 수 있으며, ADB를 새로 설정해야만 되찾을 수 있습니다.</string>
 </resources>

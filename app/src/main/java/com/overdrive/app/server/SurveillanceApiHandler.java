@@ -60,6 +60,10 @@ public class SurveillanceApiHandler {
         if (dedicated && driving instanceof Boolean) {
             values.put(DiLink5AssistOffProfile.KEY_WHILE_DRIVING, driving);
         }
+        Object dmsMode = request.opt(DiLink5AssistOffProfile.JSON_DMS_MODE);
+        if (dedicated && DiLink5AssistOffProfile.isDmsMode(dmsMode)) {
+            values.put(DiLink5AssistOffProfile.KEY_DMS_MODE, dmsMode);
+        }
         return values.size() == request.length() ? values : null;
     }
 
@@ -817,6 +821,9 @@ public class SurveillanceApiHandler {
         // Parked cellular keep-alive. Default FALSE (opt-in) — see the daemon's
         // keep-alive loop; only needed where the data module sleeps after ACC OFF.
         config.put("mobileDataKeepAlive", survConfig.optBoolean("mobileDataKeepAlive", false));
+        config.put("parkedWifiRejoin", survConfig.optBoolean("parkedWifiRejoin", false));
+        config.put("parkedWifiRejoinAvailable",
+                android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R);
         config.put("bluetoothKeepAlive", com.overdrive.app.config.UnifiedConfigManager
                 .isBluetoothKeepAliveEnabled());
         // Experimental DiLink 5 cloud heartbeat. Keep capability/readiness
@@ -859,9 +866,6 @@ public class SurveillanceApiHandler {
                 com.overdrive.app.camera.DiLink100Platform.isByd100f());
         config.put("byd100fParkedSentry", survConfig.optBoolean(
                 com.overdrive.app.camera.Byd100fParkedSentryGate.KEY_OPT_IN, false));
-        // Test switch (#1911): lifts the parked window's 4-min cap. Shown only with the opt-in on.
-        config.put("byd100fParkedNoTimeLimit", survConfig.optBoolean(
-                com.overdrive.app.camera.Byd100fParkedSentryGate.KEY_NO_TIME_LIMIT, false));
         // Shared rows use separate preferences for parked-only startup requests.
         org.json.JSONObject vehicleConfig =
                 com.overdrive.app.config.UnifiedConfigManager.getVehicle();
@@ -870,6 +874,8 @@ public class SurveillanceApiHandler {
         assistOffJson.put(com.overdrive.app.byd.assist.DiLink5AssistOffProfile.JSON_WHILE_DRIVING,
                 com.overdrive.app.byd.assist.DiLink5AssistOffProfile
                         .whileDrivingFromVehicle(vehicleConfig));
+        assistOffJson.put(DiLink5AssistOffProfile.JSON_DMS_MODE,
+                DiLink5AssistOffProfile.dmsModeFromVehicle(vehicleConfig));
         boolean di5 = DiLink5Platform.isSelected();
         String model = vehicleConfig.optString("modelId");
         String source = vehicleConfig.optString("modelSource");
@@ -1906,6 +1912,17 @@ public class SurveillanceApiHandler {
                         + " (takes effect next ACC-OFF cycle)");
             }
 
+            if (configJson.has("parkedWifiRejoin")) {
+                boolean wifiRejoin = configJson.optBoolean("parkedWifiRejoin", false);
+                if (!com.overdrive.app.config.UnifiedConfigManager.updateValues("surveillance",
+                        java.util.Collections.singletonMap("parkedWifiRejoin", wifiRejoin))) {
+                    HttpResponse.sendJsonError(out, Messages.get("errors.surveillance_parked_wifi_save_failed"));
+                    return;
+                }
+                CameraDaemon.log("Wi-Fi rejoin while parked set to: " + wifiRejoin
+                        + " (takes effect next ACC-OFF cycle)");
+            }
+
             // The shared Bluetooth preference applies immediately to the app-owned
             // adapter, and is also rechecked by the existing parked maintenance tick.
             if (configJson.has("bluetoothKeepAlive")) {
@@ -2001,36 +2018,6 @@ public class SurveillanceApiHandler {
                         + optIn + " (applies from the next switch-off)");
             }
 
-            // BYD100F parked test switch (#1911): lifts the 4-min parked window cap. Pure
-            // persist, read fresh on every window check. Only a real boolean is accepted.
-            if (configJson.has(com.overdrive.app.camera.Byd100fParkedSentryGate.KEY_NO_TIME_LIMIT)) {
-                Object raw = configJson.opt(
-                        com.overdrive.app.camera.Byd100fParkedSentryGate.KEY_NO_TIME_LIMIT);
-                if (!(raw instanceof Boolean)) {
-                    HttpResponse.sendJsonError(out,
-                            "BYD100F parked time-limit test setting must be a boolean");
-                    return;
-                }
-                boolean noLimit = (Boolean) raw;
-                boolean persisted =
-                        com.overdrive.app.config.UnifiedConfigManager.updateValues(
-                                "surveillance",
-                                java.util.Collections.singletonMap(
-                                        com.overdrive.app.camera.Byd100fParkedSentryGate
-                                                .KEY_NO_TIME_LIMIT,
-                                        noLimit));
-                if (!persisted) {
-                    CameraDaemon.log("Failed to persist "
-                            + com.overdrive.app.camera.Byd100fParkedSentryGate.KEY_NO_TIME_LIMIT
-                            + "=" + noLimit);
-                    HttpResponse.sendJsonError(out,
-                            "Failed to save BYD100F parked time-limit test setting");
-                    return;
-                }
-                CameraDaemon.log("BYD100F parked test: 4-minute limit lifted set to: " + noLimit
-                        + " (#1911)");
-            }
-
             // DiLink 5 parked keep-alive (Experimental). Pure persist: the lease
             // in acc_sentry_daemon re-reads this on its next 10 s parked tick (so
             // OFF releases within one tick) and on the next ACC-OFF transition.
@@ -2039,6 +2026,15 @@ public class SurveillanceApiHandler {
             if (configJson.has("di5ParkedKeepAlive")) {
                 boolean parkedKeepAlive =
                         configJson.optBoolean("di5ParkedKeepAlive", false);
+                // This park's holds were already given up or taken at switch-off. Turning it on now
+                // would start Sentry just before the clean-up kills the camera service.
+                if (parkedKeepAlive && configJson.optBoolean("applyCurrentAccState", false)
+                        && !com.overdrive.app.monitor.AccMonitor.isAccOn()
+                        && !com.overdrive.app.config.UnifiedConfigManager.isDi5ParkedKeepAliveEnabled()) {
+                    HttpResponse.sendJsonError(out,
+                            Messages.get("errors.surveillance_di5_keep_alive_car_off"));
+                    return;
+                }
                 boolean persisted =
                         com.overdrive.app.config.UnifiedConfigManager
                                 .updateValues(
@@ -2057,6 +2053,14 @@ public class SurveillanceApiHandler {
                 CameraDaemon.log("DI5 parked keep-alive (Experimental) set to: "
                         + parkedKeepAlive
                         + " (acc_sentry_daemon applies it on its next parked tick)");
+                // An automation turning it off while parked must end this park's sentry holds too:
+                // holding without the lease gets the head unit power-cut (#1588). On needs the
+                // next switch-off, because the parked holds are decided there.
+                if (!parkedKeepAlive && configJson.optBoolean("applyCurrentAccState", false)
+                        && com.overdrive.app.config.UnifiedConfigManager
+                                .isDi5SentryWithoutKeepAlive()) {
+                    reconcileOperatingMode = true;
+                }
             }
 
             // HV-battery SoC surveillance cutoff (%). Routed to the "power"
@@ -2084,7 +2088,8 @@ public class SurveillanceApiHandler {
                 JSONObject assistOff = configJson.optJSONObject("assistOff");
                 if (assistOff == null || assistOff.length() == 0) {
                     HttpResponse.sendJsonError(out,
-                            "assistOff must name at least one of cpd, lda, elka, dms, slw, whileDriving");
+                            "assistOff must name at least one of cpd, lda, elka, dms, slw, chime, "
+                                    + "dmsMode, whileDriving");
                     return;
                 }
                 String scope = configJson.optString("assistOffScope");
@@ -2841,6 +2846,21 @@ public class SurveillanceApiHandler {
     }
     
     private static void handleEnable(OutputStream out) throws Exception {
+        if (!turnOnSentry()) {
+            HttpResponse.sendJsonError(out, Messages.get("errors.surveillance_persist_failed"));
+            return;
+        }
+        // deferred=true means "preference stored, nothing armed yet" — the
+        // caller (automation / web toggle / key mapping) can say so instead of
+        // reporting a plain success the user reads as "surveillance is on now".
+        JSONObject response = new JSONObject();
+        response.put("success", true);
+        response.put("deferred", com.overdrive.app.monitor.AccMonitor.isAccOn() || !CameraDaemon.isAccOffAdmitted());
+        HttpResponse.sendJson(out, response.toString());
+    }
+
+    /** Switches Sentry on, and arms it now if the car is off. False when the setting couldn't be saved. */
+    public static boolean turnOnSentry() {
         // SOTA: Only persist the preference. Surveillance should only activate on ACC OFF.
         // Starting motion detection while driving wastes CPU/GPU and is meaningless.
         //
@@ -2851,8 +2871,7 @@ public class SurveillanceApiHandler {
         // automation look like it ran while nothing was ever armed.
         if (!com.overdrive.app.config.UnifiedConfigManager.setSurveillanceEnabled(true)) {
             CameraDaemon.log("Failed to persist surveillanceEnabled=true — surveillance will NOT arm on next ACC OFF");
-            HttpResponse.sendJsonError(out, Messages.get("errors.surveillance_persist_failed"));
-            return;
+            return false;
         }
 
         // Only actually start surveillance if ACC is currently OFF (sentry mode)
@@ -2872,13 +2891,7 @@ public class SurveillanceApiHandler {
                 com.overdrive.app.server.OemDashcamApiHandler.scheduleLifecycleRecalc();
             } catch (Throwable ignored) {}
         }
-        // deferred=true means "preference stored, nothing armed yet" — the
-        // caller (automation / web toggle / key mapping) can say so instead of
-        // reporting a plain success the user reads as "surveillance is on now".
-        JSONObject response = new JSONObject();
-        response.put("success", true);
-        response.put("deferred", accIsOn || !CameraDaemon.isAccOffAdmitted());
-        HttpResponse.sendJson(out, response.toString());
+        return true;
     }
 
     private static void handleDisable(OutputStream out) throws Exception {
@@ -3739,6 +3752,30 @@ public class SurveillanceApiHandler {
         out.write(header.getBytes());
         out.write(jpegBytes);
         out.flush();
+    }
+
+    // ==================== Camera-preview helpers for the agent camera tool ====================
+    // Pass-throughs so mcp/tools/CameraLive reuses this preview's single-flight cold start and idle lease
+    // instead of starting cameras its own way. No route calls them.
+
+    /** Refreshes the preview idle lease, as each camera-preview request does. */
+    public static void keepCameraPreviewLease() {
+        noteCameraPreviewRequest();
+    }
+
+    /** {@code requestColdStartAsync}: true when a start is in flight (or already was), false when none can start. */
+    public static boolean requestCameraPreviewColdStart(GpuSurveillancePipeline pipeline) {
+        return requestColdStartAsync(pipeline);
+    }
+
+    /** True while a preview cold start is running. */
+    public static boolean isCameraPreviewColdStartInProgress() {
+        return coldStartInProgress.get();
+    }
+
+    /** True once prepare-restart has latched this daemon for its restart. */
+    public static boolean isCameraPreviewShutdownLatched() {
+        return shutdownInProgress;
     }
 
     private static String getQueryParam(String path, String key) {

@@ -40,6 +40,7 @@ final class WebSocketFrames {
                 + "\r\n\r\n";
         output.write(response.getBytes(StandardCharsets.US_ASCII));
         output.flush();
+        com.overdrive.app.diagnostics.DebugTrace.httpStream(true);
         socket.setTcpNoDelay(true);
         socket.setKeepAlive(true);
         socket.setSoTimeout(1_000);

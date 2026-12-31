@@ -231,6 +231,19 @@ public class AccMonitorDiLink5Test {
     }
 
     @Test
+    public void freshnessRunsOutOnlyInItsLastMoments() {
+        // Observed at 10 s, fresh until 25 s, a command wants 5 s.
+        assertFalse(AccMonitor.isFreshnessRunningOut(10_000L, 10_000L, 15_000L, 5_000L));
+        assertFalse(AccMonitor.isFreshnessRunningOut(20_000L, 10_000L, 15_000L, 5_000L));
+        assertTrue(AccMonitor.isFreshnessRunningOut(20_001L, 10_000L, 15_000L, 5_000L));
+        assertTrue(AccMonitor.isFreshnessRunningOut(25_000L, 10_000L, 15_000L, 5_000L));
+        // Already stale, never observed, or stamped in the future: not this method's case.
+        assertFalse(AccMonitor.isFreshnessRunningOut(25_001L, 10_000L, 15_000L, 5_000L));
+        assertFalse(AccMonitor.isFreshnessRunningOut(20_001L, 0L, 15_000L, 5_000L));
+        assertFalse(AccMonitor.isFreshnessRunningOut(9_000L, 10_000L, 15_000L, 5_000L));
+    }
+
+    @Test
     public void dumpPowerSourceAdmitsOffOnlyAfterConsecutiveConfirmations() {
         AccMonitor.resetDiLink5DumpAdmissionForTest();
         // ON is always immediate.

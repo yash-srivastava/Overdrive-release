@@ -75,7 +75,8 @@ window.ClusterProjection = (function () {
     } catch (e) { /* i18n hydrates on its own catalog-ready pass otherwise */ }
   }
 
-  // Read the current shared size from unified config → blindspot.clusterSizeProfile.
+  // Read the current shared size from unified config → blindspot.clusterSizeProfile. Nothing saved: the daemon goes by
+  // the size the car reports and tells which; 10.25" only when it doesn't.
   function load(selectId) {
     var seq = loadSeq[selectId] = (loadSeq[selectId] || 0) + 1;
     fetch('/api/settings/unified', { cache: 'no-store' }).then(function (r) {
@@ -87,11 +88,21 @@ window.ClusterProjection = (function () {
       // Same shape road-sense.js reads: data.config.blindspot.clusterSizeProfile.
       var bs = data && data.config && data.config.blindspot;
       var n = bs ? parseInt(bs.clusterSizeProfile, 10) : NaN;
-      if (VALID.indexOf(n) === -1) n = 31; // default 10.25" (matches daemon seed default)
-      var sel = document.getElementById(selectId);
-      if (sel) sel.value = String(n);
-      loaded[selectId] = true;
+      if (VALID.indexOf(n) !== -1) { show(selectId, n); return; }
+      return fetch('/api/navmap/cluster/status', { cache: 'no-store' }).then(function (r) {
+        return r.json();
+      }).catch(function () { return null; }).then(function (status) {
+        if (seq < loadOk[selectId]) return; // a newer read already painted
+        var used = status && status.success ? status.clusterSize : NaN;
+        show(selectId, VALID.indexOf(used) !== -1 ? used : 31);
+      });
     }).catch(function () { /* leave the default selected */ });
+  }
+
+  function show(selectId, n) {
+    var sel = document.getElementById(selectId);
+    if (sel) sel.value = String(n);
+    loaded[selectId] = true;
   }
 
   // Persist to the SHARED key. The daemon relayouts a live cluster projection on this

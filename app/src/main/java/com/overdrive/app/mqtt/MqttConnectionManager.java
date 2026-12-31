@@ -1,5 +1,6 @@
 package com.overdrive.app.mqtt;
 
+import com.overdrive.app.diagnostics.WorkTrace;
 import com.overdrive.app.byd.BydDataCollector;
 import com.overdrive.app.byd.BydVehicleData;
 import com.overdrive.app.logging.DaemonLogger;
@@ -71,9 +72,14 @@ public class MqttConnectionManager {
     // Telemetry cache — prevents multiple MQTT threads from hammering BYD hardware concurrently.
     // Poll the car once, cache the result, let all publishers grab the cached JSON.
     private volatile JSONObject lastCachedTelemetry = null;
+    /** Only used under collectTelemetry's lock. */
+    private ChargingStateData lastChargingState;
+    private long lastChargingStateAtMs;
     private volatile long lastCollectionTimeMs = 0;
     private volatile long lastCachedCabinExpiresAtMs = 0;
     private static final long TELEMETRY_CACHE_TTL_MS = 2000; // 2 seconds
+    // getAgentTelemetry() serves a snapshot up to this old instead of collecting again.
+    private static final long AGENT_TELEMETRY_MAX_AGE_MS = 10_000L;
     // Link-down cadence: only the cheap ensureAlive() check runs, no telemetry collection.
     private static final long OFFLINE_PROBE_MS = 5000;
 
@@ -102,6 +108,10 @@ public class MqttConnectionManager {
     private boolean doorSampled = false;
     private long lastDoorReadNanos = 0L;
     private Object lastDoorOpen = JSONObject.NULL;
+    // The per-door read behind lastDoorOpen, for getAgentTelemetry(); null when unread.
+    private int[] lastDoorStates = null;
+    /** Doors that have reported at least once; the others are never announced. */
+    private final boolean[] doorsSeen = new boolean[DOOR_KEYS.length];
     // A definite OTA lock read survives transient invalid reads for this long.
     private static final long LOCK_HOLD_NANOS = 60_000_000_000L;
     private int lockUnlockStreak = 0;
@@ -255,7 +265,13 @@ public class MqttConnectionManager {
             MqttPublisherService publisher = new MqttPublisherService(config, deviceId);
 
             // Attempt initial connection (non-blocking — will retry on first publish if fails)
-            boolean connected = publisher.connect();
+            Object trace = WorkTrace.start(1);
+            boolean connected = false;
+            try {
+                connected = publisher.connect();
+            } finally {
+                if (trace != null) WorkTrace.end(trace, null, connected);
+            }
             logger.info("Connection " + config.name + " (" + config.id + "): "
                     + (connected ? "connected" : "will retry on first publish"));
 
@@ -564,6 +580,44 @@ public class MqttConnectionManager {
         return collectTelemetry().payload;
     }
 
+    /** {@link #getLatestTelemetry()} with what an on-demand reader (the agent tools) also needs. */
+    public static final class AgentTelemetry {
+        public final JSONObject payload;
+        /** [lf, rf, lr, rr, hood, trunk, fuelCap]: 1 open, 0 closed, -1 unknown; null when unread. */
+        public final int[] doorStates;
+        /**
+         * The lock rail read UNLOCK once after a LOCK. {@code locked} keeps the old 1 until a second
+         * read confirms it, and a caller asking minutes apart may see only that one read.
+         */
+        public final boolean lockUnconfirmed;
+
+        AgentTelemetry(JSONObject payload, int[] doorStates, boolean lockUnconfirmed) {
+            this.payload = payload;
+            this.doorStates = doorStates;
+            this.lockUnconfirmed = lockUnconfirmed;
+        }
+    }
+
+    /**
+     * One snapshot plus its door and lock read state, under the collection lock. A snapshot up to
+     * {@link #AGENT_TELEMETRY_MAX_AGE_MS} old is served as is (live GPS on top), so agent calls
+     * between publish cycles don't add reads to the lock debounce or steps to the odometer hold.
+     */
+    public synchronized AgentTelemetry getAgentTelemetry() {
+        long now = System.currentTimeMillis();
+        long age = now - lastCollectionTimeMs;
+        JSONObject payload;
+        if (lastCachedTelemetry != null && age >= 0L && age < AGENT_TELEMETRY_MAX_AGE_MS
+                && (lastCachedCabinExpiresAtMs <= 0L || now < lastCachedCabinExpiresAtMs)) {
+            payload = withLiveGps(lastCachedTelemetry);
+        } else {
+            payload = collectTelemetry().payload;
+        }
+        return new AgentTelemetry(payload,
+                lastDoorStates == null ? null : lastDoorStates.clone(),
+                lockUnlockStreak == 1 && lastOtaLock == 1);
+    }
+
     // ==================== TELEMETRY COLLECTION ====================
 
     /**
@@ -672,8 +726,15 @@ public class MqttConnectionManager {
             BydVehicleData vd = chargingSnapshot != null
                     ? chargingSnapshot.getVehicleData()
                     : collector.isInitialized() ? collector.getData() : null;
-            ChargingStateData chargingState = chargingSnapshot != null
-                    ? chargingSnapshot.getChargingState() : null;
+            ChargingStateData chargingState;
+            if (chargingSnapshot != null) {
+                chargingState = chargingSnapshot.getChargingState();
+                lastChargingState = chargingState;
+                lastChargingStateAtMs = now;
+            } else {
+                chargingState = ChargingStateData.keepRecent(
+                        lastChargingState, now - lastChargingStateAtMs, vd);
+            }
             SocHistoryDatabase chargingDb = SocHistoryDatabase.getInstance();
             boolean diLink5 =
                     com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected();
@@ -1057,6 +1118,8 @@ public class MqttConnectionManager {
 
             // door_open / locked — live reads that work parked; unknown stays an explicit null.
             payload.put("door_open", sampleDoorOpen(collector));
+            putDoors(payload, lastDoorStates, doorsSeen);
+            putSentry(payload);
             int[] cloudLocks = freshCloudLocks();
             payload.put("locked", resolveLocked(debouncedOtaLock(collector),
                     cloudLocks != null && isRightHandDrive(), cloudLocks));
@@ -1071,10 +1134,7 @@ public class MqttConnectionManager {
                 if (!Double.isNaN(vd.sohPercent)) payload.put("soh_oem", vd.sohPercent);
 
                 // Charging ETA
-                if (vd.chargingRestTimeHours != BydVehicleData.UNAVAILABLE)
-                    payload.put("charging_eta_hours", vd.chargingRestTimeHours);
-                if (vd.chargingRestTimeMinutes != BydVehicleData.UNAVAILABLE)
-                    payload.put("charging_eta_minutes", vd.chargingRestTimeMinutes);
+                putChargingTimeLeft(payload, vd.chargingRestTimeHours, vd.chargingRestTimeMinutes);
 
                 // Trip data
                 if (!Double.isNaN(vd.currentTripMileageKm)) payload.put("trip_km", vd.currentTripMileageKm);
@@ -1194,9 +1254,7 @@ public class MqttConnectionManager {
                 if (vd.chargingMode != BydVehicleData.UNAVAILABLE) payload.put("charging_mode", vd.chargingMode);
                 if (vd.chargingGunState != BydVehicleData.UNAVAILABLE) payload.put("charging_gun", vd.chargingGunState);
                 putChargingTypeTelemetry(payload, vd, diLink5);
-                if (vd.chargingPercent != BydVehicleData.UNAVAILABLE
-                        && vd.chargingPercent >= 0 && vd.chargingPercent <= 100)
-                    payload.put("charging_pct", vd.chargingPercent);
+                putChargingPercent(payload, vd.chargingPercent);
                 if (vd.wirelessChargingLeftState != BydVehicleData.UNAVAILABLE) payload.put("wireless_charging_left", vd.wirelessChargingLeftState);
                 if (vd.wirelessChargingRightState != BydVehicleData.UNAVAILABLE) payload.put("wireless_charging_right", vd.wirelessChargingRightState);
                 if (vd.wirelessChargingStatus != BydVehicleData.UNAVAILABLE) payload.put("wireless_charging_status", vd.wirelessChargingStatus);
@@ -1277,6 +1335,10 @@ public class MqttConnectionManager {
                 if (vd.acCycleMode != BydVehicleData.UNAVAILABLE) payload.put("ac_cycle", vd.acCycleMode);
                 if (vd.acWindMode != BydVehicleData.UNAVAILABLE) payload.put("ac_wind", vd.acWindMode);
                 if (vd.acFanLevel != BydVehicleData.UNAVAILABLE) payload.put("ac_fan", vd.acFanLevel);
+                // Rear cabin (own keys, separate from the front-zone climate above).
+                // Published only when answered so HA marks them unavailable elsewhere.
+                if (vd.rearAcPower != BydVehicleData.UNAVAILABLE) payload.put("rear_ac_power", vd.rearAcPower);
+                if (vd.rearAcFanLevel != BydVehicleData.UNAVAILABLE) payload.put("rear_ac_fan", vd.rearAcFanLevel);
                 if (vd.tempUnit != BydVehicleData.UNAVAILABLE) payload.put("temp_unit", vd.tempUnit);
                 // Real dial readback. The climate entity's temperature_state_topic pointed at
                 // `climate_setpoint`, which only ever carried an OPTIMISTIC echo of our own
@@ -1396,6 +1458,17 @@ public class MqttConnectionManager {
             } catch (Exception e) {
                 logger.debug("Car settings snapshot failed: " + e.getMessage());
             }
+            // After the car settings: where both have a value, the one read from the vehicle wins.
+            try {
+                BydDataCollector.getInstance().putControlStates(payload);
+            } catch (Exception e) {
+                logger.debug("Control state readback failed: " + e.getMessage());
+            }
+            try {
+                com.overdrive.app.byd.BydDataCollector.getInstance().putVehicleSettings(payload);
+            } catch (Exception e) {
+                logger.debug("Vehicle settings snapshot failed: " + e.getMessage());
+            }
         }
 
         // Update the cache
@@ -1404,6 +1477,25 @@ public class MqttConnectionManager {
         lastCachedCabinExpiresAtMs = cabinExpiresAtMs;
 
         return new CollectedTelemetry(payload, cabinExpiresAtMs);
+    }
+
+    /**
+     * Null when the car reports none, so the last charge's doesn't stay. Sent after a restart too: the head unit can
+     * restart right after a charge, before the end of it was read.
+     */
+    static void putChargingPercent(JSONObject payload, int percent) throws org.json.JSONException {
+        payload.put("charging_pct", percent >= 0 && percent <= 100 ? percent : JSONObject.NULL);
+    }
+
+    /** The car reports whole hours and the minutes past them. Null once it stops, so the last one doesn't stay. */
+    static void putChargingTimeLeft(JSONObject payload, int hours, int minutes)
+            throws org.json.JSONException {
+        boolean hoursKnown = hours != BydVehicleData.UNAVAILABLE;
+        boolean minutesKnown = minutes != BydVehicleData.UNAVAILABLE;
+        payload.put("charging_eta_hours", hoursKnown ? hours : JSONObject.NULL);
+        payload.put("charging_eta_minutes", minutesKnown ? minutes : JSONObject.NULL);
+        payload.put("charging_time_left",
+                hoursKnown ? hours * 60 + (minutesKnown ? minutes : 0) : JSONObject.NULL);
     }
 
     static void putLightTelemetry(
@@ -1569,11 +1661,39 @@ public class MqttConnectionManager {
         doorSampled = true;
         lastDoorReadNanos = now;
         try {
-            lastDoorOpen = anyDoorOpen(collector.readAllDoorOpenStates());
+            int[] states = collector.readAllDoorOpenStates();
+            lastDoorStates = states == null ? null : states.clone();
+            lastDoorOpen = anyDoorOpen(states);
         } catch (Throwable t) {
+            lastDoorStates = null;
             lastDoorOpen = JSONObject.NULL;
         }
         return lastDoorOpen;
+    }
+
+    /** Sentry's setting, and whether it is watching now: the cameras run and its detector is active. */
+    private static void putSentry(JSONObject payload) throws org.json.JSONException {
+        boolean enabled = com.overdrive.app.config.UnifiedConfigManager.isSurveillanceEnabled();
+        com.overdrive.app.surveillance.GpuSurveillancePipeline p =
+                com.overdrive.app.daemon.CameraDaemon.getGpuPipeline();
+        boolean watching = p != null && p.isRunning() && p.isSurveillanceMode()
+                && p.getSentry() != null && p.getSentry().isActive();
+        payload.put("sentry_enabled", enabled ? 1 : 0);
+        payload.put("sentry_armed", enabled && watching ? 1 : 0);
+    }
+
+    private static final String[] DOOR_KEYS = {
+            "door_open_lf", "door_open_rf", "door_open_lr", "door_open_rr", "hood_open", "trunk_open"};
+
+    /** One key per door in the order of readAllDoorOpenStates; null when a door that has reported stops. */
+    static void putDoors(JSONObject payload, int[] states, boolean[] seen)
+            throws org.json.JSONException {
+        for (int i = 0; i < DOOR_KEYS.length; i++) {
+            int state = states != null && i < states.length ? states[i] : -1;
+            boolean known = state == 0 || state == 1;
+            seen[i] |= known;
+            if (seen[i]) payload.put(DOOR_KEYS[i], known ? state : JSONObject.NULL);
+        }
     }
 
     /** [lf, rf, lr, rr, hood, trunk, …]: 1 if any is open, 0 once all four doors read closed. */
@@ -1696,6 +1816,20 @@ public class MqttConnectionManager {
     // ==================== GETTERS ====================
 
     public int getActiveCount() { return publishers.size(); }
+
+    /** Queue a notification on every connection that sends them to Home Assistant. Never blocks the caller. */
+    public void publishEvent(com.overdrive.app.notifications.NotificationEvent event) {
+        for (Map.Entry<String, MqttPublisherService> entry : publishers.entrySet()) {
+            MqttPublisherService publisher = entry.getValue();
+            ScheduledExecutorService scheduler = schedulers.get(entry.getKey());
+            if (scheduler == null || !publisher.getConfig().isEventsEnabled()) continue;
+            try {
+                scheduler.execute(() -> publisher.publishEvent(event));
+            } catch (java.util.concurrent.RejectedExecutionException stopping) {
+                logger.debug("Event dropped, connection is stopping");
+            }
+        }
+    }
 
     /**
      * Publish a message to every active connection — the fan-out the automation

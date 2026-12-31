@@ -667,18 +667,17 @@ public class RemoteKeySequenceTest {
         assertEquals(2, port.logs.size());
     }
 
-    @Test public void hornAndFlashNeverReadOrWakeTheController() {
+    /** A parked car's controller sleeps most of the time, and then drops a flash it seems to accept. */
+    @Test public void hornAndFlashWakeASleepingController() {
         for (int code : new int[] {10, 22}) {
             Clock clock = new Clock();
             Port port = new Port();
-            port.mcuStatus = 0;
+            port.mcuStatuses.addAll(Arrays.asList(0, 1));
             port.wakeResult = true;
             assertTrue(new RemoteKeySequence(clock).send(port, code));
             assertEquals(Collections.singletonList(code), port.writes);
-            assertEquals(0, port.statusReads);
-            assertEquals(0, port.wakes);
-            assertTrue(clock.sleeps.isEmpty());
-            assertTrue(port.logs.isEmpty());
+            assertEquals(1, port.wakes);
+            assertEquals(Collections.singletonList(250L), clock.sleeps);
         }
     }
 

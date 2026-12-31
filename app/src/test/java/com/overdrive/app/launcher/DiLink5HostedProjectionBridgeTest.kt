@@ -36,6 +36,18 @@ class DiLink5HostedProjectionBridgeTest {
     }
 
     @Test
+    fun everyHdmiClusterStartsAsShellAndD50fKeepsItsSwitch() {
+        fun starts(sealion7Hdmi: Boolean = false, d50f: Boolean, d50fMayStart: Boolean = true,
+                   aaosHdmi: Boolean = false) =
+            HostedProjectionBoundary.startsAsShell(sealion7Hdmi, d50f, d50fMayStart, aaosHdmi)
+        assertTrue(starts(d50f = false, sealion7Hdmi = true))
+        assertTrue(starts(d50f = false, aaosHdmi = true))
+        assertFalse(starts(d50f = true, d50fMayStart = false, aaosHdmi = true))
+        assertTrue(starts(d50f = true, d50fMayStart = true, aaosHdmi = true))
+        assertFalse(starts(d50f = false, aaosHdmi = false))
+    }
+
+    @Test
     fun confirmedProbeReturnsTheSelectedCoordinatesAndRejectsIncompleteOrOffPanelFrames() {
         fun decode(vararg coordinates: Int) = HostedProjectionBoundary.mapBoundsFromProbe(coordinates, 1920, 720)
         assertEquals(HostedProjectionGeometry.Bounds(640, 220, 1280, 500), decode(640, 220, 1280, 500))

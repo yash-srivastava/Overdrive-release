@@ -95,6 +95,63 @@ public class NamingTest {
     }
 
     @Test
+    public void flatMediaLayoutKeepsFilesInThreeDirectories() throws Exception {
+        SafeKeepConfig cfg = config("flat");
+        SafeKeepConfig.Destination dest = cfg.destination("backup");
+        String root = "archive/OverDrive/Test Car/";
+        assertTrue(dest.humanLayout);
+        assertTrue(dest.flatMediaLayout);
+        assertEquals(root + "Events/" + EVENT,
+                Naming.mediaPath(cfg, dest, Naming.Kind.EVENT_CLIP, EVENT, CAPTURE, FOLDER, false));
+        assertEquals(root + "Events/" + SIDECAR + ".age",
+                Naming.mediaPath(cfg, dest, Naming.Kind.EVENT_SIDECAR, SIDECAR, CAPTURE, FOLDER, true));
+        for (String prefix : new String[]{"proximity", "replay"}) {
+            String clip = prefix + "_20240229_140312.mp4";
+            assertEquals(root + "Events/" + clip,
+                    Naming.mediaPath(cfg, dest, Naming.classify(clip), clip, CAPTURE, FOLDER, false));
+            String sidecar = prefix + "_20240229_140312.srt";
+            assertEquals(root + "Events/" + sidecar,
+                    Naming.mediaPath(cfg, dest, Naming.Kind.CLIP_SIDECAR, sidecar, CAPTURE, FOLDER, false));
+        }
+        for (String prefix : new String[]{"dvr_p", "cam1"}) {
+            String folder = prefix.startsWith("dvr") ? "Dashcam/" : "Recordings/";
+            String clip = prefix + "_20240229_140312.mp4";
+            String sidecar = prefix + "_20240229_140312.json";
+            assertEquals(root + folder + clip,
+                    Naming.mediaPath(cfg, dest, Naming.classify(clip), clip, CAPTURE, null, false));
+            assertEquals(root + folder + sidecar,
+                    Naming.mediaPath(cfg, dest, Naming.Kind.CLIP_SIDECAR, sidecar, CAPTURE, null, false));
+        }
+        assertEquals(root + ".overdrive/trips/" + CAPTURE + ".json",
+                Naming.tripRowPath(cfg, dest, CAPTURE, false));
+        assertEquals(root + ".overdrive/settings/settings-20240229-140312.json.gz",
+                Naming.settingsPath(cfg, dest, CAPTURE, false));
+        assertEquals(root + "Trips/2024-02/2024-02-29 14-03 12.5 km.gpx",
+                Naming.gpxPath(cfg, dest, CAPTURE, 12.5, false));
+    }
+
+    @Test
+    public void flatMediaLayoutIsOptIn() throws Exception {
+        assertFalse(new SafeKeepConfig.Destination(new JSONObject()).flatMediaLayout);
+        SafeKeepConfig.Destination s3 = new SafeKeepConfig.Destination(new JSONObject().put("type", "s3"));
+        assertFalse(s3.flatMediaLayout);
+        assertFalse(s3.humanLayout);
+        assertFalse(config("human").destination("backup").flatMediaLayout);
+        assertFalse(config("machine").destination("backup").flatMediaLayout);
+    }
+
+    @Test
+    public void lateSidecarsFollowThePreviouslyAssignedClipDirectory() {
+        String oldPath = "OverDrive/Test Car/Events/2024-02/" + FOLDER + "/" + EVENT;
+        String flatPath = "OverDrive/Test Car/Events/" + EVENT;
+        assertEquals("OverDrive/Test Car/Events/2024-02/" + FOLDER + "/" + SIDECAR,
+                Naming.alongsideClip(oldPath, SIDECAR, false, SIDECAR));
+        assertEquals("OverDrive/Test Car/Events/" + SIDECAR + ".age",
+                Naming.alongsideClip(flatPath + ".age", SIDECAR, true, SIDECAR));
+        assertEquals(SIDECAR, Naming.alongsideClip(null, SIDECAR, false, SIDECAR));
+    }
+
+    @Test
     public void machineLayoutKeepsEventFilesTogether() throws Exception {
         SafeKeepConfig cfg = config("machine");
         SafeKeepConfig.Destination dest = cfg.destination("backup");

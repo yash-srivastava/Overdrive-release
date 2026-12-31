@@ -37,6 +37,7 @@ public final class ProximityEvaluator {
      * raised to it, never below.
      */
     public static final int MIN_CONFIRMING_SAMPLES = 2;
+    private static final long MIN_AWAY_CONFIRM_SPAN_MS = 2_000;
 
     /**
      * Native disconnection confirmation (20 Oct, snappy locks): a confirmed-disconnection departure needs
@@ -44,7 +45,7 @@ public final class ProximityEvaluator {
      * {@link #DISCONNECTION_CONFIRM_SPAN_MS}. The configured departure dwell must also be met.
      */
     public static final int DISCONNECTION_CONFIRM_READS = 2;
-    public static final long DISCONNECTION_CONFIRM_SPAN_MS = 2_000;
+    public static final long DISCONNECTION_CONFIRM_SPAN_MS = MIN_AWAY_CONFIRM_SPAN_MS;
 
     public static final class Config {
         public final int nearThreshold;
@@ -118,6 +119,13 @@ public final class ProximityEvaluator {
             this.nearWindowMs = nearWindowMs;
             this.nearStableMs = nearStableMs;
             this.separateNearConfirmation = separateNearConfirmation;
+        }
+
+        Config forRssiArrival() {
+            // Use the approach timing, with a sustained weak run even at the shortest Near dwell.
+            long awayDwellMs = Math.max(nearStableMs, MIN_AWAY_CONFIRM_SPAN_MS);
+            return new Config(nearThreshold, awayThreshold, nearWindowMs, awayDwellMs, staleMs,
+                    minStableSamples, UnlockTrigger.AWAY_TO_NEAR, nearWindowMs, nearStableMs, true);
         }
 
         /** Experimental defaults; saved thresholds should follow vehicle calibration. */
@@ -203,6 +211,26 @@ public final class ProximityEvaluator {
             this.event = event;
             this.reason = reason;
         }
+
+        /** Keep departure and status evidence when another evaluator owns unlock decisions. */
+        public Snapshot withoutArrival() {
+            if (!arrivalCandidate && event != Event.ARRIVAL) return this;
+            return withActionEvidence(Event.NONE, false, departureEligible, lockCandidate);
+        }
+
+        /** Short Away confirmation arms an approach and never supplies departure evidence to peer phones. */
+        Snapshot arrivalOnly() {
+            if (!departureEligible && !lockCandidate && event != Event.DEPARTURE) return this;
+            return withActionEvidence(event == Event.DEPARTURE ? Event.NONE : event, arrivalCandidate, false, false);
+        }
+
+        private Snapshot withActionEvidence(Event acceptedEvent, boolean arrival, boolean departure, boolean lock) {
+            return new Snapshot(address, rawRssi, medianRssi, state, stableState, candidate, stableForMs,
+                    freshnessMs, sampleCount, candidateSamples, armed, acceptedEvent, reason, arrivalMedianRssi,
+                    departureMedianRssi, filterKind, nearSampleCount, nearStableForMs, nearCandidate,
+                    departure, evidenceKind, connectionKnown, radioOn, disconnectedForMs,
+                    disconnectionSampleCount, arrival, lock, episodeId, firstConnectionNoPriorAway);
+        }
     }
 
     private static final int MAX_WINDOW_SAMPLES = 512;
@@ -219,6 +247,7 @@ public final class ProximityEvaluator {
 
     private final Config config;
     private final boolean requireAwayBeforeDisconnect;
+    private final boolean diLink5Retreat;
     private final ArrayDeque<Sample> samples = new ArrayDeque<>();
     private final ArrayDeque<Sample> arrivalSamples = new ArrayDeque<>();
     private final ArrayDeque<Sample> nearRunSamples = new ArrayDeque<>();
@@ -246,6 +275,9 @@ public final class ProximityEvaluator {
     private long connectedAwaySinceMs = -1;
     private int connectedAwaySamples;
     private boolean continuingRssiDeparture;
+    private long weakSinceMs = -1, lastWeakMs = -1;
+    private long edgeSinceMs = -1;
+    private int edgeSamples;
     private long nextEpisodeId, episodeId;
 
     public ProximityEvaluator(Config config) {
@@ -257,9 +289,15 @@ public final class ProximityEvaluator {
      * from a Near visit. Both phases contribute to the configured departure dwell.
      */
     public ProximityEvaluator(Config config, boolean requireAwayBeforeDisconnect) {
+        this(config, requireAwayBeforeDisconnect, false);
+    }
+
+    /** Only the DiLink 5 actuator uses the extended departure evidence. */
+    public ProximityEvaluator(Config config, boolean requireAwayBeforeDisconnect, boolean diLink5) {
         if (config == null) throw new IllegalArgumentException("Config is required");
         this.config = config;
         this.requireAwayBeforeDisconnect = requireAwayBeforeDisconnect;
+        this.diLink5Retreat = diLink5 && requireAwayBeforeDisconnect;
     }
 
     /**
@@ -269,19 +307,34 @@ public final class ProximityEvaluator {
      */
     public synchronized Snapshot observe(String selectedAddress, Integer rssi,
             long nowMs, boolean connected, boolean vehicleEligible) {
-        return observeInternal(selectedAddress, rssi, nowMs, connected, vehicleEligible, null, true);
+        return observeInternal(selectedAddress, rssi, nowMs, connected, vehicleEligible, null, true, false, false);
     }
 
     /** Explicit native connection proof adds an absence channel without inventing RSSI. */
     public synchronized Snapshot observe(String selectedAddress, Integer rssi,
             long nowMs, boolean connected, boolean vehicleEligible,
             BluetoothConnectionEvidence proof) {
-        return observeInternal(selectedAddress, rssi, nowMs, connected, vehicleEligible, proof, false);
+        return observeInternal(selectedAddress, rssi, nowMs, connected, vehicleEligible, proof, false, false, false);
+    }
+
+    /** A healthy disconnected phone may stay Away, but only connected RSSI can establish Away. */
+    synchronized Snapshot observeRssiArrival(String address, Integer rssi, long nowMs,
+            boolean connected, BluetoothConnectionEvidence proof) {
+        return observeInternal(address, rssi, nowMs, connected, true, proof, false, false, true);
+    }
+
+    boolean requiresAwayBeforeDisconnect() { return requireAwayBeforeDisconnect; }
+
+    synchronized Snapshot observeWithVisit(String selectedAddress, Integer rssi, long nowMs,
+            boolean connected, boolean vehicleEligible, BluetoothConnectionEvidence proof, boolean visit) {
+        if (carriedNearVisit && !visit) clearConnectedAwayRun();
+        carriedNearVisit = false;
+        return observeInternal(selectedAddress, rssi, nowMs, connected, vehicleEligible, proof, false, visit, false);
     }
 
     private Snapshot observeInternal(String selectedAddress, Integer rssi,
             long nowMs, boolean connected, boolean vehicleEligible,
-            BluetoothConnectionEvidence proof, boolean legacy) {
+            BluetoothConnectionEvidence proof, boolean legacy, boolean switchOffVisit, boolean rssiArrival) {
         if (nowMs < 0 || (lastNowMs >= 0 && nowMs < lastNowMs)) {
             return result(Math.max(0, lastNowMs), Event.NONE, "out_of_order");
         }
@@ -309,11 +362,23 @@ public final class ProximityEvaluator {
                 clearSignal("stale_signal");
             connectionModeGeneration = proof.modeGeneration;
             connectionKnown = radioOn = true;
+            if (rssiArrival && lastConnectionProofMs >= 0
+                    && proof.observedAtElapsedMs <= lastConnectionProofMs)
+                return unknown(nowMs, "connection_proof_replayed");
+            if (rssiArrival && !connected) {
+                // Drop pending Near/Away samples; a previously confirmed RSSI Away remains armed.
+                clearRssiForReconnect();
+                lastConnectionProofMs = lastEvidenceMs = proof.observedAtElapsedMs;
+                reason = "disconnected";
+                return result(nowMs, Event.NONE, reason);
+            }
             if (!connected) return observeDisconnection(proof, nowMs);
             if (lastConnectionProofMs >= 0 && proof.observedAtElapsedMs < lastConnectionProofMs)
                 return unknown(nowMs, "connection_proof_replayed");
-            if (lastConnectionProofMs >= 0 && nowMs - lastConnectionProofMs > config.staleMs)
+            if (lastConnectionProofMs >= 0 && nowMs - lastConnectionProofMs > config.staleMs) {
                 clearConnectedAwayRun();
+                clearRetreat();
+            }
             freshConnectedProof = proof.observedAtElapsedMs > lastConnectionProofMs;
             lastConnectionProofMs = proof.observedAtElapsedMs;
             trustedConnectionSeen = true;
@@ -336,6 +401,8 @@ public final class ProximityEvaluator {
             clearSignal("stale_signal");
         }
 
+        // Reconnect, stale-sample and address resets above must precede adoption.
+        if (switchOffVisit && stableState == State.UNKNOWN) carriedNearVisit = true;
         rawRssi = rssi;
         lastSampleMs = nowMs;
         lastEvidenceMs = nowMs;
@@ -346,7 +413,10 @@ public final class ProximityEvaluator {
             samples.removeFirst();
         }
         medianRssi = median();
-        if (requireAwayBeforeDisconnect) observeConnectedAway(rssi, nowMs, freshConnectedProof);
+        if (requireAwayBeforeDisconnect) {
+            observeConnectedAway(rssi, nowMs, freshConnectedProof);
+            if (diLink5Retreat) trackRetreat(rssi, nowMs, freshConnectedProof);
+        }
         if (config.separateNearConfirmation) {
             arrivalSamples.addLast(new Sample(nowMs, rssi));
             while (arrivalSamples.size() > 3
@@ -414,8 +484,9 @@ public final class ProximityEvaluator {
             return result(nowMs, Event.NONE, "duplicate_connection_proof");
         if (!trustedConnectionSeen) return unknown(nowMs, "disconnected_without_connection_history");
         if (requireAwayBeforeDisconnect && disconnectedSinceMs < 0) {
-            if (connectedAwaySamples < MIN_CONFIRMING_SAMPLES
-                    || nowMs - lastConnectionProofMs > config.staleMs)
+            if (connectedAwaySamples < MIN_CONFIRMING_SAMPLES)
+                connectedAwaySinceMs = diLink5Retreat ? corroboratedDeparture(proof) : -1;
+            if (connectedAwaySinceMs < 0 || nowMs - lastConnectionProofMs > config.staleMs)
                 return unknown(nowMs, "disconnected_without_recent_away_signal");
             continuingRssiDeparture = stableState == State.AWAY && lockEpisodeEligible;
         }
@@ -458,13 +529,53 @@ public final class ProximityEvaluator {
     }
 
     private void observeConnectedAway(int rssi, long nowMs, boolean freshProof) {
-        if ((!confirmedNearVisit && !lockEpisodeEligible)
+        if ((!confirmedNearVisit && !carriedNearVisit && !lockEpisodeEligible)
                 || rssi > config.awayThreshold || medianRssi > config.awayThreshold) {
             clearConnectedAwayRun();
         } else if (freshProof) {
             if (connectedAwaySamples == 0) connectedAwaySinceMs = nowMs;
             if (connectedAwaySamples < MIN_CONFIRMING_SAMPLES) connectedAwaySamples++;
         }
+    }
+
+    private void trackRetreat(int rssi, long nowMs, boolean freshProof) {
+        if (!confirmedNearVisit && !lockEpisodeEligible) {
+            clearRetreat();
+            return;
+        }
+        // A brief rebound well below Near may finish on confirmed absence only.
+        if (rssi > config.awayThreshold + 4 || rssi > config.nearThreshold - 5) {
+            weakSinceMs = lastWeakMs = -1;
+        } else if (freshProof && connectedAwaySamples >= MIN_CONFIRMING_SAMPLES
+                && nowMs - connectedAwaySinceMs >= 2_000) {
+            weakSinceMs = connectedAwaySinceMs;
+            lastWeakMs = nowMs;
+        }
+        if (rssi > config.awayThreshold + 4 || rssi > config.nearThreshold - 5) {
+            edgeSinceMs = -1;
+            edgeSamples = 0;
+        } else if (freshProof) {
+            if (edgeSinceMs < 0) edgeSinceMs = nowMs;
+            edgeSamples++;
+        }
+    }
+
+    private long corroboratedDeparture(BluetoothConnectionEvidence proof) {
+        long at = proof.observedAtElapsedMs;
+        if (lastWeakMs >= 0 && at >= lastWeakMs && at - lastWeakMs <= 10_000) return weakSinceMs;
+        // A phone can drop just short of Away. Require sustained connected decline
+        // and a recent, separate advertisement retreat for this same phone.
+        if (edgeSamples >= 3 && lastSampleMs - edgeSinceMs >= 3_000
+                && medianRssi != null && medianRssi <= config.awayThreshold + 4
+                && proof.bleRetreatAtMs >= edgeSinceMs && proof.bleRetreatAtMs <= at
+                && at - proof.bleRetreatAtMs <= 2_500)
+            return edgeSinceMs;
+        return -1;
+    }
+
+    private void clearRetreat() {
+        weakSinceMs = lastWeakMs = edgeSinceMs = -1;
+        edgeSamples = 0;
     }
 
     private void clearConnectedAwayRun() {
@@ -615,6 +726,7 @@ public final class ProximityEvaluator {
         episodeId = 0;
         clearDisconnection();
         clearConnectedAwayRun();
+        clearRetreat();
         evidenceKind = "unknown";
         stableState = State.UNKNOWN;
         clearCandidate();
@@ -651,6 +763,7 @@ public final class ProximityEvaluator {
         evidenceKind = "unknown";
         clearCandidate();
         clearConnectedAwayRun();
+        clearRetreat();
     }
 
     private Snapshot result(long nowMs, Event event, String resultReason) {

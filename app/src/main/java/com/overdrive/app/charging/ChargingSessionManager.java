@@ -1,5 +1,6 @@
 package com.overdrive.app.charging;
 
+import com.overdrive.app.diagnostics.VehicleTrace;
 import android.content.Context;
 
 import com.overdrive.app.byd.BydVehicleData;
@@ -332,6 +333,11 @@ public class ChargingSessionManager implements ChargingDetector.FusedStateListen
                     + " running so the taper tail is recorded");
             return;
         }
+        // Normal BMS finish / terminate arrives on this fused OFF edge, not
+        // the authoritative-stop callback (#2461). Snapshot before the close
+        // boundary; inferred sources are filtered inside. The taper branch
+        // above returns first, so a taper that resumes records nothing.
+        captureStopDiagnostics(source);
         if (socDb != null) {
             boolean boundaryDurable = socDb.hasDeferredPhysicalGenerations()
                     ? socDb.deferPhysicalChargingStop()
@@ -368,7 +374,9 @@ public class ChargingSessionManager implements ChargingDetector.FusedStateListen
         if (socDb == null || !isAnalyticsRecordingReady()) return;
 
         socDb.setChargingLifecycleHold(true);
-        if (applyDatabaseEdgeAndVerify(true, "open")) {
+        boolean opened = applyDatabaseEdgeAndVerify(true, "open");
+        VehicleTrace.charging(0, opened, false, false);
+        if (opened) {
             clearDatabaseEdgeRetryLocked();
             startSampling(true);
         } else {
@@ -398,6 +406,7 @@ public class ChargingSessionManager implements ChargingDetector.FusedStateListen
         authoritativeStopPending = true;
         boolean analyticsEnabled = isAnalyticsRecordingReady();
         boolean hasOpenRow = socDb != null && socDb.getOpenChargingSessionStart() > 0;
+        captureStopDiagnostics(source);
         if (socDb != null) {
             boolean boundaryDurable = socDb.hasDeferredPhysicalGenerations()
                     ? socDb.deferPhysicalChargingStop(true)
@@ -439,6 +448,56 @@ public class ChargingSessionManager implements ChargingDetector.FusedStateListen
         logger.info("Authoritative charging stop (" + source + ") -- physical OFF; retaining the"
                 + " session row for " + (FINAL_COUNTER_GRACE_MS / 1000)
                 + "s to admit the final charged-energy callback");
+    }
+
+    /**
+     * Snapshot how this session ended (#2461) at the authoritative stop, while
+     * the last BMS state and pack sample are still the ones from charging.
+     * Data-only and best-effort: unknown values stay null, never guessed.
+     */
+    private void captureStopDiagnostics(String source) {
+        try {
+            if (socDb == null || !SocHistoryDatabase.isRecordableStopSource(source)) return;
+            // A deferred newer generation means the close target is an older
+            // row still retrying; this stop must not land on it.
+            if (socDb.hasDeferredPhysicalGenerations()) return;
+            long sessionStart = socDb.getChargingCloseTargetStart();
+            if (sessionStart <= 0) sessionStart = socDb.getOpenChargingSessionStart();
+            if (sessionStart <= 0) return;
+            Integer bmsCode = null;
+            Double packVoltageV = null;
+            Double packCurrentA = null;
+            Double packPowerKw = null;
+            VehicleDataMonitor vm = VehicleDataMonitor.getInstance();
+            VehicleDataMonitor.ChargingSnapshot snapshot =
+                    vm != null ? vm.getChargingSnapshot() : null;
+            BydVehicleData vd = snapshot != null ? snapshot.getVehicleData() : null;
+            if (vd != null) {
+                // Raw BMS code, stored whenever reported (incl. V2L
+                // discharging 3/11); "no code" only when UNAVAILABLE.
+                if (vd.chargingState != BydVehicleData.UNAVAILABLE) {
+                    bmsCode = vd.chargingState;
+                }
+                if (Double.isFinite(vd.hvPackVoltage)
+                        && vd.hvPackVoltage >= 100 && vd.hvPackVoltage <= 1000) {
+                    packVoltageV = vd.hvPackVoltage;
+                }
+                if (Double.isFinite(vd.hvPackCurrentAmps)) {
+                    packCurrentA = vd.hvPackCurrentAmps;
+                }
+                // Measured pack power from the same snapshot (NaN when
+                // unknown), signed so V2L discharge keeps its sign. The
+                // derived charging power is a made-up 0.0 after the fused
+                // OFF edge, so it must not be used here.
+                if (Double.isFinite(vd.hvBatteryPowerKw)
+                        && Math.abs(vd.hvBatteryPowerKw)
+                                <= ChargingStateData.MAX_ABSOLUTE_POWER_KW) {
+                    packPowerKw = vd.hvBatteryPowerKw;
+                }
+            }
+            socDb.recordStopDiagnostics(sessionStart, source, bmsCode,
+                    packVoltageV, packCurrentA, packPowerKw);
+        } catch (Throwable ignored) {}
     }
 
     private boolean isPendingDatabaseEdge(boolean desired) {
@@ -504,7 +563,9 @@ public class ChargingSessionManager implements ChargingDetector.FusedStateListen
             if (vm != null) vm.closeTaperAdmissionForCurrentFinishedState();
         } catch (Throwable ignored) {}
         prepareClosedSessionCleanup();
-        if (!applyDatabaseEdgeAndVerify(false, "close")) {
+        boolean closed = applyDatabaseEdgeAndVerify(false, "close");
+        VehicleTrace.charging(4, closed, false, false);
+        if (!closed) {
             scheduleDatabaseEdgeRetryLocked(false);
             return false;
         }
@@ -1280,6 +1341,8 @@ public class ChargingSessionManager implements ChargingDetector.FusedStateListen
                                 : persistBoundaryLocked(
                                         sessionStart, atMs, sentinel,
                                         socPct, temp, tempHigh, tempLow);
+                        VehicleTrace.charging(cs != null && cs.isEstimated ? 2 : 3,
+                                persisted, deferredTarget, taperStillAdmitted);
                         if (!persisted && !deferredTarget) {
                             rememberPendingBoundaryLocked(
                                     sessionStart, atMs, sentinel,
@@ -1317,6 +1380,7 @@ public class ChargingSessionManager implements ChargingDetector.FusedStateListen
                         : socDb.recordChargingSample(
                                 sessionStart, System.currentTimeMillis(), power, socPct,
                                 temp, tempHigh, tempLow);
+                VehicleTrace.charging(1, persisted, deferredTarget, taperStillAdmitted);
                 if (persisted) {
                     lastTickHadPower = true;
                     missingRateIntervalMarked = false;

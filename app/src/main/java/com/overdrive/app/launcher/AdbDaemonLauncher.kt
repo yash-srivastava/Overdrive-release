@@ -266,7 +266,18 @@ class AdbDaemonLauncher(private val context: Context) {
     fun getSubprocesses(processPatterns: List<String>, callback: (List<DaemonLauncher.ProcessInfo>) -> Unit) {
         daemonLauncher.getSubprocesses(processPatterns, callback)
     }
-    
+
+    /** One `ps -A -o PID,ETIME,ARGS` for a whole status tick; null when the probe failed. */
+    fun processSnapshot(callback: (ProcessSnapshot?) -> Unit) {
+        daemonLauncher.processSnapshot(callback)
+    }
+
+    fun getProcessUptime(snapshot: ProcessSnapshot, processName: String): String? =
+        daemonLauncher.getProcessUptime(snapshot, processName)
+
+    fun getSubprocesses(snapshot: ProcessSnapshot, processPatterns: List<String>): List<DaemonLauncher.ProcessInfo> =
+        daemonLauncher.getSubprocesses(snapshot, processPatterns)
+
     // ==================== TUNNEL LAUNCHING ====================
     
     /**

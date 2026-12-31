@@ -3,7 +3,7 @@
 <resources>
     <string name="notif_channel_roadsense_overlay">RoadSense overlay</string>
     <string name="notif_roadsense_overlay_text">Hazard overlay active</string>
-    <string name="notif_channel_roadsense_imu">RoadSense IMU</string>
+    <string name="notif_channel_roadsense_imu">RoadSense motion sensors</string>
     <string name="notif_roadsense_imu_text">Road sensing active</string>
     <string name="notif_channel_onscreen_messages">On-screen messages</string>
     <string name="notif_onscreen_message_title">On-screen message</string>
@@ -24,8 +24,8 @@
     <string name="notif_vehicle_control">Vehicle control</string>
     <string name="notif_media_title">Playing audio</string>
     <string name="notif_media_text">OverDrive automation</string>
-    <string name="notif_channel_keepalive">Daemon Keepalive</string>
-    <string name="notif_channel_keepalive_desc">Keeps daemons running in background</string>
+    <string name="notif_channel_keepalive">Background services</string>
+    <string name="notif_channel_keepalive_desc">Keeps OverDrive\'s background services running</string>
     <string name="notif_channel_summary">Overdrive Status</string>
     <string name="notif_channel_summary_desc">Combined status row for Overdrive\'s background services</string>
     <string name="notif_channel_remote_voice">Remote voice</string>

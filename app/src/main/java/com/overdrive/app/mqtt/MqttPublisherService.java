@@ -1,5 +1,6 @@
 package com.overdrive.app.mqtt;
 
+import com.overdrive.app.diagnostics.WorkTrace;
 import com.overdrive.app.logging.DaemonLogger;
 import com.overdrive.app.server.Messages;
 
@@ -160,7 +161,8 @@ public class MqttPublisherService implements MqttCallback {
         // instant the proxy binds. Bounded by PROXY_WARMUP_GRACE_MS so a genuinely dead proxy can't
         // permanently refuse a directly-reachable broker: after the grace window we fall through and
         // try a direct dial as a last resort.
-        if (ProxyHelper.isMqttProxyExpected() && !ProxyHelper.isProxyAvailable()) {
+        boolean needsTailscaleProxy = ProxyHelper.needsTailscaleProxy(brokerHost(brokerUri));
+        if (!needsTailscaleProxy && ProxyHelper.isMqttProxyExpected() && !ProxyHelper.isProxyAvailable()) {
             long now = System.currentTimeMillis();
             if (proxyWaitStartMs == 0L) proxyWaitStartMs = now;
             long waitedMs = now - proxyWaitStartMs;
@@ -212,6 +214,9 @@ public class MqttPublisherService implements MqttCallback {
             if (config.password != null && !config.password.isEmpty()) {
                 options.setPassword(config.password.toCharArray());
             }
+
+            java.util.Properties accessHeaders = config.accessHeaders();
+            if (accessHeaders != null) options.setCustomWebSocketHeaders(accessHeaders);
 
             // --- Protocol-Aware Socket Routing ---
             // SSL URIs (ssl://, wss://) require an SSLSocketFactory for the TLS handshake.
@@ -288,7 +293,8 @@ public class MqttPublisherService implements MqttCallback {
                     + " (proxy=" + useProxy
                     + ", ssl=" + isSsl
                     + ", ws=" + isWebSocket
-                    + ", trustAll=" + config.trustAllCerts + ")");
+                    + ", trustAll=" + config.trustAllCerts
+                    + ", accessToken=" + (accessHeaders != null) + ")");
 
             // Props-sensitive connects hold SOCKS_PROPS_LOCK from the property mutation
             // through socket creation (inside connect()) so concurrent connects on other
@@ -384,6 +390,10 @@ public class MqttPublisherService implements MqttCallback {
             String rootCause = extractRootCause(e);
             logger.error(setLastError("network.mqtt_connect_failed",
                     String.valueOf(e.getReasonCode()), String.valueOf(rootCause)));
+            // The page names what the driver can change; the timeout stays in the log.
+            if (needsTailscaleProxy && !lastFailureRefused) {
+                logger.warn(setLastError("network.mqtt_tailscale_proxy_off"));
+            }
 
             // Invalidate proxy cache on connection failure — proxy state may have changed
             ProxyHelper.invalidateCache();
@@ -508,6 +518,7 @@ public class MqttPublisherService implements MqttCallback {
         long maxMs = config.effectiveMaxIntervalSeconds(carOn, charging) * 1000L;
 
         boolean first = differ.lastSendTimeMs() == 0;
+        differ.recheckEchoes(snapshot, now);
         Set<String> changed = differ.changedKeys(snapshot);
         boolean cabinTombstone = isChangedNull(snapshot, changed, CABIN_TEMP_KEY)
                 || isChangedNull(snapshot, changed, INSIDE_TEMP_KEY);
@@ -581,7 +592,7 @@ public class MqttPublisherService implements MqttCallback {
                 Object v = snapshot.opt(k);
                 if (v == null || v instanceof JSONArray) continue;
                 if (!publishString(HomeAssistantDiscovery.stateTopic(config.topic, k),
-                        v == JSONObject.NULL ? "" : String.valueOf(v), true, config.qos)) {
+                        HomeAssistantDiscovery.statePayload(v), true, config.qos)) {
                     ok = false;
                     break;
                 }
@@ -637,8 +648,32 @@ public class MqttPublisherService implements MqttCallback {
         return publishString(full, payload, retain, config.qos);
     }
 
+    /** Never retained: Home Assistant must not see an old event as new after a restart. */
+    synchronized void publishEvent(com.overdrive.app.notifications.NotificationEvent event) {
+        HomeAssistantEvents.Group group = HomeAssistantEvents.groupOf(event);
+        if (group == null) return;
+        try {
+            if (!publishString(group.topic(config.topic), HomeAssistantEvents.payload(event), false, config.qos)) {
+                logger.warn("Event not sent, no connection: " + event.category);
+            }
+        } catch (org.json.JSONException e) {
+            logger.warn("Event not sent: " + e.getMessage());
+        }
+    }
+
     /** Low-level single-message publish with reconnect + stats handling. */
     private boolean publishString(String topic, String payload, boolean retain, int qos) {
+        Object trace = WorkTrace.start(0);
+        boolean success = false;
+        try {
+            success = publishMessage(topic, payload, retain, qos);
+            return success;
+        } finally {
+            if (trace != null) WorkTrace.end(trace, null, success);
+        }
+    }
+
+    private boolean publishMessage(String topic, String payload, boolean retain, int qos) {
         if (!ensureConnected()) {
             failedPublishes++;
             return false;
@@ -721,10 +756,14 @@ public class MqttPublisherService implements MqttCallback {
 
     /** A broker on the head unit itself is dialled directly, never through a local SOCKS proxy. */
     static boolean isLoopbackBroker(String brokerUri) {
+        return ProxyHelper.isLoopbackHost(brokerHost(brokerUri));
+    }
+
+    private static String brokerHost(String brokerUri) {
         try {
-            return ProxyHelper.isLoopbackHost(java.net.URI.create(brokerUri).getHost());
+            return java.net.URI.create(brokerUri).getHost();
         } catch (IllegalArgumentException e) {
-            return false;
+            return null;
         }
     }
 
@@ -802,20 +841,26 @@ public class MqttPublisherService implements MqttCallback {
                 // Like door_open: 1 once any window reads open, null until all four side windows read.
                 boolean anyOpen = false;
                 boolean sideUnknown = windows.length() < 4;
+                int sideSum = 0;
                 for (int i = 0; i < WINDOW_SLOTS.length && i < windows.length(); i++) {
                     int v = slotInt(windows, i);
                     if (v >= 0 && v <= 100) {
                         out.put("window_open_" + WINDOW_SLOTS[i], v);
-                        if (v > 0) anyOpen = true;
+                        // The sunshade is a blind: open, it leaves the car just as closed.
+                        if (v > 0 && !"sunshade".equals(WINDOW_SLOTS[i])) anyOpen = true;
+                        if (i < 4) sideSum += v;
                     } else if (i < 4) {
                         sideUnknown = true;
                     }
                 }
                 out.put("window_open_any", anyOpen ? (Object) 1 : sideUnknown ? JSONObject.NULL : (Object) 0);
+                if (!sideUnknown) out.put("windows_position", windowsPosition(sideSum));
             }
             putSeatSlots(out, belts, "seatbelt_", 1);
             putSeatSlots(out, heat, "seat_heat_level_", 9);
             putSeatSlots(out, cool, "seat_cool_level_", 9);
+            putSeatOptions(out, "seat_heat_level_", "seat_heat_");
+            putSeatOptions(out, "seat_cool_level_", "seat_vent_");
             if (occupancy != null && occupancy.length() > 0) {
                 int v = slotInt(occupancy, 0);
                 if (v == 0 || v == 1) out.put("passenger_occupied", v);
@@ -832,6 +877,20 @@ public class MqttPublisherService implements MqttCallback {
         for (int i = 0; i < SEAT_SLOTS.length && i < values.length(); i++) {
             int v = slotInt(values, i);
             if (v >= 0 && v <= maxValue) out.put(prefix + SEAT_SLOTS[i], v);
+        }
+    }
+
+    /** Average of the four side windows; 0 and 100 only when all of them are closed or open. */
+    private static int windowsPosition(int sum) {
+        return sum == 0 ? 0 : sum == 400 ? 100 : Math.max(1, Math.min(99, Math.round(sum / 4f)));
+    }
+
+    /** The seat controls' own word for the level the car reports. */
+    private static void putSeatOptions(JSONObject out, String levelPrefix, String controlPrefix)
+            throws Exception {
+        for (String seat : SEAT_SLOTS) {
+            int level = out.optInt(levelPrefix + seat, -1);
+            if (level >= 0) out.put(controlPrefix + seat, VehicleControlCatalog.seatOption(level));
         }
     }
 
@@ -964,7 +1023,8 @@ public class MqttPublisherService implements MqttCallback {
             // (e.g. the derived hv_pack_v) isn't dropped from the bundle on a re-announce — that
             // drop is what left fields Unavailable in HA after a restart.
             String bundle = HomeAssistantDiscovery.buildBundle(deviceId, haVin, haModel, haSwVersion,
-                    config.topic, snapshot, announcedKeys, config.isControlEnabled());
+                    config.topic, snapshot, announcedKeys, config.isControlEnabled(),
+                    config.isEventsEnabled());
             if (publishString(topic, bundle, true, 1)) {
                 discoveryAnnounced = true;
                 chargeCapControlsAnnounced = config.isControlEnabled()
@@ -1000,6 +1060,7 @@ public class MqttPublisherService implements MqttCallback {
 
     @Override
     public void connectionLost(Throwable cause) {
+        WorkTrace.state(4, false);
         connected = false;
         logger.warn(cause != null
                 ? setLastError("network.mqtt_connection_lost", String.valueOf(extractRootCause(cause)))
@@ -1102,6 +1163,7 @@ public class MqttPublisherService implements MqttCallback {
     private synchronized void publishVerifiedControlState(String key, String value) {
         if (publishString(config.topic + "/" + key, value, true, config.qos)) {
             recordChargeCapStatePublished(key);
+            if (config.isHomeAssistant()) differ.markEchoed(key, System.currentTimeMillis());
         }
     }
 

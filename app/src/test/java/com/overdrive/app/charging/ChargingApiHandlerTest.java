@@ -372,6 +372,8 @@ public class ChargingApiHandlerTest {
         assertTrue(response.optBoolean("success"));
         assertEquals(8.75, trips.publishedRate(), 0);
         assertEquals("GBP", trips.publishedCurrency());
+        // the cached section may be stale: it must not be written back
+        assertEquals(0, trips.saves);
     }
 
     @Test
@@ -938,8 +940,15 @@ public class ChargingApiHandlerTest {
      */
     private static final class TrackingTripManager
             extends TripAnalyticsManager {
+        int saves;
         private final com.overdrive.app.trips.TripConfig tripConfig =
-                new com.overdrive.app.trips.TripConfig();
+                new com.overdrive.app.trips.TripConfig() {
+                    @Override
+                    public boolean save() {
+                        saves++;
+                        return true;
+                    }
+                };
 
         @Override
         public com.overdrive.app.trips.TripConfig getConfig() {

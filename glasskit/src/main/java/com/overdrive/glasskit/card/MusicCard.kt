@@ -45,12 +45,41 @@ object CardArtwork {
         cache.put(s, b)
         return b
     }
+
+    private val sleeves = LruCache<Long, Bitmap>(4)
+
+    /**
+     * audiosrc: the sleeve of a source with no artwork of its own (the radio, DAB): a deep blue-green gradient with a
+     * soft light and the source's glyph, baked once per size and glyph.
+     */
+    fun source(size: Int, glyph: CardIcon): Bitmap {
+        val s = size.coerceAtLeast(1)
+        val key = s.toLong() * 31L + System.identityHashCode(glyph)
+        sleeves.get(key)?.let { if (!it.isRecycled) return it }
+        val b = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
+        val c = Canvas(b)
+        val f = s.toFloat()
+        c.clipPath(Path().apply { addRoundRect(RectF(0f, 0f, f, f), f * .17f, f * .17f, Path.Direction.CW) })
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        p.shader = LinearGradient(0f, 0f, f, f, intArrayOf(0xFF2A8C86.toInt(), 0xFF1B4F7A.toInt(), 0xFF0D1A36.toInt()),
+            floatArrayOf(0f, .55f, 1f), Shader.TileMode.CLAMP)
+        c.drawRect(0f, 0f, f, f, p)
+        p.shader = RadialGradient(f * .3f, f * .25f, f * .75f, intArrayOf(0x66B8FFF0, 0x00B8FFF0), null, Shader.TileMode.CLAMP)
+        c.drawRect(0f, 0f, f, f, p)
+        p.shader = null
+        val ink = iconPaint(0xE6FFFFFF.toInt())
+        glyph.drawCentered(c, f / 2f, f / 2f, f * .46f, ink, 1.5f)
+        sleeves.put(key, b)
+        return b
+    }
 }
 
 /**
  * Now playing (`musicW`): artwork, title, artist and album, the source chip, progress with times, and previous,
  * play/pause and next. Progress moves on its own between updates: a redraw once a second while playing, none while
- * paused or out of sight.
+ * paused or out of sight. audiosrc: the chip shows the source's glyph, and where the host has a source picker
+ * ([CardMedia.sources]) a chevron, and a tap on it opens the picker ([CardAction.MEDIA_SOURCE]); a source with no
+ * track title (the radio) shows what it tunes instead. A host can add a second chip left of it ([CardMedia.sound]).
  */
 class MusicFace(ctx: Context) : CardFace(ctx) {
     override val parts = GlassDataSource.MEDIA
@@ -59,10 +88,24 @@ class MusicFace(ctx: Context) : CardFace(ctx) {
 
     private var s: CardMedia? = null
     private val chip = CardTxt(14)
+    private var chipIcon: CardIcon? = null // audiosrc
+    private var chipOpens = false
+    private val chip2 = CardTxt(14)
+    /** The second chip's box; empty while it isn't shown. */
+    private val chip2R = RectF()
     private var title: CharSequence = ""
     private var artist: CharSequence = ""
+    private var albumLine: CharSequence = ""
     private var rawTitle = ""
     private var rawArtist = ""
+    private var showAlbumLine = false
+    private var albumRoom = false
+    private var compactCard = false
+    private var tSize = 0f
+    private var aSize = 0f
+    private var albumGap = 0f
+    private var trackGap = 0f
+    private var albumBase = 0f
     private val pos = CardTxt(8)
     private val dur = CardTxt(8)
     private var progress = 0f
@@ -123,6 +166,8 @@ class MusicFace(ctx: Context) : CardFace(ctx) {
         val b = min(52f * u, h * .42f)
         ctl[1].set(w / 2f - b / 2f, h / 2f - b / 2f, w / 2f + b / 2f, h / 2f + b / 2f)
         ctl[0].setEmpty(); ctl[2].setEmpty()
+        showAlbumLine = false
+        albumRoom = false
         showTrack = false
         textX = pad
         type(titleP, SEMIBOLD, 13f)
@@ -150,6 +195,8 @@ class MusicFace(ctx: Context) : CardFace(ctx) {
         titleBase = cy - 4f * u
         artistBase = cy + 16f * u
         trackT = h - padY - trackH
+        showAlbumLine = false
+        albumRoom = false
         showTrack = false
         artShadow.clear()
     }
@@ -177,17 +224,21 @@ class MusicFace(ctx: Context) : CardFace(ctx) {
         val tSize = titleP.textSize
         val aSize = artistP.textSize
         val trackGap = (if (compactCard) 12f else 16f) * u
+        val albumGap = aSize * 1.2f + 4f * u
         trackH = (if (compactCard) 5f else 6f) * u
-        val blockH = tSize * 1.2f + 4f * u + aSize * 1.2f + trackGap + (if (compactCard) trackH else 18f * u)
-        val top = artRect.centerY() - blockH / 2f
-        titleBase = top + tSize
-        artistBase = top + tSize * 1.2f + 4f * u + aSize
-        trackT = top + tSize * 1.2f + 4f * u + aSize * 1.2f + trackGap
+        this.compactCard = compactCard
+        this.tSize = tSize
+        this.aSize = aSize
+        this.albumGap = albumGap
+        this.trackGap = trackGap
+        // Room is the actual art square, not the row's natural height (art may be capped by width).
+        albumRoom = albumOwnLine(artRect.height(), tSize, aSize, albumGap, trackGap, trackH, compactCard, u)
+        showAlbumLine = albumRoom
+        placeTextBlock(showAlbumLine)
         if (compactCard) {
             trackL = textX
             trackR = min(textX + 150f * u, w - pad)
         } else {
-            trackT += (18f * u - trackH) / 2f
             trackL = textX + timeP.measureText("00:00") + 12f * u
             trackR = min(trackL + (if (big) 300f else 220f) * u, w - pad - timeP.measureText("00:00") - 12f * u)
         }
@@ -203,6 +254,17 @@ class MusicFace(ctx: Context) : CardFace(ctx) {
         ctl[2].set(ctl[1].right + gap, cy - small / 2f, ctl[1].right + gap + small, cy + small / 2f)
     }
 
+    /** Centres the title/artist/(album)/track block on the art square; album slot only when shown. */
+    private fun placeTextBlock(show: Boolean) {
+        val blockH = tSize * 1.2f + 4f * u + aSize * 1.2f + (if (show) albumGap else 0f) + trackGap + (if (compactCard) trackH else 18f * u)
+        val top = artRect.centerY() - blockH / 2f
+        titleBase = top + tSize
+        artistBase = top + tSize * 1.2f + 4f * u + aSize
+        albumBase = artistBase + albumGap
+        trackT = top + tSize * 1.2f + 4f * u + aSize * 1.2f + (if (show) albumGap else 0f) + trackGap
+        if (!compactCard) trackT += (18f * u - trackH) / 2f
+    }
+
     override fun bind(data: GlassDataSource, parts: Int): Boolean {
         val n = data.card(CardKeys.MEDIA)
         if (n == s && n != null) return false
@@ -215,16 +277,41 @@ class MusicFace(ctx: Context) : CardFace(ctx) {
         val m = s ?: CardMedia()
         chip.clear()
         val src = m.source
+        val header = shape != GlassShape.PILL && shape != GlassShape.STRIP
         if (!src.isNullOrEmpty()) {
             chip.set(if (m.bluetooth) str(if (shape == GlassShape.SQUARE) R.string.glass_card_bt else R.string.glass_card_bluetooth) else src).also {
                 val up = it.toString().uppercase(); it.set(up)
             }
+        } else if (m.sources) {
+            // audiosrc: no source known yet: the chip still opens the picker
+            chip.set(str(R.string.glass_card_source).uppercase())
         }
-        rawTitle = m.title?.takeIf { it.isNotBlank() } ?: str(R.string.glass_card_nothing_playing)
+        chipIcon = if (m.bluetooth) CardIcons.bt else kindIcon(m.sourceKind)
+        chipOpens = m.sources && header && !chip.isEmpty
+        if (chipOpens) {
+            val cw = chipWidth(chip, chipIcon, trail = CardIcons.down)
+            moveRegion(CHIP, w - pad - cw, padY, w - pad, padY + 30f * u)
+        } else {
+            moveRegion(CHIP, 0f, 0f, 0f, 0f)
+        }
+        placeChip2(m.sound.takeIf { header })
+        // audiosrc: a source with no track title (the radio) shows what it tunes, over its name where no chip names it
+        val detail = m.detail?.takeIf { it.isNotBlank() }
+        // Album line only when the layout has room and this track has title, artist and album;
+        // recompute bases so a missing album does not reserve an empty slot.
+        if (shape != GlassShape.PILL && shape != GlassShape.STRIP) {
+            showAlbumLine = albumRoom && !m.title.isNullOrBlank() && !m.artist.isNullOrBlank() && !m.album.isNullOrBlank()
+            placeTextBlock(showAlbumLine)
+        }
+        rawTitle = m.title?.takeIf { it.isNotBlank() } ?: detail ?: str(R.string.glass_card_nothing_playing)
         rawArtist = when {
+            m.title.isNullOrBlank() && detail != null -> if (header) "" else src.orEmpty()
             // nothing plays: the music app a tap opens, by name, when the source names one
             m.title.isNullOrBlank() -> if (!src.isNullOrEmpty() && !m.bluetooth) str(R.string.glass_card_open_app, src) else str(R.string.glass_card_open_music)
-            shape == GlassShape.SQUARE || m.album.isNullOrBlank() -> m.artist.orEmpty()
+            m.artist.isNullOrBlank() && detail != null -> detail
+            // album on its own line when the layout has room for it; else the combined line below
+            showAlbumLine && !m.title.isNullOrBlank() && !m.artist.isNullOrBlank() && !m.album.isNullOrBlank() -> m.artist.orEmpty()
+            m.album.isNullOrBlank() -> m.artist.orEmpty()
             m.artist.isNullOrBlank() -> m.album.orEmpty()
             else -> m.artist + " · " + m.album
         }
@@ -236,6 +323,8 @@ class MusicFace(ctx: Context) : CardFace(ctx) {
         else fit(rawTitle, titleP, SEMIBOLD, textW, *(if (shape == GlassShape.SQUARE) floatArrayOf(23f, 21f, 19f) else if (shape == GlassShape.LARGE) floatArrayOf(36f, 32f, 28f) else floatArrayOf(30f, 27f)))
         titleP.color = t.ink
         artist = ellipsize(rawArtist, artistP, textW)
+        albumLine = if (showAlbumLine && !m.title.isNullOrBlank() && !m.artist.isNullOrBlank() && !m.album.isNullOrBlank())
+            ellipsize(m.album.orEmpty(), artistP, textW) else ""
         artBitmap = m.art?.takeIf { !it.isRecycled }
         layoutArt()
         lastSec = -1
@@ -243,10 +332,28 @@ class MusicFace(ctx: Context) : CardFace(ctx) {
         scheduleSecond()
     }
 
+    /** The second chip goes in what the card's name and the source chip leave: with its words, its glyph alone, or not at all. */
+    private fun placeChip2(words: String?) {
+        chip2R.setEmpty()
+        if (!words.isNullOrBlank()) {
+            var right = w - pad
+            if (!chip.isEmpty) right -= chipWidth(chip, chipIcon, trail = if (chipOpens) CardIcons.down else null) + 6f * u
+            val room = right - nameEnd
+            chip2.set(words.uppercase())
+            if (chipWidth(chip2, CardIcons.sliders) > room - 12f * u) chip2.clear()
+            val cw = chipWidth(chip2, CardIcons.sliders)
+            if (cw <= room - 4f * u) chip2R.set(right - cw, padY, right, padY + 30f * u)
+        }
+        moveRegion(CHIP2, chip2R.left, chip2R.top, chip2R.right, chip2R.bottom)
+    }
+
     private val artShaderRect = RectF()
 
     private fun layoutArt() {
-        val b = artBitmap ?: CardArtwork.get(max(artRect.width(), artRect.height()).toInt())
+        val side = max(artRect.width(), artRect.height()).toInt()
+        // audiosrc: the radio and DAB have no artwork: their own sleeve, not the track's stand-in
+        val sleeve = if (artBitmap == null) when (s?.sourceKind) { "radio" -> CardIcons.radio; "dab" -> CardIcons.dab; else -> null } else null
+        val b = artBitmap ?: if (sleeve != null) CardArtwork.source(side, sleeve) else CardArtwork.get(side)
         if (artShaderFor === b && artPaint.shader != null && artShaderRect == artRect) return
         artShaderFor = b
         artShaderRect.set(artRect)
@@ -298,11 +405,21 @@ class MusicFace(ctx: Context) : CardFace(ctx) {
         if (hidden) view?.removeCallbacks(second) else { lastSec = -1; if (updateTime(SystemClock.uptimeMillis())) invalidate(); scheduleSecond() }
     }
 
-    override fun describe(): CharSequence = labelText + " " + rawTitle + " " + rawArtist
+    override fun describe(): CharSequence =
+        labelText + " " + rawTitle + " " + rawArtist + if (showAlbumLine && !s?.album.isNullOrBlank()) " " + s!!.album else ""
 
     override fun onTap(id: Int) {
         val m = s
-        if (m == null || m.title.isNullOrBlank() && id == 1) {
+        // audiosrc: the source chip opens the host's source picker
+        if (id == CHIP) {
+            open(CardAction(CardAction.MEDIA_SOURCE, text = m?.pkg))
+            return
+        }
+        if (id == CHIP2) {
+            open(CardAction(CardAction.MEDIA_SOUND, text = m?.pkg))
+            return
+        }
+        if (m == null || m.title.isNullOrBlank() && m.detail.isNullOrBlank() && id == 1) {
             open(CardAction(CardAction.MEDIA_OPEN, text = m?.pkg))
             return
         }
@@ -321,7 +438,11 @@ class MusicFace(ctx: Context) : CardFace(ctx) {
         val nowMs = SystemClock.uptimeMillis()
         if (shape != GlassShape.PILL && shape != GlassShape.STRIP) {
             drawLabel(c, true)
-            drawHeaderChip(c, chip, if (m?.bluetooth == true) CardIcons.bt else null)
+            if (!chip.isEmpty) drawChip(c, w - pad, padY, chip, chipIcon, Tone.ACCENT, trail = if (chipOpens) CardIcons.down else null)
+            if (!chip2R.isEmpty) {
+                drawFeedback(c, chip2R, chip2R.height() / 2f, CHIP2, nowMs)
+                drawChip(c, chip2R.right, chip2R.top, chip2, CardIcons.sliders, Tone.ACCENT)
+            }
             if (!t.flat) artShadow.draw(c)
         }
         val ar = if (shape == GlassShape.PILL) max(0f, cardRadius - 6f * u) else artRect.width() * .17f
@@ -332,6 +453,7 @@ class MusicFace(ctx: Context) : CardFace(ctx) {
         }
         c.drawText(title, 0, title.length, textX, titleBase, titleP)
         if (artist.isNotEmpty()) c.drawText(artist, 0, artist.length, textX, artistBase, artistP)
+        if (albumLine.isNotEmpty()) c.drawText(albumLine, 0, albumLine.length, textX, albumBase, artistP)
         if (showTrack && m?.durationMs ?: 0L > 0L) {
             if (full) {
                 val cy = trackT + trackH / 2f
@@ -341,6 +463,18 @@ class MusicFace(ctx: Context) : CardFace(ctx) {
             drawTrack(c, trackL, trackT, trackR, trackT + trackH, progress, null, trackShader)
         }
         for (i in 0..2) if (!ctl[i].isEmpty) drawControl(c, i, playing, nowMs)
+    }
+
+    /** audiosrc: the glyph of a source kind (AudioSources' wire words); null where the chip shows none. */
+    private fun kindIcon(kind: String?): CardIcon? = when (kind) {
+        "radio" -> CardIcons.radio
+        "dab" -> CardIcons.dab
+        "bluetooth" -> CardIcons.bt
+        "usb" -> CardIcons.usb
+        "local" -> CardIcons.local
+        "carplay", "androidauto" -> CardIcons.projection
+        "app", "media" -> CardIcons.note
+        else -> null
     }
 
     private fun drawControl(c: Canvas, i: Int, playing: Boolean, nowMs: Long) {
@@ -362,5 +496,16 @@ class MusicFace(ctx: Context) : CardFace(ctx) {
         drawFeedback(c, r, rad, i, nowMs)
         icon.color = if (enabled) t.ink else t.ink3
         (if (i == 0) CardIcons.prev else CardIcons.next).drawCentered(c, r.centerX(), r.centerY(), r.height() * .43f, icon)
+    }
+
+    internal companion object {
+        /** audiosrc: the source chip's tap target (the transport keys are 0..2). */
+        const val CHIP = 3
+        /** The second chip's. */
+        const val CHIP2 = 4
+        /** True when the art square fits title, artist, album line and track; decided once per layout. */
+        fun albumOwnLine(artH: Float, titleSize: Float, artistSize: Float, albumGap: Float,
+                trackGap: Float, trackH: Float, compact: Boolean, u: Float): Boolean =
+            artH >= titleSize * 1.2f + 4f * u + artistSize * 1.2f + albumGap + trackGap + (if (compact) trackH else 18f * u)
     }
 }

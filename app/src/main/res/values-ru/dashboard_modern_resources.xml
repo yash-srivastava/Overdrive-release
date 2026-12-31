@@ -4,13 +4,13 @@
     <string name="dashboard_modern_updating">Обновляем данные автомобиля</string>
     <string name="dashboard_modern_vehicle_unavailable">Данные автомобиля недоступны</string>
     <string name="dashboard_modern_vehicle_connected">Автомобиль подключён</string>
-    <string name="dashboard_modern_battery">Аккумулятор</string>
+    <string name="dashboard_modern_battery">Тяговая батарея</string>
     <string name="dashboard_modern_range">Расчётный запас хода</string>
-    <string name="dashboard_modern_personalized_range">Запас хода с учётом ваших поездок</string>
+    <string name="dashboard_modern_personalized_range">Запас хода с учётом стиля вождения</string>
     <string name="dashboard_modern_vehicle_range">По данным автомобиля</string>
-    <string name="dashboard_modern_breakdown_ev">На электротяге %1$d %2$s</string>
-    <string name="dashboard_modern_breakdown_fuel">На топливе %1$d %2$s</string>
-    <string name="dashboard_modern_breakdown_fuel_pct">На топливе %1$d %2$s (%3$.0f%%)</string>
+    <string name="dashboard_modern_breakdown_ev">На электротяге — %1$d %2$s</string>
+    <string name="dashboard_modern_breakdown_fuel">На топливе — %1$d %2$s</string>
+    <string name="dashboard_modern_breakdown_fuel_pct">На топливе — %1$d %2$s (%3$.0f%%)</string>
     <string name="dashboard_modern_charging">Зарядка</string>
     <string name="dashboard_modern_plugged_in">Кабель подключён</string>
     <string name="dashboard_modern_charge_complete">Зарядка завершена</string>
@@ -19,7 +19,7 @@
     <string name="dashboard_modern_charge_power_estimated">~%1$.1f кВт</string>
     <string name="dashboard_modern_charge_power_label">Мощность</string>
     <string name="dashboard_modern_charge_eta_label">Осталось</string>
-    <string name="dashboard_modern_charge_session_label">Заряжено за сеанс</string>
+    <string name="dashboard_modern_charge_session_label">За этот сеанс</string>
     <string name="dashboard_modern_charge_session">%1$.1f кВт·ч</string>
     <string name="dashboard_modern_minutes">%1$d мин</string>
     <string name="dashboard_modern_hours_minutes">%1$d ч %2$d мин</string>
@@ -32,7 +32,7 @@
     <string name="dashboard_modern_no_activity">Недавних событий нет</string>
     <string name="dashboard_modern_activity_unavailable">Не удалось загрузить последние события</string>
     <string name="dashboard_ai_insight_kicker">Сводка ИИ</string>
-    <string name="dashboard_ai_insight_default_title">Обзор автомобиля</string>
+    <string name="dashboard_ai_insight_default_title">Сводка о состоянии автомобиля</string>
     <string name="dashboard_ai_insight_open">Показать полную сводку ИИ</string>
     <string name="dashboard_ai_insight_collapse">Свернуть сводку ИИ</string>
     <string name="dashboard_modern_quick_actions">Быстрые действия</string>

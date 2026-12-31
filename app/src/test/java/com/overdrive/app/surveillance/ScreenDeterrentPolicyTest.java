@@ -22,6 +22,17 @@ public class ScreenDeterrentPolicyTest {
     }
 
     @Test
+    public void aScreenSwitchedOffUnderTheWarningIsLitAgainAtOnce() {
+        long woke = 100_000;
+        assertTrue(ScreenDeterrentPolicy.wakeDue(woke + 100, woke, true, true));
+        assertFalse("still lit", ScreenDeterrentPolicy.wakeDue(woke + 100, woke, false, true));
+        assertFalse("the last wake did not light it: no storm of wakes",
+                ScreenDeterrentPolicy.wakeDue(woke + 100, woke, true, false));
+        assertTrue("every 5 s in any case", ScreenDeterrentPolicy.wakeDue(woke + 5_001, woke, true, false));
+        assertTrue(ScreenDeterrentPolicy.wakeDue(woke + 5_001, woke, false, true));
+    }
+
+    @Test
     public void personOnlyIgnoresVehicleOnlyAndActorlessEvents() {
         assertFalse(ScreenDeterrentPolicy.evidenceAllows("person", "follow", false, true, NO_ROW));
         assertFalse(ScreenDeterrentPolicy.evidenceAllows("person", "follow", false, false, NO_ROW));

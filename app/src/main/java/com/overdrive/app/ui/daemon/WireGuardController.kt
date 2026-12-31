@@ -3,6 +3,7 @@ package com.overdrive.app.ui.daemon
 import android.content.Context
 import com.overdrive.app.launcher.AdbDaemonLauncher
 import com.overdrive.app.launcher.AdbShellExecutor
+import com.overdrive.app.launcher.ProcessSnapshot
 import com.overdrive.app.launcher.WireGuardLauncher
 import com.overdrive.app.logging.LogManager
 import com.overdrive.app.mqtt.ProxyHelper
@@ -86,6 +87,8 @@ class WireGuardController(
     override fun isRunning(callback: (Boolean) -> Unit) {
         wireGuardLauncher.isRunning(callback)
     }
+
+    override fun isRunning(snapshot: ProcessSnapshot): Boolean = WireGuardLauncher.isRunningIn(snapshot)
 
     fun hasConfig(callback: (Boolean) -> Unit) {
         wireGuardLauncher.hasConfig(callback)

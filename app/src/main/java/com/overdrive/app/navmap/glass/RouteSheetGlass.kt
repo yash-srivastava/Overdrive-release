@@ -68,6 +68,16 @@ object RouteSheetGlass {
 
             /** "Clear", "Not mapped yet", "No delays": the soft fill and hairline rim, secondary text. */
             @JvmStatic fun neutral(c: MapGlassColors) = Pill(c.fill, c.rim, c.text2)
+
+            /**
+             * A traffic delay: slow's (or, for a long one, [jam]'s) colours as the route's ribbons show them, out of the
+             * accent's way ([TrafficColours]): its wash and rim, the label in its tone, as the trip bar's delay pill.
+             */
+            @JvmStatic fun traffic(c: MapGlassColors, jam: Boolean): Pill {
+                val t = MapGlassPalette.of(c.theme).traffic
+                val glow = if (jam) t.jamGlow else t.slowGlow
+                return Pill(MapGlassColors.alpha(glow, 0.17f), MapGlassColors.alpha(glow, 0.42f), if (jam) t.jamTone else t.slowTone)
+            }
         }
     }
 
@@ -144,7 +154,7 @@ object RouteSheetGlass {
                     button.backgroundTintList = null
                     it.colorFilter = null
                 }
-            d.night = c.night; d.radiusTopDp = r; d.radiusBottomDp = r
+            d.theme = c.theme; d.radiusTopDp = r; d.radiusBottomDp = r
             button.setTextColor(c.onAccent)
             button.iconTint = ColorStateList.valueOf(c.onAccent)
             button.outlineProvider = ViewOutlineProvider.BACKGROUND

@@ -772,7 +772,19 @@ public class SocHistoryDatabase {
                 "soh_calibration_estimator_generation BIGINT DEFAULT NULL",
                 "soh_calibration_reset_model_epoch BIGINT DEFAULT NULL",
                 "soh_calibration_prior_at_ms BIGINT DEFAULT NULL",
-                "soh_calibration_rejected INTEGER DEFAULT 0"
+                "soh_calibration_rejected INTEGER DEFAULT 0",
+                // v8 (#2461): how the session ended, recorded at close for diagnostics.
+                // stop_source is the fused stop vocabulary (edge-unplug / v2l-export /
+                // bms-terminal-callback / ...); empty on every pre-v8 row and on closes
+                // with no authoritative source (sweep/stale), which must stay unknown
+                // rather than guessed. BMS code/name and last pack sample are NULL
+                // when nothing was reported.
+                "stop_source VARCHAR(32) DEFAULT ''",
+                "last_bms_state_code INTEGER DEFAULT NULL",
+                "last_bms_state_name VARCHAR(32) DEFAULT ''",
+                "last_pack_voltage_v DOUBLE DEFAULT NULL",
+                "last_pack_current_a DOUBLE DEFAULT NULL",
+                "last_pack_power_kw DOUBLE DEFAULT NULL"
             };
             for (String col : newChargingCols) {
                 try {
@@ -1299,7 +1311,9 @@ public class SocHistoryDatabase {
             try {
                 com.overdrive.app.abrp.SohEstimator sohEst = getSohEstimator();
                 if (sohEst != null) {
-                    if (sohEst.getNominalCapacityKwh() <= 0) {
+                    // Also retried while a model with several pack sizes waits for a reading.
+                    if (sohEst.getNominalCapacityKwh() <= 0
+                            || sohEst.isModelPackDecisionDue()) {
                         sohEst.autoDetectCarModel(
                             com.overdrive.app.daemon.CameraDaemon.getAppContext());
                     }
@@ -1319,6 +1333,11 @@ public class SocHistoryDatabase {
                             }
                         }
                     } catch (Exception ignored) { /* leave NaN */ }
+
+                    // DI5: the battery's own kWh over a charge, for the full-charge SOH anchor.
+                    if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
+                        observeDiLink5Charge(sessionCharging);
+                    }
 
                     // Drivetrain gate: the live `remainKwh / SOC` SOH formula and
                     // the peak-charge frame anchor BOTH consume the raw BYD getter,
@@ -2535,6 +2554,11 @@ public class SocHistoryDatabase {
                 });
                 replayPendingChargingPostCommitMetadata();
                 recordEndOdometer(chargingStartTime);
+                // DI5 has no pack temperature, so the anchor above never stages there.
+                if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()
+                        && !stageSohCalibration) {
+                    closeDiLink5ChargeSpan(isDc, soc);
+                }
 
                 logger.info("Charging session ended at " + soc + "% (+" +
                     String.format("%.1f", socDelta) + "%, ~" +
@@ -2708,6 +2732,11 @@ public class SocHistoryDatabase {
             logger.debug("maxChargingHeartbeat failed: " + e.getMessage());
         }
         return 0L;
+    }
+
+    /** Whether any battery sample since {@code sinceMs} saw the car charging. Kept with charging history off too. */
+    public synchronized boolean hasChargingSampleSince(long sinceMs) {
+        return maxChargingHeartbeat(sinceMs, Long.MAX_VALUE) > 0L;
     }
 
     /**
@@ -2993,6 +3022,9 @@ public class SocHistoryDatabase {
                         "UPDATE " + TABLE_CHARGING + " SET end_time = NULL, end_soc = NULL,"
                         + " energy_added_kwh = NULL, session_cost = -1, range_gained_km = -1,"
                         + " closed_by_sweep = 0, continuation_claimed = 0,"
+                        + " stop_source = '', last_bms_state_code = NULL,"
+                        + " last_bms_state_name = '', last_pack_voltage_v = NULL,"
+                        + " last_pack_current_a = NULL, last_pack_power_kw = NULL,"
                         + " integration_truncated = ?"
                         + " WHERE start_time = ?;")) {
                     upd.setInt(1, resumedIntegrationTruncated ? 1 : 0);
@@ -7047,6 +7079,252 @@ public class SocHistoryDatabase {
         }
     }
 
+    /**
+     * Stable English token for a BMS charging-state code (#2461), covering
+     * every known code (cf. ChargingEventNotifier.stateLabel) so a reported
+     * code is never shown as "no code reported". Unknown codes and the
+     * no-code case stay empty: diagnostics must never guess a cause.
+     */
+    public static String bmsStopStateName(Integer code) {
+        if (code == null) return "";
+        switch (code) {
+            case ChargingStateData.CHARGING_BATTERY_STATE_READY:
+                return "ready";
+            case ChargingStateData.CHARGING_BATTERY_STATE_CHARGING:
+                return "charging";
+            case ChargingStateData.CHARGING_BATTERY_STATE_DISCHARG:
+                return "discharging";
+            case ChargingStateData.CHARGING_BATTERY_STATE_DISCHARG_CBU:
+                return "discharging-cbu";
+            case ChargingStateData.CHARGING_BATTERY_STATE_IDLE:
+                return "idle";
+            case ChargingStateData.CHARGING_BATTERY_STATE_DISCHARG_FINISH:
+                return "discharge-finished";
+            case ChargingStateData.CHARGING_BATTERY_STATE_CHARG_FINISH:
+                return "finished";
+            case ChargingStateData.CHARGING_BATTERY_STATE_CHARG_TERMINATE:
+                return "terminated";
+            case ChargingStateData.CHARGING_BATTERY_STATE_BREAKDOWN_C10:
+            case ChargingStateData.CHARGING_BATTERY_STATE_BREAKDOWN_CHARGING_GUN:
+            case ChargingStateData.CHARGING_BATTERY_STATE_BREAKDOWN_AC:
+            case ChargingStateData.CHARGING_BATTERY_STATE_BREAKDOWN_CHARGER:
+                return "fault";
+            case ChargingStateData.CHARGING_BATTERY_STATE_SCHEDULE:
+                return "scheduled";
+            case ChargingStateData.CHARGING_BATTERY_STATE_TIMEOUT:
+                return "timeout";
+            default:
+                return "";
+        }
+    }
+
+    /**
+     * Fused stop sources that are evidence, not inference (#2461). Inferred
+     * OFF verdicts (l2/l3/external) stay unrecorded so unknown stays empty
+     * instead of dressing a guess up as how the session ended.
+     */
+    public static boolean isRecordableStopSource(String source) {
+        if (source == null) return false;
+        switch (source) {
+            case "edge-unplug":
+            case "v2l-export":
+            case "v2l-export-callback":
+            case "completed-session-barrier":
+            case "l1-bms-negative":
+            case "bms-terminal-callback":
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /**
+     * Best-effort stop diagnostics for a session closing live (#2461). First
+     * snapshot wins (the WHERE clause): a deferred/merged close or cleanup
+     * retry must not overwrite the stop that actually ended the session.
+     * Never throws; a diagnostics write must not break session close.
+     */
+    public synchronized void recordStopDiagnostics(long sessionStart, String stopSource,
+            Integer bmsStateCode, Double packVoltageV, Double packCurrentA,
+            Double packPowerKw) {
+        try {
+            final Connection conn = connection;
+            if (sessionStart <= 0 || conn == null
+                    || stopSource == null || stopSource.isEmpty()) return;
+            try (PreparedStatement p = conn.prepareStatement(
+                    "UPDATE " + TABLE_CHARGING
+                            + " SET stop_source = ?, last_bms_state_code = ?,"
+                            + " last_bms_state_name = ?, last_pack_voltage_v = ?,"
+                            + " last_pack_current_a = ?, last_pack_power_kw = ?"
+                            + " WHERE start_time = ? AND end_time IS NULL"
+                            + " AND (stop_source IS NULL OR stop_source = '');")) {
+                p.setString(1, stopSource);
+                if (bmsStateCode != null) p.setInt(2, bmsStateCode);
+                else p.setNull(2, java.sql.Types.INTEGER);
+                p.setString(3, bmsStopStateName(bmsStateCode));
+                setNullableDouble(p, 4, packVoltageV);
+                setNullableDouble(p, 5, packCurrentA);
+                setNullableDouble(p, 6, packPowerKw);
+                p.setLong(7, sessionStart);
+                p.executeUpdate();
+            }
+        } catch (Exception e) {
+            logger.debug("stop diagnostics not recorded: " + e.getMessage());
+        }
+    }
+
+    private static void setNullableDouble(PreparedStatement p, int index, Double value)
+            throws Exception {
+        if (value != null && Double.isFinite(value)) p.setDouble(index, value);
+        else p.setNull(index, java.sql.Types.DOUBLE);
+    }
+
+    // ── DI5 full-charge SOH anchor ──────────────────────────────────────────────────────────
+    // DI5 reports no pack temperature, so the calibration above never stages there. Instead an AC
+    // charge from <=10% to >=99% (an LFP calibration charge) anchors SOH from the rise of the
+    // battery's own kWh figure, which tracks the dash percent: full = rise / (top - low).
+
+    /** The battery's kWh at a charge's lowest and highest SoC, and when it first read >=99%. */
+    private static final class DiLink5ChargeSpan {
+        double lowSoc = Double.NaN, lowKwh, topSoc = Double.NaN, topKwh, fullKwh;
+        long lowAtMs, fullAtMs;
+        int lowOdo = -1;
+        long sessionStart, closedAtMs;
+    }
+
+    private DiLink5ChargeSpan diLink5ChargeSpan;
+    private static final long DILINK5_ANCHOR_WAIT_MS = 12L * 3_600_000L;
+    private static final double DILINK5_ANCHOR_AC_MAX_KW = 22.0;
+
+    /** One SoC tick. A charge that ended with the car off gets its top at the next look. */
+    private void observeDiLink5Charge(boolean charging) {
+        DiLink5ChargeSpan span = diLink5ChargeSpan;
+        boolean waiting = span != null && span.closedAtMs > 0;
+        if (!charging && chargingStartTime <= 0 && !waiting) {
+            diLink5ChargeSpan = null;
+            return;
+        }
+        com.overdrive.app.byd.BydVehicleData vd = null;
+        try {
+            com.overdrive.app.byd.BydDataCollector col =
+                    com.overdrive.app.byd.BydDataCollector.getInstance();
+            if (col != null && col.isInitialized()) vd = col.getData();
+        } catch (Exception ignored) {}
+        // remainKwh is cleared when the bridge goes stale, so a value here is a fresh reading.
+        if (vd == null || !(vd.remainKwh > 0) || !(vd.socPercent > 0)) return;
+        double soc = vd.socPercent;
+        double kwh = vd.remainKwh;
+        int odo = vd.totalMileageKm > 0 ? vd.totalMileageKm : -1;
+        long now = System.currentTimeMillis();
+        if (charging) {
+            if (span == null || waiting) {
+                span = new DiLink5ChargeSpan();
+                diLink5ChargeSpan = span;
+            }
+            if (Double.isNaN(span.lowSoc) || (soc <= span.lowSoc && kwh <= span.lowKwh + 0.01)) {
+                span.lowSoc = soc;
+                span.lowKwh = kwh;
+                span.lowAtMs = now;
+                span.lowOdo = odo;
+            }
+            if (Double.isNaN(span.topSoc) || soc >= span.topSoc) {
+                span.topSoc = soc;
+                span.topKwh = kwh;
+            }
+            if (span.fullAtMs == 0L
+                    && soc >= com.overdrive.app.battery.ChargingSessionQuality.CALIBRATION_END_MIN_SOC) {
+                span.fullAtMs = now;
+                span.fullKwh = kwh;
+            }
+            return;
+        }
+        if (!waiting) return;
+        // Unplugged and not driven since: the first look at the full battery is its top.
+        boolean unproven = odo < 0 || span.lowOdo < 0 || odo > span.lowOdo;
+        if (unproven || now - span.closedAtMs > DILINK5_ANCHOR_WAIT_MS
+                || soc < com.overdrive.app.battery.ChargingSessionQuality.CALIBRATION_END_MIN_SOC) {
+            diLink5ChargeSpan = null;
+            logger.info("DI5 SOH anchor: charge not used (no look at the full battery while "
+                    + "parked since the charge, at " + soc + "%, odometer " + odo + ")");
+            return;
+        }
+        span.topSoc = soc;
+        span.topKwh = kwh;
+        applyDiLink5ChargeAnchor(span);
+    }
+
+    /** The charge just closed: anchor now, wait for a look at the full battery, or drop it. */
+    private void closeDiLink5ChargeSpan(int isDc, double endSoc) {
+        DiLink5ChargeSpan span = diLink5ChargeSpan;
+        diLink5ChargeSpan = null;
+        if (span == null || span.closedAtMs > 0) return;
+        String chemistry = "unknown";
+        try {
+            com.overdrive.app.byd.BydDataCollector col =
+                    com.overdrive.app.byd.BydDataCollector.getInstance();
+            boolean phev = col != null && col.isInitialized() && col.isPhevPublic();
+            com.overdrive.app.byd.BydVehicleData vd = col != null ? col.getData() : null;
+            chemistry = com.overdrive.app.battery.ChargingSessionQuality.chemistry(phev,
+                    vd != null ? vd.highCellVoltage : Double.NaN,
+                    com.overdrive.app.server.ModelsApiHandler.batteryChemistryForSelectedModel());
+        } catch (Throwable ignored) {}
+        double startMax = com.overdrive.app.battery.ChargingSessionQuality.CALIBRATION_START_MAX_SOC;
+        double endMin = com.overdrive.app.battery.ChargingSessionQuality.CALIBRATION_END_MIN_SOC;
+        // AC only: an unknown charger type (-1) may have been DC.
+        String skip = isDc != 0 ? (isDc == 1 ? "DC" : "charger type unknown")
+                : !"lfp".equals(chemistry) ? "chemistry " + chemistry
+                : chargingStartSoc > startMax || endSoc < endMin
+                        ? "charge " + chargingStartSoc + "% to " + endSoc + "%"
+                : !(span.lowSoc <= startMax) ? "no battery kWh at <=10% (low " + span.lowSoc + "%)"
+                : null;
+        if (skip != null) {
+            logger.info("DI5 SOH anchor: charge not used (" + skip + ")");
+            return;
+        }
+        span.sessionStart = chargingStartTime;
+        span.closedAtMs = System.currentTimeMillis();
+        if (span.topSoc >= endMin) {
+            applyDiLink5ChargeAnchor(span);
+            return;
+        }
+        diLink5ChargeSpan = span;
+        logger.info("DI5 SOH anchor: waiting for a look at the full battery (last "
+                + span.topSoc + "%)");
+    }
+
+    private void applyDiLink5ChargeAnchor(DiLink5ChargeSpan span) {
+        diLink5ChargeSpan = null;
+        double from = diLink5SocFraction(span.lowSoc);
+        double to = diLink5SocFraction(span.topSoc);
+        double rise = span.topKwh - span.lowKwh;
+        // The average power runs to the first reading at >=99% (else to the close): a charge left
+        // plugged in after full must not average a DC session under the AC ceiling.
+        boolean fullSeen = span.fullAtMs > 0L;
+        double charged = fullSeen ? span.fullKwh - span.lowKwh : rise;
+        double hours = ((fullSeen ? span.fullAtMs : span.closedAtMs) - span.lowAtMs) / 3_600_000.0;
+        com.overdrive.app.abrp.SohEstimator estimator = getSohEstimator();
+        if (estimator == null || !(rise > 0) || !(to - from >= 0.25) || !(hours > 0)
+                || charged / hours > DILINK5_ANCHOR_AC_MAX_KW) {
+            logger.info(String.format(java.util.Locale.US,
+                    "DI5 SOH anchor: charge not used (+%.1f kWh over %.1f h)", charged, hours));
+            return;
+        }
+        // No pack temperature on DI5: 25 °C stands in, as for any temperature-less calibration.
+        com.overdrive.app.abrp.SohEstimator.CalibrationReplayOutcome outcome =
+                estimator.applyCalibrationReplayWithOutcome(rise, (to - from) * 100.0, 25.0, true,
+                        Double.NaN, span.sessionStart);
+        logger.info(String.format(java.util.Locale.US,
+                "DI5 SOH anchor: +%.1f kWh into the battery from %.0f%% to %.0f%% = %.1f kWh full"
+                        + " (nominal %.1f kWh): %s", rise, span.lowSoc, span.topSoc,
+                rise / (to - from), estimator.getNominalCapacityKwh(), outcome));
+    }
+
+    /** The dash percent is floored, so a whole x% is on average x.5% of the pack; 100% is full. */
+    private static double diLink5SocFraction(double soc) {
+        if (soc >= 100) return 1.0;
+        return (soc == Math.floor(soc) ? soc + 0.5 : soc) / 100.0;
+    }
+
     /** Fallback EV efficiency when the car reports none: 15 kWh/100km ≈ 6.7 km/kWh. */
     private static final double DEFAULT_CONSUMPTION_KWH_PER_100KM = 15.0;
 
@@ -9941,7 +10219,8 @@ public class SocHistoryDatabase {
         "range_gained_km, gun_state, is_dc, electricity_rate, currency, session_cost, time_to_full_min, " +
         "hv_temp_high, hv_temp_low, hv_temp_avg, start_lat, start_lng, place_label, start_odometer_km, " +
         "tariff_id, tariff_label, energy_source, energy_soc_kwh, energy_incomplete, " +
-        "counter_energy_kwh";
+        "counter_energy_kwh, stop_source, last_bms_state_code, last_bms_state_name, " +
+        "last_pack_voltage_v, last_pack_current_a, last_pack_power_kw";
 
     private static Object jsonSoc(double v) {
         return Double.isFinite(v) && v >= 0.0 && v <= 100.0
@@ -10069,6 +10348,37 @@ public class SocHistoryDatabase {
             o.put("energyCounterKwh", JSONObject.NULL);
             o.put("energyIncomplete", false);
             o.put("energyEstimated", hasStoredEnergy);
+        }
+
+        // Stop diagnostics (#2461). Absent on pre-v8 rows and on closes with no
+        // authoritative source; nulls keep the UI/export silent rather than
+        // guessing how the session ended.
+        try {
+            String stopSource = rs.getString("stop_source");
+            o.put("stopSource", (stopSource != null && !stopSource.isEmpty())
+                    ? stopSource : JSONObject.NULL);
+            int bmsCode = rs.getInt("last_bms_state_code");
+            o.put("lastBmsStateCode", rs.wasNull()
+                    ? JSONObject.NULL : Integer.valueOf(bmsCode));
+            String bmsName = rs.getString("last_bms_state_name");
+            o.put("lastBmsStateName", (bmsName != null && !bmsName.isEmpty())
+                    ? bmsName : JSONObject.NULL);
+            double packV = rs.getDouble("last_pack_voltage_v");
+            o.put("lastPackVoltageV", rs.wasNull() || !Double.isFinite(packV)
+                    ? JSONObject.NULL : Double.valueOf(packV));
+            double packA = rs.getDouble("last_pack_current_a");
+            o.put("lastPackCurrentA", rs.wasNull() || !Double.isFinite(packA)
+                    ? JSONObject.NULL : Double.valueOf(packA));
+            double packKw = rs.getDouble("last_pack_power_kw");
+            o.put("lastPackPowerKw", rs.wasNull() || !Double.isFinite(packKw)
+                    ? JSONObject.NULL : Double.valueOf(packKw));
+        } catch (Exception ignored) {
+            o.put("stopSource", JSONObject.NULL);
+            o.put("lastBmsStateCode", JSONObject.NULL);
+            o.put("lastBmsStateName", JSONObject.NULL);
+            o.put("lastPackVoltageV", JSONObject.NULL);
+            o.put("lastPackCurrentA", JSONObject.NULL);
+            o.put("lastPackPowerKw", JSONObject.NULL);
         }
 
         // ---- Live enrichment for the OPEN (in-progress) session ----

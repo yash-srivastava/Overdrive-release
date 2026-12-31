@@ -94,6 +94,33 @@ public class RecordingsIndexStatsDedupTest {
         }
     }
 
+    @Test
+    public void volumeBytesCountEveryAvailableCopyWhereItSits() throws Exception {
+        try (Connection c = open("volumes")) {
+            RecordingsIndexSchema.ensure(c);
+            insert(c, "/storage/emulated/0/Overdrive/recordings/cam_a.mp4",
+                    "cam_a.mp4", 0, true, "normal", 100L, TODAY_START);
+            insert(c, "/storage/ABCD-1234/Overdrive/recordings/cam_a.mp4",
+                    "cam_a.mp4", 1, true, "normal", 100L, TODAY_START);
+            insert(c, "/storage/ABCD-1234/Overdrive/recordings/cam_b.mp4",
+                    "cam_b.mp4", 1, true, "normal", 50L, TODAY_START);
+            insert(c, "/storage/ABCD-1234/Overdrive/recordings/cam_c.mp4",
+                    "cam_c.mp4", 1, false, "normal", 7L, TODAY_START);
+            try (java.sql.Statement st = c.createStatement()) {
+                // The others stay NULL, as rows from before the column: they go by path.
+                st.executeUpdate("UPDATE recordings SET storage = 'SD_CARD' WHERE filename = 'cam_b.mp4'");
+            }
+            Map<String, Long> bytes = new HashMap<>();
+            try (PreparedStatement ps = c.prepareStatement(RecordingsIndex.VOLUME_BYTES_SQL);
+                    ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) bytes.put(rs.getString(1) + "/" + rs.getString(2), rs.getLong(3));
+            }
+            assertEquals(2, bytes.size());
+            assertEquals(100L, (long) bytes.get("INTERNAL/normal"));
+            assertEquals(150L, (long) bytes.get("SD_CARD/normal"));
+        }
+    }
+
     private static Map<String, long[]> runStats(Connection c) throws Exception {
         Map<String, long[]> out = new HashMap<>();
         try (PreparedStatement ps = c.prepareStatement(RecordingsIndex.STATS_SQL)) {

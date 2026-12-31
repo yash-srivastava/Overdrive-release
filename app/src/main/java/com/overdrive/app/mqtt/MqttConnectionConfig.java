@@ -25,6 +25,8 @@ public class MqttConnectionConfig {
     public String clientId;              // Auto-generated from deviceId + connectionId
     public String username;              // Optional MQTT auth
     public String password;              // Optional MQTT auth
+    public String accessClientId;        // Optional Cloudflare Access service token, wss:// only
+    public String accessClientSecret;    // Optional Cloudflare Access service token, wss:// only
     public int qos;                      // 0 = fire-and-forget, 1 = at-least-once
     public boolean enabled;              // Per-connection toggle
     public int publishIntervalSeconds;   // Deprecated — kept for migration (seeds minIntervalSeconds)
@@ -67,6 +69,9 @@ public class MqttConnectionConfig {
     // entities are discovered and inbound command topics (<base>/<key>/set) are honored.
     public boolean allowControl;           // Master safety toggle (default off)
 
+    /** Sends OverDrive's alerts to Home Assistant as events (default off). */
+    public boolean homeAssistantEvents;
+
     // Defaults
     private static final int DEFAULT_PORT = 1883;
     private static final int DEFAULT_QOS = 0;
@@ -97,6 +102,8 @@ public class MqttConnectionConfig {
         this.clientId = "";
         this.username = "";
         this.password = "";
+        this.accessClientId = "";
+        this.accessClientSecret = "";
         this.qos = DEFAULT_QOS;
         this.enabled = false;
         this.publishIntervalSeconds = DEFAULT_PUBLISH_INTERVAL;
@@ -136,6 +143,10 @@ public class MqttConnectionConfig {
         return allowControl && homeAssistantDiscovery;
     }
 
+    public boolean isEventsEnabled() {
+        return homeAssistantEvents && homeAssistantDiscovery;
+    }
+
     /** True when this connection should publish HA discovery + per-field retained topics. */
     public boolean isHomeAssistant() {
         return homeAssistantDiscovery;
@@ -172,6 +183,9 @@ public class MqttConnectionConfig {
             return url + ":" + port;
         }
 
+        // A host with its port ("192.168.1.10:1883", "[::1]:1883"): a second port would leave an address nobody can read.
+        if (url.matches("^([^:/]+|\\[[^\\]]+\\]):\\d+(/.*)?$")) return "tcp://" + url;
+
         // Bare hostname — prepend tcp:// and append port
         return "tcp://" + url + ":" + port;
     }
@@ -199,6 +213,20 @@ public class MqttConnectionConfig {
     }
 
     /**
+     * The Cloudflare Access service token as headers for the websocket handshake, or null when it is not
+     * complete. Only over wss://, since ws:// would send it in the clear.
+     */
+    java.util.Properties accessHeaders() {
+        if (accessClientId == null || accessClientId.isEmpty()
+                || accessClientSecret == null || accessClientSecret.isEmpty()
+                || !getBrokerUri().startsWith("wss://")) return null;
+        java.util.Properties headers = new java.util.Properties();
+        headers.setProperty("CF-Access-Client-Id", accessClientId);
+        headers.setProperty("CF-Access-Client-Secret", accessClientSecret);
+        return headers;
+    }
+
+    /**
      * Check if this connection has minimum required configuration.
      */
     public boolean isConfigured() {
@@ -210,9 +238,13 @@ public class MqttConnectionConfig {
      * Returns a masked version of the password for display.
      */
     public String getMaskedPassword() {
-        if (password == null || password.isEmpty()) return "";
-        if (password.length() <= 2) return "••";
-        return "••••" + password.substring(password.length() - 2);
+        return masked(password);
+    }
+
+    private static String masked(String secret) {
+        if (secret == null || secret.isEmpty()) return "";
+        if (secret.length() <= 2) return "••";
+        return "••••" + secret.substring(secret.length() - 2);
     }
 
     // ==================== SERIALIZATION ====================
@@ -236,6 +268,8 @@ public class MqttConnectionConfig {
             json.put("clientId", clientId);
             json.put("username", CredentialCipher.encrypt(username));
             json.put("password", CredentialCipher.encrypt(password));
+            json.put("accessClientId", accessClientId);
+            json.put("accessClientSecret", CredentialCipher.encrypt(accessClientSecret));
             json.put("qos", qos);
             json.put("enabled", enabled);
             json.put("publishIntervalSeconds", publishIntervalSeconds);
@@ -248,6 +282,7 @@ public class MqttConnectionConfig {
             json.put("homeAssistantDiscovery", homeAssistantDiscovery);
             json.put("discoveryPrefix", discoveryPrefix);
             json.put("allowControl", allowControl);
+            json.put("homeAssistantEvents", homeAssistantEvents);
             json.put("heartbeatSendAll", heartbeatSendAll);
             json.put("flushOnStateChange", flushOnStateChange);
             json.put("parkedIntervalSeconds", parkedIntervalSeconds);
@@ -269,6 +304,7 @@ public class MqttConnectionConfig {
         try {
             json.put("username", username);
             json.put("password", getMaskedPassword());
+            json.put("accessClientSecret", masked(accessClientSecret));
             json.put("configured", isConfigured());
         } catch (Exception ignored) {}
         return json;
@@ -290,6 +326,8 @@ public class MqttConnectionConfig {
         // username/password were encrypted — the next save() re-encrypts them.
         config.username = CredentialCipher.decrypt(json.optString("username", ""));
         config.password = CredentialCipher.decrypt(json.optString("password", ""));
+        config.accessClientId = json.optString("accessClientId", "").trim();
+        config.accessClientSecret = CredentialCipher.decrypt(json.optString("accessClientSecret", ""));
         config.qos = json.optInt("qos", DEFAULT_QOS);
         config.enabled = json.optBoolean("enabled", false);
         config.publishIntervalSeconds = json.optInt("publishIntervalSeconds", DEFAULT_PUBLISH_INTERVAL);
@@ -304,6 +342,7 @@ public class MqttConnectionConfig {
         config.homeAssistantDiscovery = json.optBoolean("homeAssistantDiscovery", DEFAULT_HA_DISCOVERY);
         config.discoveryPrefix = json.optString("discoveryPrefix", DEFAULT_DISCOVERY_PREFIX);
         config.allowControl = json.optBoolean("allowControl", DEFAULT_ALLOW_CONTROL);
+        config.homeAssistantEvents = json.optBoolean("homeAssistantEvents", false);
         config.heartbeatSendAll = json.optBoolean("heartbeatSendAll", DEFAULT_HEARTBEAT_SEND_ALL);
         config.flushOnStateChange = json.optBoolean("flushOnStateChange", DEFAULT_FLUSH_ON_STATE_CHANGE);
         config.parkedIntervalSeconds = json.optInt("parkedIntervalSeconds", DEFAULT_PARKED_INTERVAL);

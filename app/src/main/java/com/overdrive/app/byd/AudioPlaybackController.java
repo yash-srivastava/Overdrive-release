@@ -1,6 +1,8 @@
 package com.overdrive.app.byd;
 
+import com.overdrive.app.config.ServiceVisit;
 import com.overdrive.app.logging.DaemonLogger;
+import com.overdrive.app.server.Messages;
 
 import java.io.File;
 
@@ -71,7 +73,29 @@ public final class AudioPlaybackController {
                 return t;
             });
 
+    /** A hidden Service Mode visit plays nothing in the cabin (each entry point refuses), and what plays now stops. */
+    private static final ServiceVisit.Listener STOP_ON_HIDE = hidden -> {
+        if (hidden) stop();
+    };
+
     private AudioPlaybackController() {}
+
+    /**
+     * Camera daemon start, before ServiceModeManager applies a persisted visit: a hidden visit then also stops a sound
+     * an earlier daemon run left playing. Installing again adds nothing; a visit already hidden stops it at once.
+     */
+    public static void installServiceVisitStop() {
+        ServiceVisit.addListener(STOP_ON_HIDE);
+        if (ServiceVisit.isHidden()) stop();
+    }
+
+    /**
+     * Why a play, speak or chime is refused now: the catalog reason during a hidden Service Mode visit, else null.
+     * For the routes that report a refused sound to the owner.
+     */
+    public static String refusal() {
+        return ServiceVisit.isHidden() ? Messages.get("service_mode.paused_hidden") : null;
+    }
 
     /** Audio only, no loop. Kept for callers that don't need loop/video. */
     public static boolean play(String path, String channel) {
@@ -140,6 +164,7 @@ public final class AudioPlaybackController {
      * daemon log only ever recorded "dispatched".
      */
     public static boolean playRawResource(String resName, String channel, int volumePercent) {
+        if (refusedForServiceVisit("playRawResource")) return false;
         if (resName == null || resName.trim().isEmpty()) {
             logger.warn("playRawResource: empty resource name");
             return false;
@@ -169,6 +194,7 @@ public final class AudioPlaybackController {
 
     /** {@link #speak(String, String)}; {@code queue} speaks after the current sound instead of replacing it. */
     public static boolean speak(String text, String channel, boolean queue) {
+        if (refusedForServiceVisit("speak")) return false;
         if (text == null || text.trim().isEmpty()) {
             logger.warn("speak: empty text");
             return false;
@@ -194,6 +220,13 @@ public final class AudioPlaybackController {
 
     // ── internals ───────────────────────────────────────────────────────────
 
+    /** A hidden Service Mode visit plays nothing in the cabin: the request is dropped, and the caller told false. */
+    private static boolean refusedForServiceVisit(String what) {
+        if (!ServiceVisit.isHidden()) return false;
+        logger.info(what + ": not played, OverDrive is hidden by Service Mode");
+        return true;
+    }
+
     /**
      * Validate the file and shell the appropriate app-process launch. The app can't
      * read the library dir, so a library file rides as a name (streamed from the raw
@@ -201,6 +234,7 @@ public final class AudioPlaybackController {
      */
     private static boolean dispatchPlay(String path, String channel, boolean loop, boolean onScreen,
                                         boolean queue) {
+        if (refusedForServiceVisit(onScreen ? "playVideoOnScreen" : "play")) return false;
         if (path == null || path.trim().isEmpty()) {
             logger.warn("play: empty path");
             return false;

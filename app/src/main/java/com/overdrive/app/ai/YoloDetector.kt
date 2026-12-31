@@ -499,7 +499,17 @@ class YoloDetector(private val context: Context) {
             // last layer is computed; there's no async/queue model on the
             // CPU backend (unlike the previous GPU delegate).
             outputBuffer!!.rewind()
-            interp.run(modelInput, outputBuffer)
+            val timing = com.overdrive.app.diagnostics.DebugTrace.sampler?.inference
+            val startNs = if (timing != null) System.nanoTime() else 0L
+            try {
+                interp.run(modelInput, outputBuffer)
+            } catch (failure: Exception) {
+                com.overdrive.app.diagnostics.DebugTrace.active?.event(
+                    "camera", "inference", 4, "ai.YoloDetector#detect", failure)
+                throw failure
+            } finally {
+                timing?.add(System.nanoTime() - startNs)
+            }
             outputBuffer!!.rewind()
 
             var fo = floatOutput
@@ -593,7 +603,7 @@ class YoloDetector(private val context: Context) {
         letterboxProcessor = ImageProcessor.Builder()
             .add(ResizeOp(geom.contentH, geom.contentW, ResizeOp.ResizeMethod.BILINEAR))
             .build()
-        letterboxBytes = ByteArray(inputWidth * inputHeight * 3).also { it.fill(LETTERBOX_PAD) }
+        letterboxBytes = null
         if (inputIsQuantized) {
             letterboxBuffer = TensorBuffer.createFixedSize(intArrayOf(inputHeight, inputWidth, 3), DataType.UINT8)
             letterboxImage = TensorImage(DataType.UINT8)
@@ -623,7 +633,15 @@ class YoloDetector(private val context: Context) {
                 // The platform logger may be unavailable in host tests.
             }
         }
-        val canvas = letterboxBytes!!
+        val elements = inputWidth * inputHeight * 3
+        if (geom.canReuseResizedArray(inputWidth, inputHeight, inputIsQuantized, resized)) {
+            return floatInput().prepare(resized.array())
+        }
+        // A new geometry needs new padding. Full FP32 frames with an exact RGB array skip the canvas.
+        val canvas = letterboxBytes ?: ByteArray(elements).also {
+            it.fill(LETTERBOX_PAD)
+            letterboxBytes = it
+        }
         val rowBytes = geom.contentW * 3
         val padX = geom.padX.toInt()
         val padY = geom.padY.toInt()

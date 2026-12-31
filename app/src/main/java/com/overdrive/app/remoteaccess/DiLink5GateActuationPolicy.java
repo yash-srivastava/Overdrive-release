@@ -323,11 +323,18 @@ public final class DiLink5GateActuationPolicy {
     public static String cloudLegSkipReason(boolean settingsCurrent, boolean switchOn, boolean dryRun,
             boolean decisionCurrent, String revokedReason, int powerLevel, boolean lock, int[] doors,
             int localLockState, int target, long cloudTimeoutMs) {
+        return cloudLegSkipReason(settingsCurrent, switchOn, dryRun, decisionCurrent, revokedReason,
+                powerLevel == 0, lock, doors, localLockState, target, cloudTimeoutMs);
+    }
+
+    public static String cloudLegSkipReason(boolean settingsCurrent, boolean switchOn, boolean dryRun,
+            boolean decisionCurrent, String revokedReason, boolean vehicleEligible, boolean lock, int[] doors,
+            int localLockState, int target, long cloudTimeoutMs) {
         if (!settingsCurrent) return "settings changed";
         if (!switchOn) return "cloud fallback switched off";
         if (dryRun) return "Learning mode";
         if (!decisionCurrent) return revokedReason == null ? "decision revoked" : revokedReason;
-        if (powerLevel != 0) return "vehicle no longer off";
+        if (!vehicleEligible) return "vehicle no longer off";
         if (lock) {
             if (doors == null || doors.length < 6) return "door and lid state unavailable";
             String block = doorBlockReason(doors);
@@ -385,6 +392,7 @@ public final class DiLink5GateActuationPolicy {
     /** Response {@code path} labels of the dashboard Lock/Unlock (the router's {@code pathString()} words). */
     public static final String MANUAL_PATH_LOCAL = "local";
     public static final String MANUAL_PATH_LOCAL_THEN_CLOUD = "local-then-cloud";
+    public static final String MANUAL_PATH_CLOUD = "cloud";
     /** English confirmation suffixes; the response shows {@link DoorLockVerdict#suffixKey} instead. */
     public static final String MANUAL_SUFFIX_CONFIRMED = " · confirmed by the car";
     public static final String MANUAL_SUFFIX_UNCONFIRMED = " · not confirmed by the car";
@@ -447,6 +455,8 @@ public final class DiLink5GateActuationPolicy {
      * and the LOCAL confirmations of the two windows; {@code cloudOutcomeName == null} = the cloud leg
      * was not run, {@code secondLocal == null} = no second window. Rows:
      * <ul>
+     * <li>{@code sdkOutcomeName == null} (the cloud leg went first and the door unlocked) + cloud SUCCESS
+     *     + CONFIRMED → {@code success}, {@code cloud}.</li>
      * <li>SDK leg not SUCCESS and {@code RATE_LIMITED|BLOCKED_DRIVING}: pass through.</li>
      * <li>SDK SUCCESS + first window CONFIRMED → {@code success}, {@code local}, "confirmed by the car".</li>
      * <li>SDK SUCCESS + UNCONFIRMED, cloud leg not run (switch off) → {@code unconfirmed}, {@code local}.</li>
@@ -474,6 +484,10 @@ public final class DiLink5GateActuationPolicy {
                     "door_lock_confirmed", true);
         }
         if ("SUCCESS".equals(cloudOutcomeName)) {
+            if (secondLocal == Confirmation.CONFIRMED && sdkOutcomeName == null) {
+                return new DoorLockVerdict("success", MANUAL_PATH_CLOUD, "cloud_sent", MANUAL_SUFFIX_CONFIRMED,
+                        "door_lock_confirmed", true);
+            }
             if (secondLocal == Confirmation.CONFIRMED) {
                 return new DoorLockVerdict("success", MANUAL_PATH_LOCAL_THEN_CLOUD, "local_unavailable_used_cloud",
                         MANUAL_SUFFIX_CONFIRMED, "door_lock_confirmed", true);
@@ -512,5 +526,56 @@ public final class DiLink5GateActuationPolicy {
                         ? (sdkAccepted ? "door_lock_unconfirmed_car_offline" : "door_lock_car_offline")
                         : sdkAccepted ? "door_lock_unconfirmed" : null;
         return new DoorLockVerdict("failed", MANUAL_PATH_LOCAL_THEN_CLOUD, "cloud_failed", suffix, suffixKey, false);
+    }
+
+    /** {@code ANTI_THEFT_STATUS_R} value meaning the factory alarm is armed. */
+    public static final int ANTI_THEFT_ARMED = 2;
+    /** How long the dashboard waits for the alarm to arm after a cloud-first DiLink 5 lock. */
+    public static final long ANTI_THEFT_POLL_WINDOW_MS = 5_000L;
+
+    /**
+     * DiLink 5 lock goes cloud-first only from a remote caller with the car
+     * confirmed off and a usable cloud transport; car-screen, in-process and
+     * unknown-ACC locks keep today's local-first order.
+     */
+    public static boolean cloudFirstLockGate(boolean lock, boolean diLink5, boolean cloudFallbackOn,
+            boolean remoteCaller, boolean accConfirmedOff, boolean transportAvailable) {
+        return lock && diLink5 && cloudFallbackOn && remoteCaller && accConfirmedOff && transportAvailable;
+    }
+
+    /**
+     * Polls {@code ANTI_THEFT_STATUS_R} until it reads {@code 2} or the window
+     * ends. Returns {@code 2} when armed, the last non-null reading when the
+     * window ends or the sleep is interrupted, or {@code null} when nothing was read.
+     */
+    public static Integer pollAntiTheftStatus(java.util.function.Supplier<Integer> reader, Sleeper sleeper,
+            java.util.function.LongSupplier clock, long windowMs) {
+        long deadline = clock.getAsLong() + windowMs;
+        Integer last = null;
+        while (true) {
+            Integer value;
+            try {
+                value = reader.get();
+            } catch (Exception ignored) {
+                value = null;
+            }
+            if (value != null && value == ANTI_THEFT_ARMED) return ANTI_THEFT_ARMED;
+            if (value != null) last = value;
+            if (clock.getAsLong() >= deadline) return last;
+            try {
+                sleeper.sleep(CONFIRMATION_POLL_MS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return last;
+            }
+        }
+    }
+
+    /** Message key for the report-only alarm reading after a confirmed DiLink 5 lock. */
+    public static String alarmSuffixKey(Integer antiTheft) {
+        if (antiTheft == null) return "door_lock_alarm_unknown";
+        if (antiTheft == ANTI_THEFT_ARMED) return "door_lock_alarm_armed";
+        if (antiTheft.intValue() == 0) return "door_lock_alarm_unarmed";
+        return "door_lock_alarm_unknown";
     }
 }

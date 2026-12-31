@@ -24,6 +24,12 @@ public final class DiLink5ProximityCommandGuard {
     public static final class Scope {
         public final String token, action, modeGeneration;
         public final long revision, expiresAt;
+        private final boolean poweredParked;
+        public boolean poweredParked() { return poweredParked; }
+        public Scope forPoweredParked() {
+            return new Scope(token, action, modeGeneration, revision, expiresAt, gateRail, gateState,
+                    gateObservedElapsedMs, gateRaw, true, preheat);
+        }
         /**
          * Optional DI5 gate evidence the daemon selected for this command (the actuation rail's
          * tag, app-domain state, SDK read time, raw value): all four present or all absent. The app
@@ -34,6 +40,7 @@ public final class DiLink5ProximityCommandGuard {
         public final int gateState;
         public final long gateObservedElapsedMs;
         public final int gateRaw;
+        public final boolean preheat;
 
         public Scope(String token, String action, String modeGeneration, long revision, long expiresAt) {
             this(token, action, modeGeneration, revision, expiresAt, null, 0, 0L, 0);
@@ -41,6 +48,17 @@ public final class DiLink5ProximityCommandGuard {
 
         public Scope(String token, String action, String modeGeneration, long revision, long expiresAt,
                      String gateRail, int gateState, long gateObservedElapsedMs, int gateRaw) {
+            this(token, action, modeGeneration, revision, expiresAt, gateRail, gateState,
+                    gateObservedElapsedMs, gateRaw, false, false);
+        }
+
+        private Scope(String token, String action, String modeGeneration, long revision, long expiresAt,
+                      String gateRail, int gateState, long gateObservedElapsedMs, int gateRaw,
+                      boolean poweredParked, boolean preheat) {
+            if (preheat && (poweredParked || !"unlock".equals(action)))
+                throw new IllegalArgumentException("Invalid preheat scope");
+            this.poweredParked = poweredParked;
+            this.preheat = preheat;
             if (token == null || !token.matches("[a-f0-9-]{36}")
                     || (!"lock".equals(action) && !"unlock".equals(action))
                     || modeGeneration == null || modeGeneration.isEmpty()
@@ -63,10 +81,17 @@ public final class DiLink5ProximityCommandGuard {
             this.gateRaw = gateRaw;
         }
 
+        public Scope forPreheatUnlock() {
+            return new Scope(token, action, modeGeneration, revision, expiresAt, gateRail, gateState,
+                    gateObservedElapsedMs, gateRaw, poweredParked, true);
+        }
+
         public JSONObject toJson() throws Exception {
             JSONObject value = new JSONObject().put("token", token).put("action", action)
                     .put("modeGeneration", modeGeneration).put("revision", revision)
                     .put("expiresAtElapsedMs", expiresAt);
+            if (poweredParked) value.put("poweredParked", true);
+            if (preheat) value.put("preheat", true);
             if (gateRail != null) {
                 value.put("gateRail", gateRail).put("gateState", gateState)
                         .put("gateObservedElapsedMs", gateObservedElapsedMs).put("gateRaw", gateRaw);
@@ -78,17 +103,19 @@ public final class DiLink5ProximityCommandGuard {
             JSONObject value = new JSONObject(encoded);
             int gateKeys = (value.has("gateRail") ? 1 : 0) + (value.has("gateState") ? 1 : 0)
                     + (value.has("gateObservedElapsedMs") ? 1 : 0) + (value.has("gateRaw") ? 1 : 0);
+            boolean poweredParked = flag(value, "poweredParked");
+            boolean preheat = flag(value, "preheat");
             if (gateKeys == 0) {
                 return new Scope(value.getString("token"), value.getString("action"),
                         value.getString("modeGeneration"), exact(value.get("revision")),
-                        exact(value.get("expiresAtElapsedMs")));
+                        exact(value.get("expiresAtElapsedMs")), null, 0, 0L, 0, poweredParked, preheat);
             }
             if (gateKeys != 4) throw new IllegalArgumentException("Invalid proximity command gate evidence");
             return new Scope(value.getString("token"), value.getString("action"),
                     value.getString("modeGeneration"), exact(value.get("revision")),
                     exact(value.get("expiresAtElapsedMs")), value.getString("gateRail"),
                     exactInt(value.get("gateState")), exact(value.get("gateObservedElapsedMs")),
-                    exactInt(value.get("gateRaw")));
+                    exactInt(value.get("gateRaw")), poweredParked, preheat);
         }
 
         /** The daemon-selected gate rail, or null when the scope carries no gate evidence. */
@@ -110,8 +137,11 @@ public final class DiLink5ProximityCommandGuard {
 
     static boolean locallyAllowed(Scope scope, JSONObject settings, long now,
                                   boolean modeCurrent, boolean bluetoothEnabled, boolean onOnly) {
-        return scope != null && now >= 0L && now < scope.expiresAt && modeCurrent && !onOnly
+        return scope != null && (!scope.poweredParked || settings.optBoolean(RemoteAccessSettings.POWERED_PARKED)
+                && (!"unlock".equals(scope.action) || settings.optBoolean(RemoteAccessSettings.POWERED_RETURN_UNLOCK)))
+                && now >= 0L && now < scope.expiresAt && modeCurrent && !onOnly
                 && bluetoothEnabled && settings.optBoolean("enabled")
+                && (!scope.preheat || settings.optBoolean(Sealion7Preheat.SETTING))
                 && !settings.optBoolean("dryRun", true)
                 && settings.optLong("revision", -1L) == scope.revision
                 && settings.optBoolean("unlock".equals(scope.action) ? "unlockEnabled" : "lockEnabled");
@@ -140,6 +170,11 @@ public final class DiLink5ProximityCommandGuard {
             String requestId = UUID.randomUUID().toString();
             JSONObject request = scope.toJson().put("command", "remoteAccessActuationCheck")
                     .put("requestId", requestId);
+            if (scope.poweredParked) {
+                JSONObject cabin = BluetoothAccessMonitor.poweredCabinSample();
+                if (cabin == null || !Boolean.FALSE.equals(cabin.opt("occupied"))) return false;
+                request.put("poweredCabin", cabin);
+            }
             byte[] bytes = RemoteDevViewBridgeAuth.sign(request).getBytes(StandardCharsets.UTF_8);
             connection = DaemonHttpClient.open("/api/remote-access/relay", "POST", 400, 750);
             connection.setInstanceFollowRedirects(false);
@@ -159,6 +194,14 @@ public final class DiLink5ProximityCommandGuard {
                 }
                 JSONObject response = RemoteDevViewBridgeAuth.verify(
                         new String(output.toByteArray(), StandardCharsets.UTF_8)).request;
+                if (scope.poweredParked()) {
+                    JSONObject before = request.getJSONObject("poweredCabin");
+                    JSONObject current = BluetoothAccessMonitor.poweredCabinSample();
+                    if (current == null || !Boolean.FALSE.equals(current.opt("occupied"))
+                            || current.optInt("area") != before.getInt("area")
+                            || current.optLong("seatNs") != before.getLong("seatNs")
+                            || current.optLong("parkNs") != before.getLong("parkNs")) return false;
+                }
                 return validReply(scope, response, requestId, requestedAt, SystemClock.elapsedRealtime())
                         && scope.locallyCurrent();
             }
@@ -174,12 +217,20 @@ public final class DiLink5ProximityCommandGuard {
                     && "remoteAccessActuationResponse".equals(response.opt("command"))
                     && requestId.equals(response.opt("requestId"))
                     && scope.token.equals(response.opt("token"))
+                    && scope.poweredParked == flag(response, "poweredParked")
+                    && scope.preheat == flag(response, "preheat")
                     && scope.action.equals(response.opt("action"))
                     && scope.modeGeneration.equals(response.opt("modeGeneration"))
                     && exact(response.get("revision")) == scope.revision
                     && observed >= requestedAt && observed <= now && now - observed <= 250L
                     && now < scope.expiresAt;
         } catch (Exception malformed) { return false; }
+    }
+
+    private static boolean flag(JSONObject value, String name) {
+        if (!value.has(name)) return false;
+        if (!Boolean.TRUE.equals(value.opt(name))) throw new IllegalArgumentException("Invalid " + name + " scope");
+        return true;
     }
 
     private static long exact(Object value) {

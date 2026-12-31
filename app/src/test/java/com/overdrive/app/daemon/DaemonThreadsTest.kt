@@ -179,6 +179,27 @@ class DaemonThreadsTest {
     }
 
     @Test
+    fun theSweepSlowsToFiveMinutesOnlyWhileAccIsKnownOffAndPastTheFirstFive() {
+        val five = 300_000L
+        val start = 1_000L
+        // ACC on or unknown: every tick sweeps.
+        assertTrue(DaemonThreads.shouldSweep(start + 10 * five, start + 10 * five - 30_000L, start, false))
+        // ACC off, first 5 min after the start: every tick sweeps.
+        assertTrue(DaemonThreads.shouldSweep(start + five - 1, start + five - 31_000L, start, true))
+        // ACC off, past the first 5 min: skipped until the last sweep is 5 min old.
+        assertFalse(DaemonThreads.shouldSweep(start + five + 30_000L, start + five, start, true))
+        assertFalse(DaemonThreads.shouldSweep(start + 2 * five - 1, start + five, start, true))
+        assertTrue(DaemonThreads.shouldSweep(start + 2 * five, start + five, start, true))
+    }
+
+    @Test
+    fun theCameraDaemonReportsEveryAccEdgeToTheSweep() {
+        val rel = "app/src/main/java/com/overdrive/app/daemon/CameraDaemon.java"
+        val src = (java.io.File(rel).takeIf { it.exists() } ?: java.io.File("..", rel)).readText()
+        assertTrue(src.substringAfter("ACC state changed:").take(200).contains("DaemonThreads.accChanged(accIsOff);"))
+    }
+
+    @Test
     fun backgroundModelsRunOnOneInterpreterThread() {
         assertEquals(1, DaemonThreads.INFERENCE_THREADS)
     }
@@ -503,6 +524,42 @@ class DaemonThreadsTest {
             assertTrue(reused, reused.contains(" | sh 0.30 s (0%): main 0.30 | "))
             assertTrue(reused, reused.contains(" | com.overdrive.app 0.00 s (0%)"))
             assertFalse(reused, reused.contains("surfaceflinger"))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun ourProcessesListTwelveThreadsOthersFive() {
+        val root = java.nio.file.Files.createTempDirectory("proc").toFile()
+        try {
+            fun write(path: String, text: String) = File(root, path).apply { parentFile?.mkdirs() }.writeText(text)
+            fun stat(pid: Int, comm: String, utime: Long) =
+                "$pid ($comm) " + (3..52).joinToString(" ") {
+                    when (it) { 3 -> "S"; 14 -> "$utime"; 22 -> "10"; else -> "0" }
+                } + "\n"
+            fun process(pid: Int, comm: String, cmdline: String, threads: Int, perThread: Long) {
+                write("$pid/stat", stat(pid, comm, threads * perThread))
+                write("$pid/cmdline", cmdline + "\u0000")
+                for (i in 0 until threads) write("$pid/task/${pid + i}/stat", stat(pid + i, "t$i", perThread * (i + 1)))
+            }
+            val log = ProcessTimeLog(root.path, listed = 3, detailed = 1)
+            write("stat", "cpu  0 0 0 0\ncpu0 1000 0 0 1000 0 0 0 0 0 0\nintr 0\n")
+            write("uptime", "1000.00 0.00\n")
+            process(200, "m.overdrive.app", "com.overdrive.app", 14, 0)
+            process(300, "surfaceflinger", "/system/bin/surfaceflinger", 7, 0)
+            assertNull(log.tick())
+            write("stat", "cpu  0 0 0 0\ncpu0 20000 0 0 2000 0 0 0 0 0 0\nintr 0\n")
+            write("uptime", "1120.00 0.00\n")
+            process(200, "m.overdrive.app", "com.overdrive.app", 14, 10)
+            process(300, "surfaceflinger", "/system/bin/surfaceflinger", 7, 100)
+            val line = log.tick()!!
+            val app = line.substringAfter("com.overdrive.app ").substringBefore(" | ")
+            val sf = line.substringAfter("surfaceflinger ").substringBefore(" | ")
+            assertEquals(line, ProcessTimeLog.OUR_THREADS, Regex("""t\d+ """).findAll(app).count())
+            assertTrue(line, app.endsWith("+2 0.30"))
+            assertEquals(line, 5, Regex("""t\d+ """).findAll(sf).count())
+            assertTrue(line, sf.endsWith("+2 3.0"))
         } finally {
             root.deleteRecursively()
         }

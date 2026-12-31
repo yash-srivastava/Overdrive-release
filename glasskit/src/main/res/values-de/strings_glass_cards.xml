@@ -5,6 +5,7 @@
     <string name="glass_card_dc_charging">DC-Laden</string>
     <string name="glass_card_ac_charging">AC-Laden</string>
     <string name="glass_card_plugged_in">Angeschlossen</string>
+    <string name="glass_card_trip">Fahrt</string>
     <string name="glass_card_last_trip">Letzte Fahrt</string>
     <string name="glass_card_this_trip">Aktuelle Fahrt</string>
     <string name="glass_card_drive_live">Live-Fahrt</string>

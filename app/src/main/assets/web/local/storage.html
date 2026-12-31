@@ -10,8 +10,8 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="theme-color" content="#00876C">
-    <script src="../shared/theme.js?v=14"></script>
-    <script src="../shared/app-shell.js?v=40"></script>
+    <script src="../shared/theme.js?v=15"></script>
+    <script src="../shared/app-shell.js?v=43"></script>
     <!--
       Storage: every storage option on one page (moved here from the Surveillance,
       Recording and Trips pages). Location + limit picks are staged and committed
@@ -19,6 +19,7 @@
       and Recover save immediately, as they did on their source pages.
     -->
     <link rel="stylesheet" href="../shared/styles.css?v=39">
+    <link rel="stylesheet" href="../shared/one-page.css?v=2">
     <link rel="stylesheet" href="../shared/revamp.css?v=4">
     <style>
         /* Storage page layer (tokens only; Chrome 58 safe). */
@@ -76,6 +77,38 @@
             [dir="rtl"] .st-page .footer-bar { right: 0; }
             html.has-bottom-nav body.st-page .toast-container { bottom: 164px; }
         }
+
+        /* New interface: choices beside their label, what takes the space, Apply bar only with unsaved edits. */
+        .rec-new .rec-row .setting-desc { display: block; margin: 2px 0 0; font-weight: 400; }
+        .rec-new .rec-row .setting-desc:empty, .rec-new .rec-state:empty { display: none; }
+        .st-seg { padding-top: 8px; padding-bottom: 8px; }
+        .st-seg > .rec-when-list { flex: none; width: 396px; }
+        .st-seg .rec-when-list span { min-height: 56px; }
+        .st-seg .rec-when-list input:disabled + span { cursor: default; }
+        .st-seg .rec-when-list input:disabled:not(:checked) + span { opacity: 0.45; }
+        .st-map { margin: 0 20px 16px; }
+        .st-map-bar { display: flex; height: 18px; overflow: hidden; border-radius: 9px; background: var(--well-2); }
+        .st-map-bar > i { flex: none; box-sizing: border-box; width: 0; }
+        .st-map-key { display: flex; flex-wrap: wrap; margin-top: 8px; color: var(--on-surface-variant); font-size: var(--fs-body); }
+        .st-map-key > span { margin: 0 24px 0 0; white-space: nowrap; }
+        .st-map-key i { display: inline-block; width: 10px; height: 10px; margin: 0 8px 0 0; border-radius: 50%; }
+        [dir="rtl"] .st-map-key > span { margin: 0 0 0 24px; }
+        [dir="rtl"] .st-map-key i { margin: 0 0 0 8px; }
+        .st-c1 { background: var(--primary); }
+        .st-c2 { background: var(--tertiary); }
+        .st-c3 { background: var(--warning); }
+        .st-c4 { background: var(--on-surface-variant); }
+        html[data-od-ui] .st-page .footer-bar:not(.has-changes) { display: none; }
+        html:not([data-od-ui]) #sdRestartCard { margin-top: var(--card-gap); } /* the group title hidden before it breaks .card + .card */
+        html[data-od-ui="simple"][data-android-embed="1"] .st-page:not(.st-unsaved) .page-body { padding-bottom: 12px !important; }
+        @media (max-width: 768px) {
+            .st-seg { flex-wrap: wrap; }
+            .st-seg > .rec-row-text { flex-basis: 60%; }
+            .st-seg > .rec-when-list { display: flex; width: 100%; margin-top: 8px; }
+            .st-seg .rec-when-list > label + label { margin: 0 0 0 8px; }
+            [dir="rtl"] .st-seg .rec-when-list > label + label { margin: 0 8px 0 0; }
+            .st-seg .rec-when-list span { justify-content: center; padding: 8px 4px; text-align: center; }
+        }
     </style>
 </head>
 <body class="r-settings st-page">
@@ -104,7 +137,7 @@
             </header>
 
             <!-- Summary tile: free space per volume (storage.js renderVolumes). -->
-            <div class="r-hero st-hero" id="stHero">
+            <div class="r-hero st-hero rec-classic" id="stHero">
                 <span class="r-hero-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><path d="M6 16h.01M10 16h.01"/></svg></span>
                 <div class="r-hero-text">
                     <h2 class="r-hero-title" data-i18n="trip.settings.storage_usage">Storage Usage</h2>
@@ -132,9 +165,51 @@
             </div>
 
             <div class="page-body">
+                <!-- New interface (#1944), storage.js renderSimple(). -->
+                <div class="rec-new" id="stSimple">
+                    <section class="card rec-dash" id="stSimpleDash">
+                        <div class="rec-row rec-main">
+                            <span class="rec-chip" aria-hidden="true"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2h8l4 4v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z"/><path d="M8 6v3M11 6v3M14 7v2"/></svg></span>
+                            <span class="rec-row-text" role="status"><span class="setting-name" id="stSimpleTitle">Checking storage…</span><span class="rec-state" id="stSimpleText"></span></span>
+                        </div>
+                        <div class="st-map" id="stSimpleMap" hidden>
+                            <div class="st-map-bar" aria-hidden="true"><i id="stMapSentry" class="st-c1"></i><i id="stMapRec" class="st-c2"></i><i id="stMapCam" class="st-c3"></i><i id="stMapOther" class="st-c4"></i></div>
+                            <div class="st-map-key"><span id="stMapKeySentry"><i class="st-c1"></i><span data-i18n="storage.simple_part_sentry">Sentry</span> <span class="num" id="stMapSizeSentry"></span></span><span id="stMapKeyRec"><i class="st-c2"></i><span data-i18n="storage.simple_part_recordings">Recordings</span> <span class="num" id="stMapSizeRec"></span></span><span id="stMapKeyCam"><i class="st-c3"></i><span data-i18n="storage.simple_part_dashcam">BYD dashcam</span> <span class="num" id="stMapSizeCam"></span></span><span id="stMapKeyOther"><i class="st-c4"></i><span data-i18n="storage.simple_part_other">Other</span> <span class="num" id="stMapSizeOther"></span></span></div>
+                        </div>
+                        <div class="rec-fix" id="stSimpleFix" hidden><span id="stSimpleFixText"></span><button type="button" class="btn btn-primary" id="stSimpleFixBtn" onclick="StoragePage._simpleAction && StoragePage._simpleAction()"></button></div>
+                    </section>
+                    <section class="card" id="stSimpleRows" hidden>
+                        <div class="rec-row st-seg" id="stSimplePlace" role="radiogroup" aria-labelledby="stSimplePlaceName" aria-describedby="stSimplePlaceText">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2h8l4 4v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z"/><path d="M8 6v3M11 6v3M14 7v2"/></svg>
+                            <span class="rec-row-text"><span class="setting-name" id="stSimplePlaceName" data-i18n="storage.simple_place">Save videos to</span><span class="setting-desc" id="stSimplePlaceText"></span></span>
+                            <div class="rec-when-list">
+                                <label id="stSimpleCar"><input type="radio" name="stSimplePlace" id="stSimplePlaceCar" disabled onchange="StoragePage.simplePlace('INTERNAL')"><span data-i18n="storage.simple_name_car">Car</span></label>
+                                <label id="stSimpleSd"><input type="radio" name="stSimplePlace" id="stSimplePlaceSd" disabled onchange="StoragePage.simplePlace('SD_CARD')"><span data-i18n="storage.simple_name_sd">SD card</span></label>
+                                <label id="stSimpleUsb"><input type="radio" name="stSimplePlace" id="stSimplePlaceUsb" disabled onchange="StoragePage.simplePlace('USB')"><span data-i18n="storage.simple_name_usb">USB drive</span></label>
+                            </div>
+                        </div>
+                        <div class="rec-row st-seg" id="stSimpleSize" role="radiogroup" aria-labelledby="stSimpleSizeName" aria-describedby="stSimpleSizeText">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>
+                            <span class="rec-row-text"><span class="setting-name" id="stSimpleSizeName" data-i18n="storage.simple_size">Space for videos</span><span class="setting-desc" id="stSimpleSizeText"></span></span>
+                            <div class="rec-when-list">
+                                <label id="stSimpleSizeOpt0"><input type="radio" name="stSimpleSize" id="stSimpleSize0" disabled onchange="StoragePage.simpleSize(0)"><span class="num" id="stSimpleSizeName0"></span></label>
+                                <label id="stSimpleSizeOpt1"><input type="radio" name="stSimpleSize" id="stSimpleSize1" disabled onchange="StoragePage.simpleSize(1)"><span class="num" id="stSimpleSizeName1"></span></label>
+                                <label id="stSimpleSizeOpt2"><input type="radio" name="stSimpleSize" id="stSimpleSize2" disabled onchange="StoragePage.simpleSize(2)"><span class="num" id="stSimpleSizeName2"></span></label>
+                            </div>
+                        </div>
+                        <label class="rec-row" id="stSimpleCam">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="3"/><circle cx="12" cy="12" r="3"/></svg>
+                            <span class="rec-row-text"><span class="setting-name" id="stSimpleCamName" data-i18n="storage.simple_cam">Auto-delete old BYD dashcam videos</span><span class="setting-desc" id="stSimpleCamText"></span></span>
+                            <span class="toggle-switch"><input type="checkbox" id="stSimpleCamOn" disabled aria-labelledby="stSimpleCamName" aria-describedby="stSimpleCamText" onchange="StoragePage.simpleCam(this.checked)"><span class="toggle-slider"></span></span>
+                        </label>
+                    </section>
+                    <div data-od-custom-slot></div>
+                    <div data-od-advanced-slot></div>
+                </div>
                 <!-- Surveillance events (from surveillance.html). SD/USB are blocked
                      while "Keep USB powered" is off: they ride the USB power rail. -->
-                <div class="card" id="survStorageCard">
+                <h2 class="rec-group" data-i18n="storage.simple_group_types">Sentry, Recordings and Trips</h2>
+                <div class="card" id="survStorageCard" data-advanced="1" data-collapse-default="closed-new">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
@@ -197,7 +272,7 @@
                 </div>
 
                 <!-- Drive recordings (from recording.html). -->
-                <div class="card" id="recStorageCard">
+                <div class="card" id="recStorageCard" data-advanced="1" data-collapse-default="closed-new">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m22 8-6 4 6 4V8Z"/><rect width="14" height="12" x="2" y="6" rx="2"/></svg>
@@ -262,7 +337,7 @@
                 </div>
 
                 <!-- Trip telemetry (from trips.html). -->
-                <div class="card" id="tripStorageCard">
+                <div class="card" id="tripStorageCard" data-advanced="1" data-collapse-default="closed-new">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/></svg>
@@ -274,7 +349,7 @@
                         <div class="setting-row">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="trip.settings.storage_location">Storage Location</div>
-                                <div class="setting-desc" data-i18n="trip.settings.storage_location_desc">Choose where to save trip telemetry</div>
+                                <div class="setting-desc" data-i18n="trip.settings.storage_location_desc">Choose where to save trip data</div>
                             </div>
                             <div class="setting-control">
                                 <div class="btn-group" id="tripStorageTypeBtns">
@@ -287,7 +362,7 @@
                         <div class="setting-row st-usage-row">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="trip.settings.storage_usage">Storage Usage</div>
-                                <div class="setting-desc" id="tripStoragePath" data-i18n="trip.settings.storage_path_default">Telemetry saved to Overdrive/trips</div>
+                                <div class="setting-desc" id="tripStoragePath" data-i18n="trip.settings.storage_path_default">Trip data saved to Overdrive/trips</div>
                             </div>
                         </div>
                         <div class="storage-bar">
@@ -306,6 +381,7 @@
                                 <div class="slider-control">
                                     <span class="slider-value" id="storageLimitValue">500 MB</span>
                                     <input type="range" class="slider" id="storageLimitSlider" min="100" max="100000" step="100" value="500" oninput="StoragePage.updateTripLimit(this.value)" data-i18n-attr="aria-label:trip.settings.storage_limit" aria-label="Storage Limit">
+                                    <label class="st-no-limit"><input type="checkbox" id="tripsNoLimit" onchange="StoragePage.setNoLimit('trips', this.checked)"><span data-i18n="storage.no_limit">No Limit</span></label>
                                 </div>
                             </div>
                         </div>
@@ -320,8 +396,28 @@
                     </div>
                 </div>
 
+                <!-- Head unit restart for a card reader that hangs: DiLink 3 only, off by default. -->
+                <h2 class="rec-group" data-i18n="storage.simple_group_tools">Tools</h2>
+                <div class="card" id="sdRestartCard" data-advanced="1" data-collapse-default="closed-new" style="display:none;">
+                    <div class="card-header"><div class="card-title"><span data-i18n="storage.sd_restart_title">Stuck SD Card</span></div></div>
+                    <div class="card-body">
+                        <div class="setting-row" style="border-bottom:none;">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="storage.sd_restart_name">Restart the head unit automatically</div>
+                                <div class="setting-desc" data-i18n="storage.sd_restart_desc">If the SD card stops responding and OverDrive can't bring it back otherwise, it restarts the head unit once the car has been off for ten minutes, at most once a day. Sentry and remote access are gone for about two minutes.</div>
+                            </div>
+                            <div class="setting-control">
+                                <label class="toggle-switch">
+                                    <input type="checkbox" id="sdRestartEnabled" onchange="StoragePage.toggleSdRestart()">
+                                    <span class="toggle-slider"></span>
+                                </label>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
                 <!-- SD-card formatting is intentionally separate from cleanup: it erases the entire card. -->
-                <div class="card" id="sdFormatCard" style="display:none;">
+                <div class="card" id="sdFormatCard" data-advanced="1" data-collapse-default="closed-new" style="display:none;">
                     <div class="card-header"><div class="card-title"><span data-i18n="storage.sd_format_title">SD Card Format</span></div></div>
                     <div class="card-body">
                         <div class="setting-row">
@@ -345,7 +441,7 @@
 
                 <!-- BYD factory dashcam clean-up: SD only, shown while a category uses the SD card.
                      Saves immediately (toggle, debounced sliders, clean-up). -->
-                <div class="card" id="cdrCleanupCard" style="display:none;">
+                <div class="card" id="cdrCleanupCard" data-advanced="1" data-collapse-default="closed-new" style="display:none;">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -357,7 +453,7 @@
                         </div>
                     </div>
                     <div class="card-body">
-                        <div class="setting-row">
+                        <div class="setting-row rec-classic">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="recording.cdr_auto_delete">Auto-Delete Old Dashcam Files</div>
                                 <div class="setting-desc" data-i18n="recording.cdr_auto_delete_desc">Free up SD card space by removing oldest BYD dashcam recordings</div>
@@ -370,7 +466,7 @@
                             </div>
                         </div>
                         <!-- Recommend banner (shown only when the API says recommendAutoCleanup). -->
-                        <div class="info-box-warning" id="cdrRecommendBanner" style="display:none;">
+                        <div class="info-box-warning rec-classic" id="cdrRecommendBanner" style="display:none;">
                             <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
                             <div class="info-row" style="color:var(--warning);">
                                 <span class="label" data-i18n="recording.cdr_recommend_label_v2">Recommended</span>
@@ -434,7 +530,7 @@
                 </div>
 
                 <!-- Recover missing trips from telemetry on disk (user-triggered only). -->
-                <div class="card" id="tripRecoverCard">
+                <div class="card" id="tripRecoverCard" data-advanced="1" data-collapse-default="closed-new">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9 9 0 0 0-6.36 2.64L3 8"/><path d="M3 3v5h5"/></svg>
@@ -445,7 +541,7 @@
                         <div class="setting-row st-action-row">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="trip.recover.action">Rebuild from storage</div>
-                                <div class="setting-desc" data-i18n="trip.recover.desc">If trips vanished from your history after an SD card was briefly undetected, this rebuilds them from the telemetry files still on disk. Distance, speed, route and elevation are restored; energy, cost and driving scores aren’t available for recovered trips. Safe to run anytime.</div>
+                                <div class="setting-desc" data-i18n="trip.recover.desc">If trips vanished from your history after an SD card was briefly undetected, this rebuilds them from the saved trip data still on disk. Distance, speed, route and elevation are restored; energy, cost and driving scores aren’t available for recovered trips. Safe to run anytime.</div>
                             </div>
                             <div class="setting-control">
                                 <button class="btn btn-secondary" id="tripRecoverBtn" onclick="StoragePage.recoverTrips()" data-i18n="trip.recover.button">Scan &amp; Recover Trips</button>
@@ -469,13 +565,13 @@
     <div class="sidebar-overlay" id="sidebarOverlay" onclick="toggleSidebar()"></div>
     <div id="toastContainer" class="toast-container"></div>
 
-    <script src="../shared/auth.js?v=19"></script>
+    <script src="../shared/auth.js?v=20"></script>
     <script src="../shared/pwa-init.js?v=index1"></script>
-    <script src="../shared/core.js?v=33"></script>
+    <script src="../shared/core.js?v=34"></script>
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/storage-budget.js?v=9"></script>
     <script src="../shared/settings-hydration.js?v=1"></script>
-    <script src="../shared/storage.js?v=13"></script>
+    <script src="../shared/storage.js?v=15"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');

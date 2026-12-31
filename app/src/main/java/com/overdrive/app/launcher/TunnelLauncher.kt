@@ -47,6 +47,15 @@ class TunnelLauncher(
             nextAutoStartAtMs = 0L
         }
 
+        /** False when [resetAutoStartBackoff] would change nothing. */
+        fun autoStartBackoffArmed(): Boolean = synchronized(launchLock) {
+            consecutiveFailures != 0 || nextAutoStartAtMs != 0L
+        }
+
+        /** [isTunnelRunning]'s verdict from a shared [ProcessSnapshot]. */
+        @JvmStatic
+        fun isRunningIn(snapshot: ProcessSnapshot): Boolean = snapshot.nameMatches("cloudflared")
+
         // Monotonic: head units often correct their wall clock after boot.
         private fun monotonicNowMs(): Long = System.nanoTime() / 1_000_000L
 
@@ -307,8 +316,10 @@ class TunnelLauncher(
         // (in LOG_CAPTURE builds) uploaded.
         logManager.debug(TAG, "Executing: ${cmd.replace(Regex("--token\\s+\\S+"), "--token ***")}")
         
-        adbShellExecutor.execute(
+        // Sensitive: the paid token never reaches the debug log, or an ADB port that only claims to be adbd's.
+        adbShellExecutor.executeSensitive(
             command = cmd,
+            description = "cloudflared start",
             callback = object : AdbShellExecutor.ShellCallback {
                 override fun onSuccess(output: String) {
                     if (output.contains("CF_START_CANCELLED")) {

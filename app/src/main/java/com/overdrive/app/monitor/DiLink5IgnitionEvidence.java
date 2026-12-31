@@ -11,7 +11,7 @@ import java.util.regex.Pattern;
 public final class DiLink5IgnitionEvidence {
     private static final Pattern TARGET = Pattern.compile("lastEvent:Property:0x2140(500f|5065|5091|3a05)\\b");
     private static final Pattern EVENT = Pattern.compile(
-            "[ \\t]*event count:[ \\t]*([0-9]+),[ \\t]*lastEvent:Property:0x2140(?:500f|5065|5091|3a05),"
+            "[ \\t]*event count:[ \\t]*([0-9]+),[ \\t]*(lastEvent:Property:0x[0-9a-f]{8}),"
             + "status:[ \\t]*0,timestamp:[ \\t]*([0-9]+),zone:0x0,"
             + "floatValues:[ \\t]*\\[\\],int32Values:[ \\t]*\\[([0-3])\\](?:,.*)?");
     // Covers two five-second heartbeat polls plus an expired car_service dump during wakeup.
@@ -21,10 +21,10 @@ public final class DiLink5IgnitionEvidence {
 
     private DiLink5IgnitionEvidence() {}
 
-    private static final class Event {
+    public static final class Event {
         final long count;
-        final long timestamp;
-        final int value;
+        public final long timestamp;
+        public final int value;
 
         Event(long count, long timestamp, int value) {
             this.count = count;
@@ -67,6 +67,11 @@ public final class DiLink5IgnitionEvidence {
                 return null;
             }
             return accOn;
+        }
+
+        /** Driver pedal evidence in this READY episode, using the ignition judge's native clock. */
+        public boolean hasCurrentDriverInput() {
+            return Boolean.TRUE.equals(accOn) && brakeEvidenceAfter(0) > 0;
         }
 
         long brakeEvidenceAfter(long parkedAtElapsedMs) {
@@ -112,9 +117,7 @@ public final class DiLink5IgnitionEvidence {
     static Sample parse(String dump, long nowNanos, String mode) {
         Matcher targets = TARGET.matcher(dump);
         // dumpsys may print the timeout or Binder failure after partial output, even with exit 0.
-        if (dump.contains("*** SERVICE 'car_service' DUMP TIMEOUT")
-                || dump.contains("Error dumping service info:")
-                || dump.contains("while dumping service car_service")) {
+        if (dumpFailed(dump)) {
             return unknown(targets.find(), "car_service dump failed", null);
         }
 
@@ -148,18 +151,33 @@ public final class DiLink5IgnitionEvidence {
         return new Sample(true, accOn, detail, mode, events, brake, nowNanos);
     }
 
+    /** A zero-exit dump can still end with a Binder error after partial output. */
+    public static boolean dumpFailed(String dump) {
+        return dump.contains("*** SERVICE 'car_service' DUMP TIMEOUT")
+                || dump.contains("Error dumping service info:")
+                || dump.contains("while dumping service car_service");
+    }
+
+    /** One healthy global enum row (0..3), with its original boot-clock change time. */
+    public static Event singleGlobalEnum(String dump, int property, long nowNanos) {
+        String key = "lastEvent:Property:0x" + Integer.toHexString(property);
+        int offset = dump.indexOf(key);
+        if (offset < 0 || dump.indexOf(key, offset + key.length()) >= 0) return null;
+        return parseEvent(dump, offset, nowNanos);
+    }
+
     private static Event parseEvent(String dump, int offset, long nowNanos) {
         int start = dump.lastIndexOf('\n', offset) + 1;
         int end = dump.indexOf('\n', offset);
         if (end < 0) end = dump.length();
         if (end > start && dump.charAt(end - 1) == '\r') end--;
         Matcher row = EVENT.matcher(dump).region(start, end);
-        if (!row.matches()) return null;
+        if (!row.matches() || row.start(2) != offset) return null;
         try {
             long count = Long.parseLong(row.group(1));
-            long timestamp = Long.parseLong(row.group(2));
+            long timestamp = Long.parseLong(row.group(3));
             if (count == 0 || timestamp == 0 || timestamp > nowNanos) return null;
-            return new Event(count, timestamp, Integer.parseInt(row.group(3)));
+            return new Event(count, timestamp, Integer.parseInt(row.group(4)));
         } catch (NumberFormatException invalid) {
             return null;
         }

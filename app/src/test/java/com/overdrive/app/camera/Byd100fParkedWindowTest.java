@@ -228,12 +228,11 @@ public class Byd100fParkedWindowTest {
                 Byd100fCameraRecovery.noVideoAction(true, true, true));
     }
 
-    // --- #1911 test switch: byd100fParkedNoTimeLimit lifts the 4-min cap ---
+    // --- #1911: the opt-in runs without the 4-min cap (noTimeLimit = true on the car) ---
 
     @Test
-    public void testSwitchKeyName() {
-        assertEquals("byd100fParkedNoTimeLimit", Byd100fParkedSentryGate.KEY_NO_TIME_LIMIT);
-        assertEquals("BYD100F parked test: 4-minute limit lifted (#1911)",
+    public void noLimitLogLine() {
+        assertEquals("BYD100F parked Sentry: no time limit, MCU keep-awake only (#1911)",
                 Byd100fParkedWindow.NO_LIMIT_LOG);
     }
 

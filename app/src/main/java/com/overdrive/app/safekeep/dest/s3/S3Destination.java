@@ -177,6 +177,11 @@ public final class S3Destination implements Destination {
     }
 
     @Override
+    public boolean wholeFileUpload(UploadJob job) {
+        return "single".equals(job.state.optString("mode"));
+    }
+
+    @Override
     public long confirmed(UploadJob job) {
         if (!"multipart".equals(job.state.optString("mode"))) return 0;
         JSONArray parts = job.state.optJSONArray("parts");
@@ -309,7 +314,7 @@ public final class S3Destination implements Destination {
 
     @Override
     public void abandon(UploadJob job) {
-        if (writeOnly || !"multipart".equals(job.state.optString("mode"))) return;
+        if (!"multipart".equals(job.state.optString("mode"))) return;
         try {
             Map<String, String> q = new HashMap<>();
             q.put("uploadId", job.state.getString("uploadId"));

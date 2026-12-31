@@ -1,5 +1,6 @@
 package com.overdrive.app.byd;
 
+import com.overdrive.app.diagnostics.VehicleTrace;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicIntegerArray;
 import java.util.concurrent.atomic.AtomicLongArray;
@@ -216,16 +217,21 @@ final class VehicleSignalHub {
             devices.append(DEVICE_NAMES[d]).append(' ').append(n).append(n == 1 ? " event" : " events");
             if (!ids.isEmpty()) devices.append(" (ids ").append(ids).append(')');
         }
+        long totalPushed = 0, totalRead = 0, totalServed = 0;
         StringBuilder signals = new StringBuilder();
         for (int i = 0; i < COUNT; i++) {
             long p = pushes.getAndSet(i, 0L);
             long r = reads.getAndSet(i, 0L);
             long s = served.getAndSet(i, 0L);
+            totalPushed += p;
+            totalRead += r;
+            totalServed += s;
             if (p == 0 && r == 0 && s == 0) continue;
             any = true;
             if (signals.length() > 0) signals.append(", ");
             signals.append(String.format(Locale.ROOT, "%s %d/%d/%d%s", NAMES[i], p, r, s, pushFed(i) ? "" : " (polled)"));
         }
+        VehicleTrace.signals(secs, totalPushed, totalRead, totalServed);
         if (!any) return null;
         return "Vehicle signals, " + secs + " s: " + devices + "; pushed/read/served: "
                 + (signals.length() == 0 ? "none" : signals);

@@ -190,7 +190,14 @@ class RoadSenseImuSidecarService : Service(), SensorEventListener {
             return
         }
 
-        val delay = SensorManager.SENSOR_DELAY_FASTEST
+        // An explicit 100 Hz, the rate detection is built for, instead of "fastest", which a head unit with a
+        // faster IMU would run (and deliver to every other listener of these sensors) at its top rate.
+        // `setprop debug.od.opt.imu100 0` asks for SENSOR_DELAY_FASTEST again.
+        val delay = if (com.overdrive.app.util.OptSwitch.on(com.overdrive.app.util.OptSwitch.IMU_100HZ)) {
+            DETECTION_PERIOD_US
+        } else {
+            SensorManager.SENSOR_DELAY_FASTEST
+        }
         // Hardware FIFO batching (FAST only): ask the sensor hub to buffer up to
         // ~TARGET_BATCH_MS of samples and wake the AP once per window instead of
         // per sample. At 100 Hz × 2 sensors this cuts AP wakeups from ~200/s to
@@ -394,6 +401,8 @@ class RoadSenseImuSidecarService : Service(), SensorEventListener {
         private const val CHANNEL_ID = "roadsense_imu"
         private const val NOTIFICATION_ID = 9987
         private const val DAEMON_IPC_PORT = 19877
+        /** The detection rate, 100 Hz (ImuStream.Rate.FULL), as a SensorManager sampling period. */
+        internal const val DETECTION_PERIOD_US = 10_000
 
         /** Intent extra carrying the desired [ImuRate] name (D-021 rate scaling). */
         const val EXTRA_RATE = "rate"

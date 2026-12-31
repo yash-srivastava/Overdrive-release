@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <title data-i18n="app.mqtt_title">MQTT - OverDrive</title>
     <link rel="icon" type="image/webp" href="../shared/app-icon-dark.webp">
-    <script src="../shared/theme.js?v=14"></script>
-    <script src="../shared/app-shell.js?v=40"></script>
+    <script src="../shared/theme.js?v=15"></script>
+    <script src="../shared/app-shell.js?v=43"></script>
     <!--
       Bottom-tab manifest for MQTT — three task-based tabs:
         Connections — broker list (or empty-state with a CTA that switches to Add)
@@ -20,7 +20,7 @@
         window.OT_TABS = [
             { id: 'connections', label: 'Connections', i18n: 'mqtt.tab_connections', svg: '<circle cx="12" cy="12" r="2"/><path d="M8.46 15.54A5 5 0 0 1 7 12a5 5 0 0 1 1.46-3.54"/><path d="M15.54 8.46A5 5 0 0 1 17 12a5 5 0 0 1-1.46 3.54"/><path d="M5.64 18.36A9 9 0 0 1 3 12a9 9 0 0 1 2.64-6.36"/><path d="M18.36 5.64A9 9 0 0 1 21 12a9 9 0 0 1-2.64 6.36"/>', readOnly: true },
             { id: 'add',         label: 'Add',         i18n: 'mqtt.tab_add',         svg: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>', readOnly: true },
-            { id: 'telemetry',   label: 'Telemetry',   i18n: 'mqtt.tab_telemetry',   svg: '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>', readOnly: true }
+            { id: 'telemetry',   label: 'Live Data',   i18n: 'mqtt.tab_telemetry',   svg: '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>', readOnly: true }
         ];
 
         // Helper used by mqtt.js to switch tabs after save / from list item Edit.
@@ -32,7 +32,7 @@
             return false;
         };
     </script>
-    <script src="../shared/app-tabs.js?v=5"></script>
+    <script src="../shared/app-tabs.js?v=6"></script>
     <link rel="stylesheet" href="../shared/styles.css?v=39">
     <link rel="stylesheet" href="../shared/revamp.css?v=4">
     <style>
@@ -176,6 +176,7 @@
         .icon-btn:hover { background: var(--bg-elevated); color: var(--text-primary); }
         .icon-btn.danger { color: var(--danger); }
         .icon-btn.danger:hover { border-color: var(--danger); background: rgba(239,68,68,0.08); color: var(--danger); }
+        .toggle-switch { flex-shrink: 0; }
     </style>
 </head>
 <body class="r-settings">
@@ -207,7 +208,7 @@
                 <div id="emptyState" class="card" data-tab="connections" style="display:none;">
                     <div class="empty-state">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="12" r="2"/><path d="M8.46 15.54A5 5 0 0 1 7 12a5 5 0 0 1 1.46-3.54"/><path d="M15.54 8.46A5 5 0 0 1 17 12a5 5 0 0 1-1.46 3.54"/><path d="M5.64 18.36A9 9 0 0 1 3 12a9 9 0 0 1 2.64-6.36"/><path d="M18.36 5.64A9 9 0 0 1 21 12a9 9 0 0 1-2.64 6.36"/></svg>
-                        <p data-i18n="mqtt.empty_p">No MQTT connections configured. Add a connection to start publishing vehicle telemetry.</p>
+                        <p data-i18n="mqtt.empty_p">No MQTT connections configured. Add a connection to start publishing vehicle data.</p>
                         <button class="btn btn-primary" onclick="MQTT.showAddForm()" data-i18n="mqtt.add_connection">Add Connection</button>
                     </div>
                 </div>
@@ -223,7 +224,7 @@
                     </div>
                     <div class="card-body">
                         <input type="hidden" id="formId" value="">
-                        <div style="font-size:12px;color:var(--text-muted);margin-top:2px;margin-bottom:2px;" data-i18n="mqtt.tailscale_hint">For private brokers on your tailnet: enable Tailscale proxy in the tailscale daemon settings to connect without port forwarding. Note: while enabled, public brokers (HiveMQ, AWS IoT, etc.) will not be reachable.</div>
+                        <div style="font-size:12px;color:var(--text-muted);margin-top:2px;margin-bottom:2px;" data-i18n="mqtt.tailscale_hint">For private brokers on your tailnet: turn on Tailscale Proxy in the Tailscale Tunnel settings (Background services) to connect without port forwarding. Note: while enabled, public brokers will not be reachable.</div>
                         <div style="font-size:12px;color:var(--text-muted);margin-top:2px;margin-bottom:2px;"><span data-i18n="mqtt.wireguard_hint">Prefer a plain WireGuard tunnel to your home network? Set it up on the WireGuard page.</span> <a href="wireguard.html" style="color:var(--brand-primary);" data-i18n="mqtt.wireguard_link">Or use WireGuard</a></div>
                         <div class="form-grid">
                             <div class="form-group" style="grid-column: span 2;">
@@ -251,6 +252,14 @@
                                 <input type="password" id="formPassword" placeholder="Leave empty if not required" data-i18n-attr="placeholder:mqtt.opt_placeholder">
                             </div>
                             <div class="form-group">
+                                <label data-i18n="mqtt.field_access_id">Cloudflare Access client ID (optional)</label>
+                                <input type="text" id="formAccessClientId" autocomplete="off" placeholder="Only for a wss:// broker behind Access" data-i18n-attr="placeholder:mqtt.access_placeholder">
+                            </div>
+                            <div class="form-group">
+                                <label data-i18n="mqtt.field_access_secret">Cloudflare Access client secret (optional)</label>
+                                <input type="password" id="formAccessClientSecret" autocomplete="off" placeholder="Only for a wss:// broker behind Access" data-i18n-attr="placeholder:mqtt.access_placeholder">
+                            </div>
+                            <div class="form-group">
                                 <label data-i18n="mqtt.field_client_id">Client ID (auto if empty)</label>
                                 <input type="text" id="formClientId" placeholder="Auto-generated" data-i18n-attr="placeholder:mqtt.auto_gen">
                             </div>
@@ -275,7 +284,7 @@
                                  behave exactly as before. Parked lets telemetry slow right down to save
                                  data during the ACC-off network blackout; charging can keep stats lively. -->
                             <div class="form-group" style="grid-column: span 2;">
-                                <label><span data-i18n="mqtt.field_parked_interval">Parked heartbeat (ACC off)</span>: <span id="formParkedLabel" style="font-family:'JetBrains Mono',monospace;color:var(--text-primary);">Off</span></label>
+                                <label><span data-i18n="mqtt.field_parked_interval">Parked heartbeat (car off)</span>: <span id="formParkedLabel" style="font-family:'JetBrains Mono',monospace;color:var(--text-primary);">Off</span></label>
                                 <input type="range" class="slider" id="formParkedInterval" min="0" max="3600" step="30" value="0" oninput="MQTT.onSlider()">
                                 <div style="font-size:12px;color:var(--text-muted);margin-top:2px;" data-i18n="mqtt.field_parked_interval_desc">Heartbeat cadence while the car is parked. Off = use the max interval. Higher = fewer publishes, less data.</div>
                             </div>
@@ -332,6 +341,16 @@
                                     <span class="toggle-slider"></span>
                                 </label>
                             </div>
+                            <div id="formHaEventsRow" style="display:none;align-items:center;justify-content:space-between;">
+                                <div>
+                                    <div style="font-size:14px;color:var(--text-primary);font-weight:500;" data-i18n="mqtt.ha_events">Send alerts as events</div>
+                                    <div style="font-size:12px;color:var(--text-muted);margin-top:2px;" data-i18n="mqtt.ha_events_desc">Send Sentry, charging, door, tyre and other alerts to Home Assistant, so they can start an automation. Only the type, severity, title and time are sent. Off by default.</div>
+                                </div>
+                                <label class="toggle-switch">
+                                    <input type="checkbox" id="formHaEvents">
+                                    <span class="toggle-slider"></span>
+                                </label>
+                            </div>
                             <div id="formAllowControlRow" style="display:none;align-items:center;justify-content:space-between;">
                                 <div>
                                     <div style="font-size:14px;color:var(--text-primary);font-weight:500;" data-i18n="mqtt.allow_control">Allow vehicle control</div>
@@ -376,7 +395,7 @@
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
-                            <span data-i18n="mqtt.live_preview_title">Live Telemetry Preview</span>
+                            <span data-i18n="mqtt.live_preview_title">Live Data Preview</span>
                         </div>
                     </div>
                     <div class="card-body telemetry-scroll" style="padding:0;">
@@ -394,10 +413,10 @@
     <div class="sidebar-overlay" id="sidebarOverlay" onclick="toggleSidebar()"></div>
     <div id="toastContainer" class="toast-container"></div>
 
-    <script src="../shared/auth.js?v=19"></script>
-    <script src="../shared/core.js?v=33"></script>
+    <script src="../shared/auth.js?v=20"></script>
+    <script src="../shared/core.js?v=34"></script>
     <script src="../shared/update-flow.js?v=8"></script>
-    <script src="../shared/mqtt.js?v=9"></script>
+    <script src="../shared/mqtt.js?v=11"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');

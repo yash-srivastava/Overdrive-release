@@ -72,6 +72,11 @@ public interface Destination {
     /** Creates or restores the remote session; must {@link UploadJob#saveState()} before any byte. */
     void begin(UploadJob job) throws DestError;
 
+    /** Whether this session requires a whole-object upload instead of resumable chunks. */
+    default boolean wholeFileUpload(UploadJob job) {
+        return !caps().resumable;
+    }
+
     /** Server-confirmed offset (0 for a fresh session). */
     long confirmed(UploadJob job) throws DestError;
 

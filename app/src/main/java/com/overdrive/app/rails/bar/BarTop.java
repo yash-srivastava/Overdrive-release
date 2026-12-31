@@ -79,8 +79,10 @@ final class BarTop {
     static final String OVERLAY_PREFIX = "com.byd.vrassistant";
     /** An open from the band failed both ways: the band stays aside this long, BYD's own bar right there to swipe. */
     static final long PULL_FAILED_ASIDE_MS = 60_000L;
-    /** Opens from the band failed this many times in a row: the band is off until core restarts. */
+    /** Opens from the band failed this many times in a row, with no late landing after the earlier failure: the band is off until core restarts. */
     static final int PULL_FAILURES_OFF = 2;
+    /** An open seen this long after a failure still counts as the open landing late, not a swipe on BYD's bar. */
+    static final long PULL_LATE_MS = 5_000L;
 
     /** Android, as the band needs it. Every call on the bar's state thread. */
     interface Platform {
@@ -93,6 +95,12 @@ final class BarTop {
         int sdk();
 
         int displayHeight();
+
+        /**
+         * projbands: the framework's status_bar_height at display 0's density, the top strip BYD's receivers whose
+         * strips are known leave free above the phone's picture; 0 when unreadable.
+         */
+        int statusStripPx();
 
         /**
          * The band's window at frame (display px): added, or moved, taking touches or not, showing its debug cover or
@@ -148,6 +156,8 @@ final class BarTop {
     private boolean enabled;
     /** Debug builds: debug.od.top.cover 1, the window's plain cover shown without a launcher. */
     private boolean debugCover;
+    /** Held off ({@link BarHost#setTopHold}: a hidden Service Mode visit): off whatever the toggle says. */
+    private boolean held;
     private boolean attached;
     /** The launcher drew the band's first frame into the window as it is now. */
     private boolean drawn;
@@ -156,6 +166,12 @@ final class BarTop {
     @Nullable private String fg;
     /** Our home is in front, or nothing known is: the home draws its own strip. */
     private boolean home = true;
+    /**
+     * projbands: the app in front is one of BYD's receivers whose strips are known
+     * ({@link com.overdrive.rails.ProjectionApps#knownBands}): the band is exactly its top strip and never steps aside
+     * for its fullscreen flag.
+     */
+    private boolean receiver;
     /** The visibility's fullscreen flag, as last said (whichever app it was for). */
     private boolean visFull;
     /** Since the app in front came: its visibility said the status bar is hidden. */
@@ -203,8 +219,10 @@ final class BarTop {
     private boolean pullCycle;
     private int openingBy = OPENING_NONE;
     private long openingUntil;
-    /** Opens from the band that failed both ways in a row (an open that worked starts it again). */
+    /** Opens from the band that failed both ways in a row (an open that worked, or a late landing, starts it again). */
     private int pullFailures;
+    /** When the last open failed (-1: none yet): a panel seen soon after still counts as the open landing late. */
+    private long pullFailedAt = -1L;
     /** After a failed open: aside until then (uptime ms), BYD's own bar shown under the band. */
     private long pullAsideUntil = -1L;
     private boolean overlay;
@@ -240,6 +258,18 @@ final class BarTop {
         p.log("Bar top: " + (topBar ? "on" : "off"));
         if (on()) startCheck();
         evaluate(topBar ? "turned on" : "turned off");
+    }
+
+    /**
+     * Held off or not ({@link BarHost#setTopHold}): while held the band is off, its window gone and BYD's status bar
+     * alone; lifted, it comes back as the toggle has it.
+     */
+    void setHeld(boolean held) {
+        if (this.held == held) return;
+        this.held = held;
+        p.log("Bar top: " + (held ? "held off" : "no longer held"));
+        if (on()) startCheck();
+        evaluate(held ? "held" : "hold lifted");
     }
 
     /** Debug builds: the window's plain cover without a launcher (debug.od.top.cover). */
@@ -298,6 +328,7 @@ final class BarTop {
             boolean fromHome = this.home || leaving;
             fg = pkg;
             this.home = homeNow;
+            receiver = !homeNow && com.overdrive.rails.ProjectionApps.knownBands(pkg); // projbands
             visFull = hint;
             visChangedAt = -1L;
             hintFull = hintNew && hint;
@@ -321,6 +352,7 @@ final class BarTop {
         }
         boolean changed = homeNow != this.home;
         this.home = homeNow;
+        receiver = !homeNow && com.overdrive.rails.ProjectionApps.knownBands(pkg); // projbands
         if (homeNow) leaving = false;
         if (hint != visFull) {
             visFull = hint;
@@ -387,6 +419,13 @@ final class BarTop {
         if (!windowShown || support != BarContract.TOP_OK || f == null || pullDown.busy()) return;
         if (aside != BarContract.TOP_ASIDE_NONE && aside != BarContract.TOP_ASIDE_PULLDOWN) return;
         if (failedAside()) return;
+        if (fullscreen && overStrip()) {
+            // projbands: the band stays over a receiver hiding the status bar (its strip is there all the same), but
+            // BYD's status bar under it is hidden: a swipe replayed to it would reach the phone's picture instead, and
+            // an open that can't work must not count against the band
+            p.log("Bar top: no pull-down over " + fg + " while it hides the status bar");
+            return;
+        }
         p.log("Bar top: pull-down at x=" + x);
         openingBy = OPENING_OURS;
         evaluate("pull-down asked");
@@ -431,7 +470,7 @@ final class BarTop {
         s.topSupport = support;
         s.topPhase = phase;
         s.topAside = aside;
-        Rect f = frame;
+        Rect f = bandFrame();
         s.topLeft = f != null ? f.left : 0;
         s.topTop = f != null ? f.top : 0;
         s.topRight = f != null ? f.right : 0;
@@ -589,7 +628,7 @@ final class BarTop {
     // ── Deciding ─────────────────────────────────────────────────────────────────────────────────────────────────
 
     private boolean on() {
-        return enabled || debugCover;
+        return (enabled || debugCover) && !held;
     }
 
     /** The band is on and checked here (or being checked): its frame is kept read. */
@@ -606,6 +645,26 @@ final class BarTop {
         return windowCouldShow() && frame != null;
     }
 
+    /**
+     * projbands: the band's window: the status bar's frame, or over a receiver whose strips are known exactly its top
+     * strip ({@link Platform#statusStripPx} from the frame's top), so ours fills the strip and never reaches the
+     * phone's picture under it. The self-check reads our window back against the status bar's own frame, so it keeps
+     * that one while it runs.
+     */
+    @Nullable
+    private Rect bandFrame() {
+        Rect f = frame;
+        if (f == null || !receiver || checking) return f;
+        int strip = p.statusStripPx();
+        if (strip <= 0 || f.bottom - f.top == strip) return f;
+        return TopDumps.rect(f.left, f.top, f.right, f.top + strip);
+    }
+
+    /** projbands: the band is over a known receiver's top strip, its height known ({@link Platform#statusStripPx}). */
+    private boolean overStrip() {
+        return receiver && p.statusStripPx() > 0;
+    }
+
     private TopDecision.TopInputs inputs() {
         TopDecision.TopInputs in = new TopDecision.TopInputs();
         in.enabled = on();
@@ -615,6 +674,7 @@ final class BarTop {
         in.overlay = overlay;
         in.homeFront = home || leavingNow();
         in.fullscreen = fullscreen;
+        in.knownBands = overStrip(); // projbands
         // The band is exactly the status bar's frame, and heads-ups sit below it (AOSP): it covers none.
         in.headsUpCovered = false;
         in.support = support;
@@ -654,7 +714,7 @@ final class BarTop {
         }
         boolean want = windowWanted();
         if (want) {
-            Rect f = frame;
+            Rect f = bandFrame();
             boolean touch = a == BarContract.TOP_ASIDE_NONE && !replayHold;
             boolean cover = debugCover && a == BarContract.TOP_ASIDE_NONE;
             boolean fresh = !windowShown;
@@ -662,6 +722,11 @@ final class BarTop {
                 if (fresh) {
                     drawn = false;
                     trustedSeen = false;
+                }
+                if (f != frame && !TopDumps.same(windowFrame, f)) {
+                    p.log("Bar top: over " + fg + " the band is its top strip, " + (f.bottom - f.top)
+                            + " px (the framework's status_bar_height; the status bar " + TopDumps.describe(frame)
+                            + ")");
                 }
                 windowShown = true;
                 windowFrame = TopDumps.copy(f);
@@ -796,9 +861,20 @@ final class BarTop {
         boolean cycleWas = pullCycle;
         pullCycle = pull == TopDumps.PULL_OPEN || TopDecision.stillClosing(pullCycle, pull);
         if (pull == TopDumps.PULL_OPEN && openingBy == OPENING_SYSTEM) openingBy = OPENING_NONE;
+        boolean lateLanding = pull == TopDumps.PULL_OPEN && pullFailures > 0 && openingBy != OPENING_OURS
+                && !supportFailed() && pullFailedAt >= 0L && p.now() - pullFailedAt <= PULL_LATE_MS;
         if (pull != was || pullCycle != cycleWas) {
             p.log("Bar top: " + w + " " + (pull == TopDumps.PULL_OPEN ? "open"
                     : pull == TopDumps.PULL_HEADS_UP ? (pullCycle ? "closing" : "heads-up") : "closed"));
+        }
+        if (lateLanding) {
+            // Our open landed late, past PullDown's verify: it worked, so the count starts again
+            // and the failed aside ends with the panel, as after an open that worked.
+            pullFailures = 0;
+            pullAsideUntil = -1L;
+            p.cancel(failedAsideOver);
+            p.log("Bar top: " + w + " landed late (" + (p.now() - pullFailedAt) + " ms after a failure); "
+                    + "failed opens from the band count from 0 again");
         }
         if (pull == TopDumps.PULL_CLOSED && fullscreenRecheck) {
             fullscreenRecheck = false;
@@ -1006,6 +1082,7 @@ final class BarTop {
         public void failed() {
             openingBy = OPENING_NONE;
             replayHold = false;
+            pullFailedAt = p.now();
             pullFailures++;
             if (pullFailures >= PULL_FAILURES_OFF) {
                 fail(BarContract.TOP_PULLDOWN_FAILED, "BYD's pull-down didn't open from the band " + pullFailures
@@ -1013,7 +1090,7 @@ final class BarTop {
                 evaluate("pull-down failed");
                 return;
             }
-            // Once: aside a while, so BYD's own bar is there to swipe; the next failure in a row turns the band off.
+            // Once: aside a while, so BYD's own bar is there to swipe; the next failure in a row, no late landing between, turns the band off.
             pullAsideUntil = p.now() + PULL_FAILED_ASIDE_MS;
             p.cancel(failedAsideOver);
             p.post(failedAsideOver, PULL_FAILED_ASIDE_MS);

@@ -33,6 +33,21 @@ public class StorageManagerPerSavePermissionTest {
     }
 
     @Test
+    public void postSaveCleanupSkipsUnboundedPoolsBeforeMeasuringThem() throws IOException {
+        String source = readRepositoryFile(
+                "app/src/main/java/com/overdrive/app/storage/StorageManager.java");
+        String body = methodBody(source, "private void queuePostSaveCleanup");
+
+        int limitIndex = body.indexOf("long limitBytes = scopedLimitBytesForCategory(category);");
+        int noLimitIndex = body.indexOf("if (limitBytes == 0) return;");
+        int sizeIndex = body.indexOf("long currentSize = scopedSizeForCategory(category);");
+
+        assertTrue(limitIndex >= 0);
+        assertTrue(noLimitIndex > limitIndex);
+        assertTrue(sizeIndex > noLimitIndex);
+    }
+
+    @Test
     public void startupStillRepairsLegacyFilePermissions() throws IOException {
         String source = readRepositoryFile(
                 "app/src/main/java/com/overdrive/app/storage/StorageManager.java");

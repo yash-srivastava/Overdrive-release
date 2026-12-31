@@ -19,6 +19,9 @@ public final class ScreenDeterrentPolicy {
     public static final int MIN_SESSION_CAP_SEC = 10;
     public static final int MAX_SESSION_CAP_SEC = 60;
 
+    /** A running warning asks for the screen this often, whatever the screen reads. */
+    static final long WAKE_EVERY_MS = 5_000;
+
     private ScreenDeterrentPolicy() {}
 
     /**
@@ -29,6 +32,14 @@ public final class ScreenDeterrentPolicy {
                                   boolean sawPerson, boolean sawMovingObject, float nearestRow) {
         return BydCloudDeterrent.triggerAllows(trigger, sawPerson, sawMovingObject)
                 && BydCloudDeterrent.zoneAllows(zone, nearestRow);
+    }
+
+    /**
+     * Whether to light the screen now: every {@link #WAKE_EVERY_MS}, and at once when it went dark after being lit. A
+     * screen the last wake did not light waits for the next one.
+     */
+    static boolean wakeDue(long nowMs, long lastWakeMs, boolean dark, boolean litSinceWake) {
+        return nowMs - lastWakeMs > WAKE_EVERY_MS || (dark && litSinceWake);
     }
 
     /** True while a new session must wait; 0 cooldown, or no session shown yet, never blocks. */

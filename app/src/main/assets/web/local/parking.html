@@ -10,8 +10,8 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="theme-color" content="#00876C">
-    <script src="../shared/theme.js?v=14"></script>
-    <script src="../shared/app-shell.js?v=40"></script>
+    <script src="../shared/theme.js?v=15"></script>
+    <script src="../shared/app-shell.js?v=43"></script>
     <!--
       Bottom-tab manifest (same idiom as trips.html). Tabs apply to the LIST
       VIEW only; the session DETAIL view (#pkDetailView) is a drill-in that
@@ -25,10 +25,11 @@
             { id: 'settings', label: 'Settings', i18n: 'parking.tab_settings', svg: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>' }
         ];
     </script>
-    <script src="../shared/app-tabs.js?v=5"></script>
+    <script src="../shared/app-tabs.js?v=6"></script>
     <link rel="stylesheet" href="../shared/styles.css?v=39">
     <link rel="stylesheet" href="../shared/revamp.css?v=4">
-    <link rel="stylesheet" href="../shared/video-player.css?v=7">
+    <link rel="stylesheet" href="../shared/one-page.css?v=2">
+    <link rel="stylesheet" href="../shared/video-player.css?v=11">
     <style>
         /* ===== OLD WEBVIEW COMPAT (Chrome 58, Android 7.1 head unit) =====
            Flex `gap` is unsupported (grid gap is fine) — children use margins;
@@ -509,6 +510,125 @@
             .park-card, .filter-tab { transition: none; }
             .park-card:active { -webkit-transform: none; transform: none; }
         }
+
+        /* ===== New interface (#1944): shared/one-page.css, parking-simple.js ===== */
+        html[data-od-ui] #pkSettingsCard:not(.is-read), html[data-od-ui] #pkSettingsCard.no-geo .pk-geo { display: none !important; }
+        html:not([data-od-ui="simple"]) .pk-new, html[data-od-ui="simple"] .pk-old,
+        html[data-od-ui="simple"] #pkSettingsCard.no-models #pkSignRow, html[data-od-ui="simple"] #pkSettingsCard.is-off #parkingSubSettings,
+        html[data-od-ui="simple"] .pk-old + .desc-more { display: none !important; }
+        .pk-hint { margin-top: 4px; color: var(--on-surface-variant); font-size: var(--fs-label); line-height: 1.45; }
+        html[data-od-ui] #pkListView > .card.card { margin: 0 0 12px; }
+        html[data-od-ui] .od-adv-tile > span:not(.toggle-switch) { padding: 8px 0; }
+        html[data-od-ui][data-android-embed="1"] .rec-new .btn { min-height: 56px; }
+        html[data-od-ui][data-android-embed="1"] .detail-header { padding-top: 16px; } /* below the tap area of "Back to classic" */
+        html[data-od-ui="advanced"] #pkListView > #pkSettingsCard { margin-top: 12px; }
+        #pkNote { margin: 0 0 12px; }
+        #pkNoteNo { background: none; }
+        #pkLast.card { padding: 0; overflow: hidden; }
+        #pkMap { position: relative; z-index: 0; min-height: 236px; background: var(--well); pointer-events: none; }
+        .pk-last-text { min-width: 0; padding: 12px 20px 16px; }
+        .pk-last-text .ts-open small.pk-sub { margin-top: 2px; font-size: var(--fs-body); }
+        .pk-sub > .pk-level { margin: 0; font-size: 20px; }
+        .pk-last-text .ts-open > span { overflow-wrap: break-word; }
+        .pk-dot { display: inline-block; width: 10px; height: 10px; margin: 0 8px 0 0; border-radius: 50%; background: var(--success); }
+        .pk-saw { display: flex; align-items: center; min-height: 48px; margin-top: 8px; padding: 8px 16px; border-radius: 14px; background: var(--well); font-size: var(--fs-body); font-weight: 600; }
+        .pk-saw > svg { flex: none; width: 22px; height: 22px; margin-right: 12px; color: var(--on-surface-variant); }
+        .pk-saw.is-quiet > svg { color: var(--success); }
+        .pk-saw.is-event { background: var(--warning-soft); }
+        .pk-saw.is-event > svg, .pk-seen.is-event { color: var(--warning); }
+        .pk-precision { margin: 8px 0 0; color: var(--on-surface-variant); font-size: var(--fs-label); }
+        #pkGo { margin-top: 12px; }
+        #pkStrip { display: flex; padding: 0 15px 16px; }
+        #pkStrip:empty { display: none; }
+        .is-live > #pkStrip { padding-top: 16px; }
+        .pk-shot { box-sizing: border-box; flex: 0 0 25%; min-width: 0; padding: 0 5px; color: var(--on-surface); text-decoration: none; }
+        .pk-shot-img { position: relative; display: block; box-sizing: border-box; width: 100%; height: 0; padding: 0 0 52%; overflow: hidden; border: 0; border-radius: 14px; background: var(--well); cursor: pointer; }
+        .pk-shot-img > img { position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: cover; }
+        .pk-shot-img.is-event::after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; left: 0; border: 3px solid var(--warning); border-radius: 14px; }
+        .pk-play { position: absolute; z-index: 1; top: 50%; left: 50%; width: 48px; height: 48px; margin: -24px 0 0 -24px; border-radius: 50%; background: rgba(10, 14, 15, 0.72); color: #fff; }
+        .pk-play > svg { width: 24px; height: 24px; margin: 12px; }
+        .pk-shot > b { display: block; margin-top: 8px; font-size: var(--fs-body); }
+        .pk-shot > b > small { color: var(--on-surface-variant); font-size: var(--fs-label); font-weight: 400; }
+        .pk-shot > span:not(.pk-shot-img) { display: block; color: var(--on-surface-variant); font-size: var(--fs-label); line-height: 1.35; overflow-wrap: break-word; }
+        .rec-new .day-header { margin: 16px 4px 8px; }
+        #pkRows .ts-time { flex-basis: 190px; }
+        .pk-where { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .pk-long { flex: 0 0 96px; color: var(--on-surface-variant); }
+        .pk-seen { flex: 0 0 176px; color: var(--on-surface-variant); text-align: end; }
+        .pk-seen.is-event { font-weight: 700; }
+        @media (min-width: 769px) and (max-width: 959px) { #pkRows .ts-time { flex-basis: 170px; } .pk-long { flex-basis: 72px; } .pk-seen { flex-basis: 120px; } }
+        #pkOlder { min-height: 56px; margin: 4px 0 16px; }
+        #pkFirst { padding: 20px; }
+        #pkFirst h2 { margin: 0 0 4px; font-size: 20px; }
+        #pkFirst p { margin: 0; color: var(--on-surface-variant); font-size: var(--fs-body); }
+        #pkFirst .btn { margin-top: 14px; }
+        /* One parking, Simple */
+        .detail-summary > .pk-level { margin-top: 4px; font-size: 20px; font-weight: 700; }
+        .pk-acts { display: flex; flex-wrap: wrap; margin: 16px -10px -10px 0; }
+        .pk-acts > .btn { margin: 0 10px 10px 0; text-decoration: none; }
+        [dir="rtl"] .pk-acts { margin: 16px 0 -10px -10px; }
+        [dir="rtl"] .pk-acts > .btn { margin: 0 0 10px 10px; }
+        #pkDetailView > .day-header { margin: 16px 4px 8px; }
+        #pkDetailView > .rec-fix { margin: 0; }
+        #pkHappened.card { margin: 0 0 12px; }
+        #pkHappened > .ts-row { box-sizing: border-box; flex-wrap: nowrap; min-height: 80px; padding: 8px 20px; text-decoration: none; }
+        #pkHappened > div.ts-row { cursor: default; }
+        #pkHappened .pk-ev-thumb { background: var(--well); }
+        #pkHappened .btn { flex: none; margin-left: 12px; }
+        [dir="rtl"] #pkHappened .btn { margin-left: 0; margin-right: 12px; }
+        #pkHappened b, #pkHappened small, #pkPhotos b, #pkPhotos small, .pk-signs b, .pk-signs small { display: block; white-space: normal; }
+        #pkHappened small, #pkPhotos small, .pk-signs small, .pk-each > small { color: var(--on-surface-variant); font-size: var(--fs-label); font-weight: 400; line-height: 1.45; }
+        .pk-lost { margin: 0; padding: 16px 20px; color: var(--on-surface-variant); font-size: var(--fs-body); }
+        .ts-row + .pk-lost { box-shadow: inset 0 1px 0 var(--hairline); }
+        #pkPhotos h3, #pkMoreBody h3 { margin: 0 0 12px; font-size: var(--fs-body); }
+        #pkPhotos b { margin-top: 8px; font-size: var(--fs-body); }
+        button.pk-still, button.pk-tile { display: block; width: 100%; padding: 0; border: 0; }
+        #pkMore.card { margin: 12px 0 0; padding: 4px 20px; }
+        #pkMoreToggle { margin: 0; }
+        #pkMoreToggle > span > span { display: block; font-size: var(--fs-body); font-weight: 600; }
+        #pkMoreToggle > svg { transform: rotate(90deg); }
+        #pkMoreToggle[aria-expanded="true"] > svg { transform: rotate(-90deg); }
+        #pkMoreBody:not(:empty) { padding-bottom: 16px; }
+        #pkMoreBody .ts-cell { flex: 1 1 180px; }
+        #pkMoreBody .ts-cell b { font-size: var(--fs-body); }
+        #pkMoreBody .ts-cell b::first-letter { text-transform: uppercase; }
+        #pkMoreBody > h3 { margin-top: 20px; }
+        #pkMoreBody > .btn { margin-top: 16px; text-decoration: none; }
+        .pk-signs { display: flex; align-items: center; margin-top: 8px; padding: 12px 0; border-top: 1px solid var(--hairline); border-bottom: 1px solid var(--hairline); }
+        .pk-signs > span { flex: 1 1 0; min-width: 0; overflow-wrap: break-word; }
+        .pk-signs > .btn { flex: none; margin-left: 12px; }
+        [dir="rtl"] .pk-signs > .btn { margin-left: 0; margin-right: 12px; }
+        .pk-each + .pk-each { margin-top: 12px; }
+        .pk-each .pk-tile { height: 96px; }
+        .pk-each .pk-tile + .pk-tile { margin-left: 8px; }
+        [dir="rtl"] .pk-each .pk-tile + .pk-tile { margin-left: 0; margin-right: 8px; }
+        html[data-od-ui][data-android-embed="1"] #pkDetailView .btn { min-height: 56px; }
+        #pkMoreBody .pk-neigh-times a { display: inline-block; min-width: 56px; line-height: 56px; text-align: center; }
+        @media (min-width: 769px) {
+            #pkLast.is-live { display: flex; flex-wrap: wrap; }
+            #pkLast.is-live > #pkMap { flex: 0 0 42%; }
+            #pkLast.is-live > .pk-last-text { flex: 1 1 0; }
+            #pkLast.is-live > #pkStrip { flex: 0 0 100%; box-sizing: border-box; }
+        }
+        [dir="rtl"] .pk-dot { margin: 0 0 0 8px; }
+        [dir="rtl"] .pk-saw > svg { margin-right: 0; margin-left: 12px; }
+        @media (max-width: 768px) {
+            #pkMap { min-height: 170px; }
+            #pkHappened > .ts-row { padding: 8px 16px; }
+            #pkHappened .pk-ev-thumb { width: 64px; height: 48px; }
+            .pk-each .pk-tile { height: 56px; }
+            #pkGo { display: block; box-sizing: border-box; width: 100%; text-align: center; }
+            #pkNote > .btn + .btn { margin-top: 8px; }
+            #pkStrip { flex-wrap: wrap; padding-bottom: 4px; }
+            .pk-shot { flex-basis: 50%; padding-bottom: 12px; }
+            .pk-shot-img { padding-bottom: 60%; }
+            /* Two lines: the place, then when, how long and what Sentry saw. */
+            .pk-where { flex: 1 0 100%; order: -1; }
+            #pkRows .ts-time, .pk-long, .pk-seen { flex: 0 1 auto; font-size: 13px; }
+            .pk-long { margin: 0 8px; }
+            .pk-seen { margin-left: auto; }
+            [dir="rtl"] .pk-seen { margin-left: 0; margin-right: auto; }
+        }
     </style>
 </head>
 <body>
@@ -535,13 +655,33 @@
                 </div>
             </header>
 
-            <div class="page-body">
+            <div class="page-body" data-ot-flat-simple="always">
                 <!-- ========== LIST VIEW ========== -->
                 <div class="pk-list-view" id="pkListView">
 
+                    <!-- New interface (#1944), parking-simple.js render(). -->
+                    <div class="rec-new">
+                        <div class="card rec-fix ts-off" id="pkNote" role="status"><span id="pkNoteText"></span><button type="button" class="btn ts-off" id="pkNoteNo"></button><button type="button" class="btn btn-primary" id="pkNoteBtn"></button></div>
+                        <div class="card ts-off" id="pkLast">
+                            <div class="ts-off" id="pkMap" data-screenshot-private></div>
+                            <div class="pk-last-text">
+                                <button type="button" class="ts-open" id="pkLastBtn"><span><small id="pkLastWhen"></small><b id="pkLastTitle"></b><small class="pk-sub" id="pkLastSub"></small></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
+                                <div class="ts-cells" id="pkLastCells"></div>
+                                <div id="pkLastSaw"></div>
+                                <a class="btn btn-primary ts-off" id="pkGo" target="_blank" rel="noopener" data-i18n="parking.simple.directions">Directions to the car</a>
+                            </div>
+                            <div id="pkStrip"></div>
+                        </div>
+                        <div class="ts-simple">
+                            <div class="card ts-off" id="pkFirst"><h2 id="pkFirstTitle"></h2><p id="pkFirstText"></p><button type="button" class="btn btn-primary" id="pkFirstBtn" data-i18n="parking.simple.turn_on">Turn on</button></div>
+                            <div id="pkRows"></div>
+                            <button type="button" class="btn btn-secondary ts-off" id="pkOlder" onclick="Parking.loadMore()" data-i18n="parking.simple.older">Show earlier</button>
+                        </div>
+                    </div>
+
                     <!-- Open session (mock "Charging now" tile). renderHero() fills it, keeps it
                          hidden unless a session is open, and opens the session on click / Enter. -->
-                    <section class="r-hero pk-hero" data-tab="sessions" id="pkHero" style="display:none;" role="link" tabindex="0" aria-labelledby="pkHeroKicker pkHeroPlace">
+                    <section class="r-hero pk-hero rec-classic" data-tab="sessions" id="pkHero" style="display:none;" role="link" tabindex="0" aria-labelledby="pkHeroKicker pkHeroPlace">
                         <span class="r-hero-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M9 17V7h4a3 3 0 0 1 0 6H9"/></svg></span>
                         <div class="r-hero-text pk-hero-main">
                             <p class="pk-hero-kicker" id="pkHeroKicker"><span data-i18n="parking.now_parked">Parked now</span><span class="park-live-tag" id="pkHeroTag"></span></p>
@@ -557,7 +697,7 @@
                     </section>
 
                     <!-- Top Bar: quick range filters -->
-                    <div class="pk-top-bar" data-tab="sessions">
+                    <div class="pk-top-bar" data-tab="sessions" data-advanced>
                         <div class="filter-tabs">
                             <button class="filter-tab" data-days="7" onclick="Parking.quickFilter(7, this)" data-i18n="trip.filter.days_7">7 Days</button>
                             <button class="filter-tab active" data-days="30" onclick="Parking.quickFilter(30, this)" data-i18n="trip.filter.days_30">30 Days</button>
@@ -567,14 +707,14 @@
                     </div>
 
                     <!-- Session list (day headers + rows, parking.js renderList) -->
-                    <div data-tab="sessions" id="pkSessions">
+                    <div data-tab="sessions" id="pkSessions" data-advanced>
                         <div class="skeleton skeleton-card"></div>
                         <div class="skeleton skeleton-card"></div>
                         <div class="skeleton skeleton-card"></div>
                     </div>
 
                     <!-- Empty State -->
-                    <div class="empty-state" data-tab="sessions" id="pkEmptyState" style="display:none;">
+                    <div class="empty-state" data-tab="sessions" id="pkEmptyState" data-advanced style="display:none;">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M9 17V7h4a3 3 0 0 1 0 6H9"/></svg>
                         <div class="empty-title" id="pkEmptyTitle" data-i18n="parking.no_sessions_title">No parking sessions yet</div>
                         <div class="empty-text" id="pkEmptyText" data-i18n="parking.no_sessions">The first one is created the next time the car is switched off.</div>
@@ -582,32 +722,34 @@
                         <button class="btn btn-primary" id="pkEnableFromEmpty" style="display:none;margin-top:16px;" onclick="Parking.enableFromEmptyState()" data-i18n="parking.enable">Turn on Parking Intelligence</button>
                     </div>
 
-                    <button class="load-more-btn" data-tab="sessions" id="pkMoreBtn" style="display:none;" onclick="Parking.loadMore()" data-i18n="parking.load_more">Load more sessions</button>
+                    <button class="load-more-btn" data-tab="sessions" id="pkMoreBtn" data-advanced style="display:none;" onclick="Parking.loadMore()" data-i18n="parking.load_more">Load more sessions</button>
 
                     <!-- ========== SETTINGS TAB ========== -->
                     <div class="card" data-tab="settings" id="pkSettingsCard">
                         <div class="card-header">
                             <div class="card-title">
                                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M9 17V7h4a3 3 0 0 1 0 6H9"/></svg>
-                                <span data-i18n="parking.settings_title">Parking Intelligence</span>
-                                <span class="status-badge inactive" id="parkingBadge" data-i18n="status.off">OFF</span>
+                                <span class="pk-old" data-i18n="parking.settings_title">Parking Intelligence</span><span class="pk-new" data-i18n="parking.tab_settings">Settings</span>
+                                <span class="status-badge inactive" id="parkingBadge" data-advanced data-i18n="status.off">OFF</span>
                             </div>
                         </div>
                         <div class="card-body">
                             <div class="setting-row">
                                 <div class="setting-info">
-                                    <div class="setting-name" data-i18n="parking.settings_enabled">Enable Parking Intelligence</div>
-                                    <div class="setting-desc" data-i18n="parking.settings_desc">Opens a session at every switch-off: location and GPS freshness, four-camera stills when you walk away and when you return, the vehicles that arrived or left next to you while Sentry watched, and two notifications ("Parked", "Back at car"). Off = no threads, no store, no compute.</div>
+                                    <div class="setting-name pk-old" data-i18n="parking.settings_enabled">Enable Parking Intelligence</div>
+                                    <div class="setting-name pk-new"><span data-i18n="parking.simple.keep">Keep my parking history</span></div>
+                                    <div class="setting-desc pk-old" data-i18n="parking.settings_desc">Opens a session at every switch-off: location and how recent it is, four-camera stills when you walk away and when you return, the vehicles that arrived or left next to you while Sentry watched, and two notifications ("Parked", "Back at car"). When off, no session is saved and nothing runs in the background.</div>
+                                    <div class="pk-new pk-hint" data-i18n="parking.simple.keep_desc">Place, time and what Sentry saw, each time you park.</div>
                                 </div>
                                 <div class="setting-control">
                                     <label class="toggle-switch">
-                                        <input type="checkbox" id="parkingEnabled" onchange="ParkingSettings.save('enabled', this.checked)">
+                                        <input type="checkbox" id="parkingEnabled" onchange="ParkingSimple.setEnabled(this)">
                                         <span class="toggle-slider"></span>
                                     </label>
                                 </div>
                             </div>
                             <div id="parkingSubSettings">
-                                <div class="setting-row">
+                                <div class="setting-row" data-advanced>
                                     <div class="setting-info">
                                         <div class="setting-name" id="pkEndTriggerName" data-i18n="parking.settings_end_trigger">Session ends</div>
                                         <div class="setting-desc" data-i18n="parking.settings_end_trigger_desc">When a parking session closes. "When I return": a door opens after you have been away, or an unlock followed by a door (or power-on). "When the car powers on": door and unlock only refresh the returned stills. "When I drive away": waits until the gear leaves P; without a usable gear reading it closes ~2 minutes after power-on.</div>
@@ -622,8 +764,10 @@
                                 </div>
                                 <div class="setting-row">
                                     <div class="setting-info">
-                                        <div class="setting-name" data-i18n="parking.settings_snapshots">Arrived / returned stills</div>
-                                        <div class="setting-desc" data-i18n="parking.settings_snapshots_desc">Four-camera stills ~90 s after switch-off and at the first door open or unlock. Also the image on the notifications.</div>
+                                        <div class="setting-name pk-old" data-i18n="parking.settings_snapshots">Arrived / returned stills</div>
+                                        <div class="setting-name pk-new"><span data-i18n="parking.simple.photos">Photos when I leave and come back</span></div>
+                                        <div class="setting-desc pk-old" data-i18n="parking.settings_snapshots_desc">Four-camera stills ~90 s after switch-off and at the first door open or unlock. Also the image on the notifications.</div>
+                                        <div class="pk-new pk-hint" data-i18n="parking.simple.photos_desc">Only while the Sentry cameras are on.</div>
                                     </div>
                                     <div class="setting-control">
                                         <label class="toggle-switch">
@@ -632,7 +776,7 @@
                                         </label>
                                     </div>
                                 </div>
-                                <div class="setting-row">
+                                <div class="setting-row" data-advanced>
                                     <div class="setting-info">
                                         <div class="setting-name" data-i18n="parking.settings_neighbours">Neighbour timeline</div>
                                         <div class="setting-desc" data-i18n="parking.settings_neighbours_desc">Track vehicles that arrive or leave next to you from the Sentry baseline and finalized events, and keep the sharpest frames of each. Needs Sentry armed.</div>
@@ -644,10 +788,11 @@
                                         </label>
                                     </div>
                                 </div>
-                                <div class="setting-row">
+                                <div class="setting-row" id="pkSignRow">
                                     <div class="setting-info">
-                                        <div class="setting-name" data-i18n="parking.settings_signage">Read garage signage (v2)</div>
-                                        <div class="setting-desc" data-i18n="parking.settings_signage_desc">Read level / zone / bay text from the stills and the last minute of the approach clip with the bundled on-device OCR (PP-OCRv3, ~5.5 MB). Runs once right after the arrival stills so the Parked message carries the level; a read deferred by a recording Sentry clip is retried later. Language-specific models can be side-loaded to Overdrive/models/.</div>
+                                        <div class="setting-name pk-old" data-i18n="parking.settings_signage">Read garage signage (v2)</div>
+                                        <div class="setting-name pk-new"><span data-i18n="parking.simple.signs">Read the level and bay from signs</span></div>
+                                        <div class="setting-desc pk-old" data-i18n="parking.settings_signage_desc">Read level / zone / bay text from the stills and the last minute of the approach clip with the bundled on-device OCR (PP-OCRv3, ~5.5 MB). Runs once right after the arrival stills so the Parked message carries the level; a read deferred by a recording Sentry clip is retried later. Language-specific models can be side-loaded to Overdrive/models/.</div>
                                     </div>
                                     <div class="setting-control">
                                         <label class="toggle-switch">
@@ -656,21 +801,23 @@
                                         </label>
                                     </div>
                                 </div>
-                                <div class="setting-hint" id="parkingModelsNote" style="display:none;"></div>
-                                <div class="setting-row">
+                                <div class="setting-hint" id="parkingModelsNote" data-advanced style="display:none;"></div>
+                                <div class="setting-row pk-geo">
                                     <div class="setting-info">
-                                        <div class="setting-name" data-i18n="parking.settings_geocoding">Address lookup</div>
-                                        <div class="setting-desc" data-i18n="parking.settings_geocoding_desc">Turn the parking GPS fix into a district / street label for the Parked message and the session list. Until you set it here, parking follows your Sentry or dashcam place-tagging choice.</div>
+                                        <div class="setting-name pk-old" data-i18n="parking.settings_geocoding">Address lookup</div>
+                                        <div class="setting-name pk-new"><span data-i18n="parking.simple.addresses">Show addresses</span></div>
+                                        <div class="setting-desc pk-old" data-i18n="parking.settings_geocoding_desc">Turn the parking GPS position into a district / street label for the Parked message and the session list. Until you set it here, parking follows your Sentry or dashcam place-tagging choice.</div>
+                                    <div class="pk-new pk-hint" id="pkGeoHint"></div>
                                     </div>
                                     <div class="setting-control">
                                         <label class="toggle-switch">
-                                            <input type="checkbox" id="parkingGeocodingEnabled" onchange="ParkingSettings.saveGeocoding('enabled', this.checked)">
+                                            <input type="checkbox" id="parkingGeocodingEnabled" onchange="ParkingSimple.setAddresses(this)">
                                             <span class="toggle-slider"></span>
                                         </label>
                                     </div>
                                 </div>
-                                <div class="setting-hint" id="parkingGeocodingNote" style="display:none;"></div>
-                                <div class="setting-row">
+                                <div class="setting-hint" id="parkingGeocodingNote" data-advanced style="display:none;"></div>
+                                <div class="setting-row pk-geo" data-advanced>
                                     <div class="setting-info">
                                         <div class="setting-name" data-i18n="parking.settings_geocoding_online">Use online resolver</div>
                                         <div class="setting-desc" data-i18n="parking.settings_geocoding_online_desc">Falls back to OpenStreetMap Nominatim when on-device geocoding cannot name the place. Sends only the parking coordinates and your device language.</div>
@@ -682,7 +829,7 @@
                                         </label>
                                     </div>
                                 </div>
-                                <div class="setting-row">
+                                <div class="setting-row" data-advanced>
                                     <div class="setting-info">
                                         <div class="setting-name" id="pkRetentionName" data-i18n="parking.settings_retention">Keep sessions (days)</div>
                                     </div>
@@ -690,7 +837,7 @@
                                         <input type="number" class="text-input pk-field pk-field--num" id="parkingRetentionDays" aria-labelledby="pkRetentionName" min="7" max="730" step="1" onchange="ParkingSettings.save('retentionDays', parseInt(this.value, 10))">
                                     </div>
                                 </div>
-                                <div class="setting-row">
+                                <div class="setting-row" data-advanced>
                                     <div class="setting-info">
                                         <div class="setting-name" id="pkCapName" data-i18n="parking.settings_cap">Stills &amp; frames cap (MB)</div>
                                     </div>
@@ -701,6 +848,7 @@
                             </div>
                         </div>
                     </div>
+                    <div data-od-advanced-slot></div>
                 </div>
 
                 <!-- ========== SESSION DETAIL VIEW (drill-in, ignores tabs) ========== -->
@@ -716,16 +864,18 @@
         <img id="pkLightboxImg" alt="">
     </div>
 
-    <script src="../shared/video-player.js?v=6"></script>
+    <script src="../shared/video-player.js?v=9"></script>
     <script src="../shared/lens-dewarp.js?v=5"></script>
-    <script src="../shared/auth.js?v=19"></script>
+    <script src="../shared/clip-playback.js?v=2"></script>
+    <script src="../shared/auth.js?v=20"></script>
     <script src="../shared/pwa-init.js?v=index1"></script>
-    <script src="../shared/core.js?v=33"></script>
+    <script src="../shared/core.js?v=34"></script>
     <script src="../shared/update-flow.js?v=8"></script>
-    <script src="../shared/parking-settings.js?v=8"></script>
+    <script src="../shared/parking-settings.js?v=9"></script>
     <script src="../shared/range-calendar.js?v=3"></script>
-    <script src="../shared/events.js?v=revamp49-wsvideo1"></script>
-    <script src="../shared/parking.js?v=28"></script>
+    <script src="../shared/events.js?v=revamp56"></script>
+    <script src="../shared/parking.js?v=32"></script>
+    <script src="../shared/parking-simple.js?v=2"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');

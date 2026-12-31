@@ -96,6 +96,14 @@ public class DiLink5GateActuationPolicyCloudFallbackTest {
     }
 
     @Test
+    public void antiTheftLogKeepsMissingAndUnclassifiedReadingsDistinctFromUnarmed() {
+        assertEquals("unarmed(0)", com.overdrive.app.byd.CarSvcTelemetry.antiTheftLogValue(0));
+        assertEquals("armed(2)", com.overdrive.app.byd.CarSvcTelemetry.antiTheftLogValue(2));
+        assertEquals("unknown", com.overdrive.app.byd.CarSvcTelemetry.antiTheftLogValue(null));
+        assertEquals("unclassified(1)", com.overdrive.app.byd.CarSvcTelemetry.antiTheftLogValue(1));
+    }
+
+    @Test
     public void parseAntiTheftStatusReadsLatestHealthyCarServiceEvent() {
         String armedDump = "event count:84, lastEvent:Property:0x21405052,status: 0,"
                 + "timestamp:198933350477340,zone:0x0,floatValues: [],int32Values: [2]\n";
@@ -364,6 +372,13 @@ public class DiLink5GateActuationPolicyCloudFallbackTest {
         return DiLink5GateActuationPolicy.manualDoorLockVerdict(sdk, first, on, cloud, second, timedOut, online);
     }
 
+    @Test
+    public void aCloudUnlockThatWentFirstIsReportedAsCloudOnlyWhenTheDoorConfirmsIt() {
+        assertRow(verdict(null, null, true, "SUCCESS", CONFIRMED, false, "unknown"),
+                "success", "cloud", "cloud_sent", " · confirmed by the car", true);
+        assertFalse(verdict(null, null, true, "UNKNOWN", null, false, "unknown").success);
+    }
+
     private static void assertRow(DiLink5GateActuationPolicy.DoorLockVerdict v, String outcome, String path,
                                   String baseKey, String suffix, boolean success) {
         assertEquals(outcome, v.outcome);
@@ -515,6 +530,75 @@ public class DiLink5GateActuationPolicyCloudFallbackTest {
                             assertEquals(key, v.suffix,
                                     v.suffixKey == null ? "" : " · " + vehicleControl.getString(v.suffixKey));
                         }
+    }
+
+    @Test
+    public void cloudFirstLockGateNeedsLockDi5CloudOnRemoteConfirmedOffAndTransport() {
+        assertTrue(DiLink5GateActuationPolicy.cloudFirstLockGate(true, true, true, true, true, true));
+        assertFalse(DiLink5GateActuationPolicy.cloudFirstLockGate(false, true, true, true, true, true));
+        assertFalse(DiLink5GateActuationPolicy.cloudFirstLockGate(true, false, true, true, true, true));
+        assertFalse(DiLink5GateActuationPolicy.cloudFirstLockGate(true, true, false, true, true, true));
+        assertFalse(DiLink5GateActuationPolicy.cloudFirstLockGate(true, true, true, false, true, true));
+        assertFalse(DiLink5GateActuationPolicy.cloudFirstLockGate(true, true, true, true, false, true));
+        assertFalse(DiLink5GateActuationPolicy.cloudFirstLockGate(true, true, true, true, true, false));
+    }
+
+    @Test
+    public void pollAntiTheftStatusStopsOnArmedAndReturnsLastReadingAtWindowEnd() throws Exception {
+        DiLink5GateActuationPolicy.Sleeper sleeper = ms -> {};
+        java.util.concurrent.atomic.AtomicLong clock = new java.util.concurrent.atomic.AtomicLong(0);
+        int[] readings = {0, 0, 2};
+        java.util.concurrent.atomic.AtomicInteger idx = new java.util.concurrent.atomic.AtomicInteger(0);
+        Integer armed = DiLink5GateActuationPolicy.pollAntiTheftStatus(
+                () -> readings[Math.min(idx.getAndIncrement(), readings.length - 1)],
+                sleeper, () -> clock.getAndAdd(400), 5_000L);
+        assertEquals(Integer.valueOf(2), armed);
+        assertEquals("door_lock_alarm_armed", DiLink5GateActuationPolicy.alarmSuffixKey(armed));
+        clock.set(0);
+        idx.set(0);
+        Integer unarmed = DiLink5GateActuationPolicy.pollAntiTheftStatus(
+                () -> Integer.valueOf(0), sleeper, () -> clock.getAndAdd(400), 1_000L);
+        assertEquals(Integer.valueOf(0), unarmed);
+        assertEquals("door_lock_alarm_unarmed", DiLink5GateActuationPolicy.alarmSuffixKey(unarmed));
+        assertEquals("door_lock_alarm_unknown", DiLink5GateActuationPolicy.alarmSuffixKey(null));
+        JSONObject vehicleControl = serverEnglishCatalog().getJSONObject("vehicle_control");
+        assertTrue(vehicleControl.has("door_lock_alarm_armed"));
+        assertTrue(vehicleControl.has("door_lock_alarm_unarmed"));
+        assertTrue(vehicleControl.has("door_lock_alarm_unknown"));
+    }
+
+    @Test
+    public void pollAntiTheftStatusToleratesNullAndThrowingReads() throws Exception {
+        DiLink5GateActuationPolicy.Sleeper sleeper = ms -> {};
+        java.util.concurrent.atomic.AtomicLong clock = new java.util.concurrent.atomic.AtomicLong(0);
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger(0);
+        Integer result = DiLink5GateActuationPolicy.pollAntiTheftStatus(
+                () -> {
+                    if (calls.getAndIncrement() == 0) throw new RuntimeException("dump failed");
+                    return null;
+                },
+                sleeper, () -> clock.getAndAdd(400), 1_000L);
+        assertNull(result);
+        assertEquals("door_lock_alarm_unknown", DiLink5GateActuationPolicy.alarmSuffixKey(result));
+        // A throwing read after a real reading keeps the last reading.
+        clock.set(0);
+        calls.set(0);
+        Integer last = DiLink5GateActuationPolicy.pollAntiTheftStatus(
+                () -> calls.getAndIncrement() == 0 ? Integer.valueOf(1) : null,
+                sleeper, () -> clock.getAndAdd(400), 1_000L);
+        assertEquals(Integer.valueOf(1), last);
+        assertEquals("door_lock_alarm_unknown", DiLink5GateActuationPolicy.alarmSuffixKey(last));
+    }
+
+    @Test
+    public void pollAntiTheftStatusReturnsLastAndRestoresInterruptFlag() throws Exception {
+        java.util.concurrent.atomic.AtomicLong clock = new java.util.concurrent.atomic.AtomicLong(0);
+        DiLink5GateActuationPolicy.Sleeper sleeper = ms -> { throw new InterruptedException(); };
+        Integer result = DiLink5GateActuationPolicy.pollAntiTheftStatus(
+                () -> Integer.valueOf(1), sleeper, () -> clock.getAndAdd(400), 5_000L);
+        assertEquals(Integer.valueOf(1), result);
+        assertTrue(Thread.currentThread().isInterrupted());
+        Thread.interrupted(); // clear the flag for later tests
     }
 
     private static JSONObject serverEnglishCatalog() throws Exception {

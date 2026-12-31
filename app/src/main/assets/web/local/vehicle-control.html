@@ -10,7 +10,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="theme-color" content="#00876C">
-    <script src="../shared/theme.js?v=14"></script>
+    <script src="../shared/theme.js?v=15"></script>
     <script src="../shared/skeleton.js?v=4"></script>
     <!-- View-mode bootstrap. Runs before first paint so the lite/immersive
          chrome renders without flicker. 'lite' (default) boots controls-only:
@@ -35,10 +35,10 @@
             window.OT_setActiveTab = function (tab) { window.VC_PENDING_TAB = String(tab || ''); return true; };
         })();
     </script>
-    <script src="../shared/app-shell.js?v=40"></script>
+    <script src="../shared/app-shell.js?v=43"></script>
     <link rel="stylesheet" href="../shared/styles.css?v=39">
     <link rel="stylesheet" href="../shared/revamp.css?v=4">
-    <link rel="stylesheet" href="../shared/vehicle-control.css?v=60">
+    <link rel="stylesheet" href="../shared/vehicle-control.css?v=62">
 </head>
 <body>
     <div class="app-layout">
@@ -396,14 +396,14 @@
                              independently rejected server-side unless the vehicle is parked. -->
                         <div class="vc-panel-row" id="panelSystem" style="display:none;">
                             <button class="vc-tile" id="btnIviReboot"
-                                    title="Reboot IVI (parked only)" data-i18n-attr="title:vehicle.ivi_reboot_title"
+                                    title="Restart head unit (parked only)" data-i18n-attr="title:vehicle.ivi_reboot_title"
                                     style="color:var(--status-danger);border-color:var(--status-danger);">
                                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
                                      stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                                     <path d="M20 11a8.1 8.1 0 1 1-2.3-5.7"/>
                                     <path d="M20 4v7h-7"/>
                                 </svg>
-                                <span data-i18n="vehicle.ivi_reboot">Reboot IVI</span>
+                                <span data-i18n="vehicle.ivi_reboot">Restart head unit</span>
                             </button>
                         </div>
                         <!-- Seats controls -->
@@ -550,11 +550,11 @@
                         <div class="vc-panel-row" id="panelAdas" style="display:none;">
                             <button class="vc-tile" id="btnSLW" title="Speed limit warning" data-i18n-attr="title:vehicle.btn_slw_title">
                                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 17.5a8.5 8.5 0 1 1 15-5.5m-15 5.5 2-1m-4-4.5h2m0-5.5L7 8m4.5-4v2m6 .5L16 8m4.5 4h-2"/><path d="m13 12 3-4" stroke-width="1"/><circle cx="12" cy="14" r="1"/><path d="m12.9 16-2 1.6H9.3V20h1.6l2 1.6zm2 1.6 2.4 2.4m0-2.4L14.9 20" stroke-width="1"/></svg>
-                                <span data-i18n="vehicle.btn_slw">SLW</span>
+                                <span data-i18n="vehicle.btn_slw">Speed limit warning</span>
                             </button>
                             <button class="vc-tile" id="btnCPD" title="Child presence detection" data-i18n-attr="title:vehicle.btn_cpd_title">
                                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 16c.5.3 1.2.5 2 .5s1.5-.2 2-.5"/><path d="M15 12h.01"/><path d="M19.38 6.813A9 9 0 0 1 20.8 10.2a2 2 0 0 1 0 3.6 9 9 0 0 1-17.6 0 2 2 0 0 1 0-3.6A9 9 0 0 1 12 3c2 0 3.5 1.1 3.5 2.5s-.9 2.5-2 2.5c-.8 0-1.5-.4-1.5-1"/><path d="M9 12h.01"/></svg>
-                                <span data-i18n="vehicle.btn_cpd">CPD</span>
+                                <span data-i18n="vehicle.btn_cpd">Child presence</span>
                             </button>
                         </div>
                         <div class="vc-panel-row vc-schedule" id="panelCharging" style="display:none;">
@@ -626,6 +626,99 @@
                                         <span class="vc-readout" id="v2lReadout" role="status">—</span>
                                         <button class="vc-charge-switch" id="btnV2lToggle" title="Power devices from the charge port" data-i18n-attr="title:vehicle_control.v2l_title" disabled><span data-i18n="vehicle.switch_on">On</span></button>
                                     </div>
+                                </section>
+                                <!-- Camp mode: switch off what the car leaves on while V2L runs with the car off and keep
+                                     V2L going past its timer; or, from the tray socket, switch off the lights with the car
+                                     on in Park (CampMode, /api/vehicle/camp). The screen row shows for the V2L source only
+                                     and the climate row for the tray socket only. V2L itself is the row above. -->
+                                <section class="vc-block vc-block--divider" id="vcCamp" style="display:none;">
+                                    <div class="vc-block-head">
+                                        <span class="vc-block-title" id="vcCampTitle" data-i18n="vehicle_control.camp_title">Camp mode</span>
+                                        <span class="vc-readout" id="vcCampStatus" role="status" aria-live="polite">&#8230;</span>
+                                    </div>
+                                    <div class="vc-safety-status is-error" id="vcCampError" role="alert" data-i18n="vehicle_control.camp_unavailable" style="display:none;">Camp mode is unavailable. Reload this page to try again.</div>
+                                    <div class="vc-safety-row">
+                                        <div class="vc-safety-info">
+                                            <span class="vc-safety-name" id="vcCampEnabledName" data-i18n="vehicle_control.camp_enabled">Use camp mode</span>
+                                            <span class="vc-safety-desc" id="vcCampEnabledDesc" data-i18n="vehicle_control.camp_mode_desc">While V2L runs with the car off, switch off what you pick below. Turning this on also starts V2L if the adapter is plugged in. When V2L stops, the light settings go back. The inside lights and screen stay off until the car comes on, so they do not drain the 12 V battery.</span>
+                                        </div>
+                                        <label class="toggle-switch">
+                                            <input type="checkbox" role="switch" id="vcCampEnabled" data-camp-key="enabled" disabled aria-labelledby="vcCampEnabledName" aria-describedby="vcCampEnabledDesc">
+                                            <span class="toggle-slider"></span>
+                                        </label>
+                                    </div>
+                                    <div class="vc-rkdiag-row">
+                                        <span class="vc-safety-name" id="vcCampSourceLabel" data-i18n="vehicle_control.camp_source">Power from</span>
+                                        <select class="vc-rkdiag-select" id="vcCampSource" disabled aria-labelledby="vcCampSourceLabel">
+                                            <option value="v2l" data-i18n="vehicle_control.camp_source_v2l">V2L adapter, car off</option>
+                                            <option value="socket" data-i18n="vehicle_control.camp_source_socket">Tray socket, car on</option>
+                                            <option value="both" data-i18n="vehicle_control.camp_source_both">Tray socket and V2L, car on</option>
+                                        </select>
+                                    </div>
+                                    <div class="vc-safety-row">
+                                        <div class="vc-safety-info">
+                                            <span class="vc-safety-name" id="vcCampLightsOffName" data-i18n="vehicle_control.camp_lights_off">Switch off outside lights</span>
+                                            <span class="vc-safety-desc" id="vcCampLightsOffDesc" data-i18n="vehicle_control.camp_lights_off_desc">Headlights and daytime running lights.</span>
+                                        </div>
+                                        <label class="toggle-switch">
+                                            <input type="checkbox" role="switch" id="vcCampLightsOff" data-camp-key="lightsOff" disabled aria-labelledby="vcCampLightsOffName" aria-describedby="vcCampLightsOffDesc">
+                                            <span class="toggle-slider"></span>
+                                        </label>
+                                    </div>
+                                    <div class="vc-safety-row">
+                                        <div class="vc-safety-info">
+                                            <span class="vc-safety-name" id="vcCampInteriorOffName" data-i18n="vehicle_control.camp_interior_off">Switch off inside lights</span>
+                                            <span class="vc-safety-desc" id="vcCampInteriorOffDesc" data-i18n="vehicle_control.camp_interior_off_desc">Ambient lights and reading lights.</span>
+                                        </div>
+                                        <label class="toggle-switch">
+                                            <input type="checkbox" role="switch" id="vcCampInteriorOff" data-camp-key="interiorOff" disabled aria-labelledby="vcCampInteriorOffName" aria-describedby="vcCampInteriorOffDesc">
+                                            <span class="toggle-slider"></span>
+                                        </label>
+                                    </div>
+                                    <div class="vc-safety-row">
+                                        <div class="vc-safety-info">
+                                            <span class="vc-safety-name" id="vcCampWelcomeOffName" data-i18n="vehicle_control.camp_welcome_off">Switch off welcome lights</span>
+                                        </div>
+                                        <label class="toggle-switch">
+                                            <input type="checkbox" role="switch" id="vcCampWelcomeOff" data-camp-key="welcomeOff" disabled aria-labelledby="vcCampWelcomeOffName">
+                                            <span class="toggle-slider"></span>
+                                        </label>
+                                    </div>
+                                    <div class="vc-safety-row" id="vcCampScreenRow">
+                                        <div class="vc-safety-info">
+                                            <span class="vc-safety-name" id="vcCampScreenOffName" data-i18n="vehicle_control.camp_screen_off">Switch off the screen</span>
+                                        </div>
+                                        <label class="toggle-switch">
+                                            <input type="checkbox" role="switch" id="vcCampScreenOff" data-camp-key="screenOff" disabled aria-labelledby="vcCampScreenOffName">
+                                            <span class="toggle-slider"></span>
+                                        </label>
+                                    </div>
+                                    <div class="vc-safety-row" id="vcCampClimateRow" style="display:none;">
+                                        <div class="vc-safety-info">
+                                            <span class="vc-safety-name" id="vcCampClimateOffName" data-i18n="vehicle_control.camp_climate_off">Switch off the climate</span>
+                                            <span class="vc-safety-desc" id="vcCampClimateOffDesc" data-i18n="vehicle_control.camp_climate_off_desc">It stays off when camp mode ends.</span>
+                                        </div>
+                                        <label class="toggle-switch">
+                                            <input type="checkbox" role="switch" id="vcCampClimateOff" data-camp-key="climateOff" disabled aria-labelledby="vcCampClimateOffName" aria-describedby="vcCampClimateOffDesc">
+                                            <span class="toggle-slider"></span>
+                                        </label>
+                                    </div>
+                                    <div class="vc-safety-row" id="vcCampKeepOnRow">
+                                        <div class="vc-safety-info">
+                                            <span class="vc-safety-name" id="vcCampKeepOnName" data-i18n="vehicle_control.camp_keep_on">Keep V2L on past the 5 hour timer</span>
+                                            <span class="vc-safety-desc" id="vcCampKeepOnDesc" data-i18n="vehicle_control.camp_keep_on_desc">Just before the car's timer ends, stops V2L and starts it again, so power drops for a few seconds. Never after you stop V2L yourself, and never below the battery level set here.</span>
+                                        </div>
+                                        <label class="toggle-switch">
+                                            <input type="checkbox" role="switch" id="vcCampKeepOn" data-camp-key="keepV2lOn" disabled aria-labelledby="vcCampKeepOnName" aria-describedby="vcCampKeepOnDesc">
+                                            <span class="toggle-slider"></span>
+                                        </label>
+                                    </div>
+                                    <div class="vc-rkdiag-row">
+                                        <span class="vc-safety-name" id="vcCampMinSocLabel" data-i18n="vehicle_control.camp_min_soc">Lowest battery for keep on</span>
+                                        <span class="vc-readout" id="vcCampMinSocValue">25%</span>
+                                    </div>
+                                    <input type="range" id="vcCampMinSoc" class="vc-soc-slider" min="10" max="90" step="5" value="25" disabled aria-labelledby="vcCampMinSocLabel">
+                                    <div class="vc-safety-desc" id="vcCampNote" role="status" style="display:none;"></div>
                                 </section>
                             </div>
                         </div>
@@ -726,7 +819,17 @@
                                         <span class="toggle-slider"></span>
                                     </label>
                                 </div>
-                                <div class="vc-safety-fixed" data-i18n="automation.safety_always_on">Vehicle power on/off and IVI reboot always require the car to be parked. These guards cannot be turned off.</div>
+                                <div class="vc-safety-row">
+                                    <div class="vc-safety-info">
+                                        <span class="vc-safety-name" id="vcSafetyClusterAppWindowName" data-i18n="automation.safety_cluster_app_window">App window on the cluster</span>
+                                        <span class="vc-safety-desc" id="vcSafetyClusterAppWindowDesc" data-i18n="automation.safety_cluster_app_window_desc">Block automations from opening an app window on the driver cluster. The head-unit screen remains available.</span>
+                                    </div>
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" role="switch" data-vc-safety-key="clusterAppWindow" checked aria-labelledby="vcSafetyClusterAppWindowName" aria-describedby="vcSafetyClusterAppWindowDesc">
+                                        <span class="toggle-slider"></span>
+                                    </label>
+                                </div>
+                                <div class="vc-safety-fixed" data-i18n="automation.safety_always_on">Vehicle power on/off and head unit restart always require the car to be parked. These guards cannot be turned off.</div>
                             </div>
                             <!-- Face ID / fingerprint lock. Stays hidden until /api/stepup/status answers. -->
                             <div class="vc-stepup" id="vcStepUp" style="display:none;">
@@ -901,7 +1004,7 @@
                         <button class="vc-tab" data-panel="panelAdas" onclick="VC.togglePanel('panelAdas', this)" data-advanced="1">
                             <span class="tab-dot"></span>
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg>
-                            <span data-i18n="vehicle.tab_adas">ADAS</span>
+                            <span data-i18n="vehicle.tab_adas">Driver assistance</span>
                         </button>
                         <button class="vc-tab" data-panel="panelCharging" onclick="VC.togglePanel('panelCharging', this)">
                             <span class="tab-dot"></span>
@@ -956,12 +1059,12 @@
     <!-- auth.js MUST load before any other script that calls fetch(), so it can
          install its global fetch override that auto-attaches the JWT bearer
          token (works through tunnels where cookies are stripped). -->
-    <script src="../shared/auth.js?v=19"></script>
+    <script src="../shared/auth.js?v=20"></script>
     <script src="../shared/pwa-init.js?v=index1"></script>
     <!-- core.js polls /status every 5s and populates the sidebar status card
          (12V, ACC, SOC, range, SOH, fuel, network). Without it those values
          all stay unread since vehicle-control.js only manages the 3D scene. -->
-    <script src="../shared/core.js?v=33"></script>
+    <script src="../shared/core.js?v=34"></script>
     <script src="../shared/update-flow.js?v=8"></script>
     <!-- Mode-gated loader. In immersive mode this injects the heavy stack
          (SotaPlayer + three.js + Draco/GLTF/Orbit + gsap ≈ 820 KB of script,
@@ -983,7 +1086,7 @@
                 '../shared/vendor/gsap.min.js?v=12'
             ];
             var chain = window.VC_LITE ? [] : window.VC_VENDOR_CHAIN.slice();
-            chain.push('../shared/vehicle-control.js?v=vclite67');
+            chain.push('../shared/vehicle-control.js?v=vclite72');
             for (var i = 0; i < chain.length; i++) {
                 var s = document.createElement('script');
                 s.src = chain[i];

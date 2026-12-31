@@ -1,5 +1,6 @@
 package com.overdrive.app.ui.fragment
 
+import com.overdrive.app.diagnostics.WorkTrace
 import android.animation.ValueAnimator
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -812,10 +813,15 @@ class DashboardFragment : Fragment() {
         val generation = viewGeneration
         val executor = metricsExecutor ?: Executors.newSingleThreadExecutor()
             .also { metricsExecutor = it }
+        val flow = WorkTrace.submit()
         executor.execute {
-            val result = fetchVehicleStatus()
+            if (flow != null) WorkTrace.enter(flow)
+            val result = try { fetchVehicleStatus() } finally { if (flow != null) WorkTrace.leave(flow) }
             mainHandler.post {
-                if (!isAdded || view == null || generation != viewGeneration) return@post
+                if (!isAdded || view == null || generation != viewGeneration) {
+                    if (flow != null) WorkTrace.dashboard(flow, false, false, result is DashboardStatusResult.Available)
+                    return@post
+                }
                 val previousVehicleState = dashboardState.vehicle
                 val previousRangePreference = personalizedRangeFirst
                 if (result is DashboardStatusResult.Available) {
@@ -825,10 +831,10 @@ class DashboardFragment : Fragment() {
                 skeleton?.markLoaded(R.id.vehicleSocSkeleton)
                 skeleton?.markLoaded(R.id.vehicleRangeSkeleton)
                 // Most polls return the same values; skip the repaint and SOC gauge animation then.
-                if (dashboardState.vehicle != previousVehicleState
-                    || personalizedRangeFirst != previousRangePreference) {
-                    renderVehicleState()
-                }
+                val changed = dashboardState.vehicle != previousVehicleState ||
+                    personalizedRangeFirst != previousRangePreference
+                if (changed) renderVehicleState()
+                if (flow != null) WorkTrace.dashboard(flow, true, changed, result is DashboardStatusResult.Available)
                 if (dashboardResumed) {
                     mainHandler.postDelayed(statusRefreshRunnable, STATUS_REFRESH_MS)
                 }
@@ -1583,6 +1589,13 @@ class DashboardFragment : Fragment() {
             .setOrdering(TransitionSet.ORDERING_TOGETHER)
             .setDuration(expandDurationMs())
             .setInterpolator(EXPAND_INTERPOLATOR)
+        // The QR rows change visibility again when the code is encoded off-thread. A
+        // fade that ends after that would set them back to its end state (gone), so
+        // they are left out of the transition (an excluded view's children too) and only
+        // show or hide.
+        qrRow?.let { transition.excludeTarget(it, true) }
+        transition.excludeTarget(tvQrPlaceholder, true)
+        transition.excludeTarget(tvUrl, true)
         TransitionManager.beginDelayedTransition(column, transition)
     }
 
@@ -1955,7 +1968,23 @@ class DashboardFragment : Fragment() {
         var saveInFlight = false
         resetButton.isEnabled = false
 
-        capInput.doAfterTextChanged { capLayout.error = null }
+        // Only an owner edit makes the capacity typed; prefills go through prefillCapacity.
+        var capEdited = false
+        var capPrefilling = false
+        var prefilledKwh = 0.0
+        capInput.doAfterTextChanged {
+            capLayout.error = null
+            if (!capPrefilling) capEdited = true
+        }
+        fun prefillCapacity(kwh: Double) {
+            capPrefilling = true
+            // Locale.ROOT: the field accepts only ASCII digits and '.', so a localized
+            // prefill ("82,5", Arabic digits) could not be saved again.
+            capInput.setText(String.format(java.util.Locale.ROOT, "%.1f", kwh))
+            capPrefilling = false
+            capEdited = false
+            prefilledKwh = kwh
+        }
 
         // Placeholders from the start: the fetch below is off the main thread,
         // and filling empty rows on its return would resize the live dialog.
@@ -1970,7 +1999,9 @@ class DashboardFragment : Fragment() {
         // carries the manifest's canonical nominalKwh so picking a model
         // can auto-fill the capacity input. The list is refreshed from
         // the manifest below.
-        data class ModelEntry(val id: String, val title: String, val nominalKwh: Double)
+        // packChoice: the manifest lists several pack sizes, so the car picks its own.
+        data class ModelEntry(
+            val id: String, val title: String, val nominalKwh: Double, val packChoice: Boolean)
         val modelEntries = mutableListOf<ModelEntry>()
         var selectedModelId: String? = null
         var modelSelectionChanged = false
@@ -1984,11 +2015,7 @@ class DashboardFragment : Fragment() {
                 // edit it before saving — this is just a sensible starting
                 // value rather than leaving the field showing the previous
                 // model's number.
-                if (entry.nominalKwh > 0) {
-                    // Locale.ROOT: the field accepts only ASCII digits and '.', so a localized
-                    // prefill ("82,5", Arabic digits) could not be saved again.
-                    capInput.setText(String.format(java.util.Locale.ROOT, "%.1f", entry.nominalKwh))
-                }
+                if (entry.nominalKwh > 0) prefillCapacity(entry.nominalKwh)
             }
         }
 
@@ -2073,7 +2100,12 @@ class DashboardFragment : Fragment() {
                             // doesn't carry a value for it; the dropdown
                             // listener treats 0 as "don't touch the input".
                             val kwh = m.optDouble("nominalKwh", 0.0)
-                            if (id.isNotEmpty()) modelIds.add(ModelEntry(id, title, kwh))
+                            val packs = m.optJSONArray("packKwh")
+                            val packChoice = packs != null && (0 until packs.length()).any {
+                                val size = packs.optDouble(it, Double.NaN)
+                                size.isFinite() && size > 0 && size != kwh
+                            }
+                            if (id.isNotEmpty()) modelIds.add(ModelEntry(id, title, kwh, packChoice))
                         }
                     }
                 }
@@ -2094,7 +2126,7 @@ class DashboardFragment : Fragment() {
                 if (!isAdded || view == null) return@post
 
                 // Capacity input — current user value if any.
-                if (initialKwh > 0) capInput.setText(String.format(java.util.Locale.ROOT, "%.1f", initialKwh))
+                if (initialKwh > 0) prefillCapacity(initialKwh)
 
                 // Model dropdown — populate using a Material adapter so the
                 // popup uses M3 list-item styling. setText(filter=false) sets
@@ -2222,15 +2254,27 @@ class DashboardFragment : Fragment() {
                 } else {
                     raw
                 }
-                val kwh = normalized.toDoubleOrNull()
+                // An untouched prefill saves the exact figure it shows rounded (82.56 as "82.6").
+                val kwh = if (!capEdited && prefilledKwh > 0 &&
+                    raw == String.format(java.util.Locale.ROOT, "%.1f", prefilledKwh)) prefilledKwh
+                    else normalized.toDoubleOrNull()
                 if (kwh == null || !kwh.isFinite() || kwh < 5.0 || kwh > 120.0) {
                     capLayout.error = getString(R.string.vehicle_dialog_invalid_capacity)
+                    return@setOnClickListener
+                }
+                // The untouched default of a model with several pack sizes is not a typed
+                // capacity: the car picks its size, as for a plain model pick.
+                val entry = modelEntries.firstOrNull { it.id == selectedModelId }
+                val keepDefault = !capEdited && entry != null && entry.packChoice &&
+                    raw == String.format(java.util.Locale.ROOT, "%.1f", entry.nominalKwh)
+                if (keepDefault && !modelSelectionChanged) {
+                    dialog.dismiss()
                     return@setOnClickListener
                 }
                 completionDeferred = true
                 setSaving(true)
                 postNominalAndModel(
-                    kwh,
+                    kwh.takeUnless { keepDefault },
                     selectedModelId.takeIf { modelSelectionChanged },
                 ) { error ->
                     if (error == null) {
@@ -2299,8 +2343,9 @@ class DashboardFragment : Fragment() {
         }
     }
 
+    /** [kwh] null with a model saves the pick without a typed kWh, so the car picks the size. */
     private fun postNominalAndModel(
-        kwh: Double,
+        kwh: Double?,
         modelId: String?,
         onComplete: ((String?) -> Unit)? = null,
     ) {
@@ -2313,17 +2358,19 @@ class DashboardFragment : Fragment() {
                     "/api/models/selected",
                     org.json.JSONObject()
                         .put("modelId", modelId)
-                        .put("nominalKwh", kwh),
+                        .put("nominalKwh", kwh ?: org.json.JSONObject.NULL),
                     "ok",
                     networkError,
                 )
-            } else {
+            } else if (kwh != null) {
                 postJsonResult(
                     "/api/performance/soh/nominal",
                     org.json.JSONObject().put("nominalKwh", kwh),
                     "success",
                     networkError,
                 )
+            } else {
+                null
             }
 
             mainHandler.post {
@@ -2374,6 +2421,8 @@ class DashboardFragment : Fragment() {
             "atto3", "atto-3" -> "BYD Atto 3"
             "atto3evo", "atto3-evo", "atto-3-evo" -> "BYD Atto 3 Evo"
             "atto2", "atto-2" -> "BYD Atto 2"
+            "atto2-dmi-7-8" -> "BYD ATTO 2 DM-i Active"
+            "atto2-dmi-18" -> "BYD ATTO 2 DM-i Boost"
             "atto1", "atto-1" -> "BYD Atto 1"
             "han" -> "BYD Han"
             "tang" -> "BYD Tang"
@@ -2386,6 +2435,8 @@ class DashboardFragment : Fragment() {
             "shark" -> "BYD Shark"
             "sealu", "seal-u" -> "BYD Seal U"
             "seal6ev", "seal6-ev", "seal-6-ev" -> "BYD Seal 6 EV / Qin L EV"
+            "qinldmi", "qin-l-dmi" -> "BYD Qin L DM-i"
+            "songplusev", "song-plus-ev" -> "BYD Song Plus EV"
             "destroyer", "destroyer05", "king", "kinggs", "king-gs" ->
                 "BYD King GS / Destroyer 05"
             else -> modelId.replaceFirstChar { it.uppercase() }

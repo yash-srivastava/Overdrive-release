@@ -1,0 +1,31 @@
+  Window #3 Window{5c1e2a7 u0 NavigationBar0}:
+    mDisplayId=0 stackId=0 mSession=Session{aa7b0c5 1463:u0a10055} mClient=android.os.BinderProxy@3f0c9e1
+    mOwnerUid=10055 mShowToOwnerOnly=false package=com.android.systemui appop=NONE
+    mAttrs={(0,0)(fillx90) gr=BOTTOM CENTER_VERTICAL sim={adjust=pan} ty=NAVIGATION_BAR fmt=TRANSLUCENT
+      fl=NOT_FOCUSABLE NOT_TOUCH_MODAL TOUCHABLE_WHEN_WAKING WATCH_OUTSIDE_TOUCH SPLIT_TOUCH HARDWARE_ACCELERATED SLIPPERY
+      pfl=COLOR_SPACE_AGNOSTIC}
+    Requested w=1920 h=90 mLayoutSeq=1730
+    mBaseLayer=231000 mSubLayer=0    mToken=WindowToken{9a1c0d2 android.os.BinderProxy@4d1e2f3}
+    mViewVisibility=0x0 mHaveFrame=true mObscured=false
+    mSeq=0 mSystemUiVisibility=0x0
+    mPolicyVisibility=false mLegacyPolicyVisibilityAfterAnim=false mAppOpVisibility=true parentHidden=false mPermanentlyHidden=false mHiddenWhileSuspended=false mForceHideNonSystemOverlayWindow=false
+    mGivenContentInsets=[0,0][0,0] mGivenVisibleInsets=[0,0][0,0]
+    mHasSurface=true isReadyForDisplay()=true mWindowRemovalAllowed=false
+    Frames: containing=[0,886][1920,976] parent=[0,886][1920,976]
+        display=[0,886][1920,976] overscan=[0,886][1920,976]
+        content=[0,886][1920,976] visible=[0,886][1920,976]
+        decor=[0,0][0,0]
+        outset=[0,886][1920,976]
+    mFrame=[0,886][1920,976] last=[0,886][1920,976]
+     cutout=DisplayCutout{insets=Rect(0, 0 - 0, 0) boundingRect={Bounds=[Rect(0, 0 - 0, 0), Rect(0, 0 - 0, 0), Rect(0, 0 - 0, 0), Rect(0, 0 - 0, 0)]}} last=DisplayCutout{insets=Rect(0, 0 - 0, 0) boundingRect={Bounds=[Rect(0, 0 - 0, 0), Rect(0, 0 - 0, 0), Rect(0, 0 - 0, 0), Rect(0, 0 - 0, 0)]}}
+    Cur insets: overscan=[0,0][0,0] content=[0,0][0,0] visible=[0,0][0,0] stable=[0,0][0,0] outsets=[0,0][0,0]    Lst insets: overscan=[0,0][0,0] content=[0,0][0,0] visible=[0,0][0,0] stable=[0,0][0,0] outset=[0,0][0,0]
+     surface=[0,0][0,0]
+    WindowStateAnimator{2b9e7f0 NavigationBar0}:
+       mAnimationIsEntrance=true      mSurface=Surface(name=NavigationBar0)/@0x9c1d2e3
+      Surface: shown=false layer=0 alpha=1.0 rect=(0.0,0.0) 1920 x 90 transform=(1.0, 0.0, 1.0, 0.0)
+      mDrawState=HAS_DRAWN       mLastHidden=false
+      mSystemDecorRect=[0,0][1920,90] mLastClipRect=[0,0][1920,90]
+    mForceSeamlesslyRotate=false seamlesslyRotate: pending=null finishedFrameNumber=0
+    isOnScreen=false
+    isVisible=false
+    mEmbeddedDisplayContents={}

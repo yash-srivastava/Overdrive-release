@@ -45,6 +45,9 @@ public class HotspotApiHandler {
         if (path.equals("/api/hotspot/disable") && method.equals("POST")) {
             return handleToggle(false, out);
         }
+        if (path.equals("/api/hotspot/stop-as-shell") && method.equals("POST")) {
+            return handleStopAsShell(out);
+        }
         if (path.equals("/api/hotspot/settings") && method.equals("POST")) {
             return handleSettings(body, out);
         }
@@ -91,27 +94,52 @@ public class HotspotApiHandler {
         }
     }
 
-    /** Read the framework's saved SoftAP config as the shell-UID fallback. */
+    /** Logged once per daemon run when Android's hotspot settings could not be read (#2524). */
+    private static final java.util.concurrent.atomic.AtomicBoolean frameworkReadLogged =
+            new java.util.concurrent.atomic.AtomicBoolean();
+
+    /**
+     * Read the framework's saved SoftAP config as the shell-UID fallback: the Wi-Fi service's
+     * getSoftApConfiguration first (Android 11+, no Context needed), then getWifiApConfiguration.
+     */
     private static String[] readFrameworkCredentials() {
+        com.overdrive.app.network.SoftApCredentials.Result softAp =
+                com.overdrive.app.network.SoftApCredentials.read();
+        if (!softAp.ssid.isEmpty() || !softAp.passphrase.isEmpty()) {
+            return new String[] {softAp.ssid, softAp.passphrase};
+        }
         String[] out = {"", ""};
+        String legacyFailure = null;
         try {
             android.content.Context context =
                     com.overdrive.app.daemon.CameraDaemon.getAppContext();
             android.net.wifi.WifiManager manager = context == null ? null
                     : (android.net.wifi.WifiManager) context.getSystemService(
                             android.content.Context.WIFI_SERVICE);
-            if (manager == null) return out;
-
-            java.lang.reflect.Method getter =
-                    manager.getClass().getMethod("getWifiApConfiguration");
-            android.net.wifi.WifiConfiguration config =
-                    (android.net.wifi.WifiConfiguration) getter.invoke(manager);
-            if (config == null) return out;
-
-            out[0] = cleanCredential(config.SSID);
-            out[1] = cleanCredential(config.preSharedKey);
-        } catch (Throwable ignored) {
+            if (manager == null) {
+                legacyFailure = context == null ? "no app context" : "no WifiManager";
+            } else {
+                java.lang.reflect.Method getter =
+                        manager.getClass().getMethod("getWifiApConfiguration");
+                android.net.wifi.WifiConfiguration config =
+                        (android.net.wifi.WifiConfiguration) getter.invoke(manager);
+                if (config == null) {
+                    legacyFailure = "no hotspot configuration";
+                } else {
+                    out[0] = cleanCredential(config.SSID);
+                    out[1] = cleanCredential(config.preSharedKey);
+                }
+            }
+        } catch (Throwable t) {
             // Some OEM builds deny even the shell UID; properties remain authoritative.
+            Throwable cause = t instanceof java.lang.reflect.InvocationTargetException && t.getCause() != null
+                    ? t.getCause() : t;
+            legacyFailure = cause.getClass().getSimpleName() + ": " + cause.getMessage();
+        }
+        if (out[0].isEmpty() && out[1].isEmpty() && frameworkReadLogged.compareAndSet(false, true)) {
+            logger.warn("Hotspot name/password not readable: softAp="
+                    + (softAp.failure != null ? softAp.failure : "empty")
+                    + ", legacy=" + (legacyFailure != null ? legacyFailure : "empty"));
         }
         return out;
     }
@@ -199,6 +227,33 @@ public class HotspotApiHandler {
             logger.error("status failed", t);
             resp.put("success", false);
             resp.put("error", String.valueOf(t.getMessage()));
+        }
+        HttpResponse.sendJson(out, resp.toString());
+        return true;
+    }
+
+    /**
+     * Stops the hotspot as the shell user (#2524). The app process asks for this when its own stop left the
+     * access point up, because Android doesn't tell it why; the result code goes into the log. Behind the same
+     * sign-in as {@code /disable}, and it can do nothing that route can't.
+     */
+    private static boolean handleStopAsShell(OutputStream out) throws Exception {
+        JSONObject resp = new JSONObject();
+        try {
+            int result = com.overdrive.app.network.ShellTethering.stopWifi(3_000L);
+            boolean stopped = result == com.overdrive.app.network.ShellTethering.STOPPED;
+            logger.info("Hotspot stop as the shell user: result=" + result
+                    + (stopped ? "" : result == com.overdrive.app.network.ShellTethering.NO_ANSWER
+                            ? " (no answer)" : " (refused)"));
+            resp.put("success", stopped);
+            resp.put("result", result);
+        } catch (Throwable t) {
+            Throwable cause = t instanceof java.lang.reflect.InvocationTargetException && t.getCause() != null
+                    ? t.getCause() : t;
+            logger.warn("Hotspot stop as the shell user failed: " + cause.getClass().getSimpleName()
+                    + ": " + cause.getMessage());
+            resp.put("success", false);
+            resp.put("error", cause.getClass().getSimpleName());
         }
         HttpResponse.sendJson(out, resp.toString());
         return true;

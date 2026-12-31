@@ -24,13 +24,15 @@ import com.google.android.material.snackbar.Snackbar
 import com.overdrive.app.R
 import com.overdrive.app.navmap.ui.HudMetrics
 import com.overdrive.app.navmap.ui.MapSizeClass
+import com.overdrive.app.overlay.glass.GlassTheme
 import java.lang.ref.WeakReference
 
 /**
  * The map controls' Glass kit: the HUD's glass ([MapGlassDrawable]), colour roles ([MapGlassColors]) and corner
  * radii (the HUD's, per [MapSizeClass]) for the search field, result and stop rows, route cards, map buttons,
- * chips, snackbars and dialogs. It follows the map's own day/night: the activity calls [setNight] on every style
- * load, and every view styled through here is restyled then. One instance per map activity; main thread only.
+ * chips, snackbars and dialogs. It follows the map's own day/night and, on the head unit, the launcher's look and
+ * accent: the activity calls [setTheme] on every style load and every change of the launcher's theme, and every view
+ * styled through here is restyled then. One instance per map activity; main thread only.
  *
  * Styles: [surface] (a card, sheet or dropdown), [capsule] (a column of keys on one pill), [button] (a key on a
  * capsule or standalone), [field] (the search pill), [row] (a list row, optionally selected), plus [text],
@@ -48,12 +50,14 @@ class MapGlassChrome(private val context: Context) {
     private val listeners = ArrayList<(MapGlassColors) -> Unit>()
     private var styledOnce = false
 
-    var night = true
+    /** The glass the map draws in now (its day/night; on the head unit the launcher's look and accent). */
+    var theme: GlassTheme = GlassTheme.NIGHT
         private set
+    val night: Boolean get() = theme.night
     var sizeClass = MapSizeClass.EXPANDED
         private set
     /** The current colour roles. */
-    val colors: MapGlassColors get() = MapGlassColors.of(night)
+    val colors: MapGlassColors get() = MapGlassColors.of(theme)
 
     /** Card, sheet and dropdown corners: the HUD card's radius for the size class. */
     val panelRadiusDp: Float get() = HudMetrics.of(sizeClass).cardR
@@ -62,10 +66,10 @@ class MapGlassChrome(private val context: Context) {
     /** Chips and small pills. */
     val chipRadiusDp: Float get() = HudMetrics.of(sizeClass).keySize / 3f
 
-    /** The map's day/night changed (or first set): every styled view and listener follows. */
-    fun setNight(night: Boolean) {
-        if (this.night == night && styledOnce) return
-        this.night = night
+    /** The map's theme changed (its day/night, the launcher's look or accent; or first set): every styled view and listener follows. */
+    fun setTheme(theme: GlassTheme) {
+        if (this.theme === theme && styledOnce) return
+        this.theme = theme
         restyle()
     }
 
@@ -90,7 +94,7 @@ class MapGlassChrome(private val context: Context) {
     @Suppress("UNCHECKED_CAST")
     private fun applier(v: View) = v.getTag(R.id.map_glass_applier) as? (MapGlassColors) -> Unit
 
-    /** Runs [apply] now and on every day/night or size-class change (one per view; a later call replaces it). */
+    /** Runs [apply] now and on every theme or size-class change (one per view; a later call replaces it). */
     fun style(view: View, apply: (MapGlassColors) -> Unit) {
         if (applier(view) == null) styled.add(WeakReference(view))
         view.setTag(R.id.map_glass_applier, apply)
@@ -123,8 +127,8 @@ class MapGlassChrome(private val context: Context) {
         val top = radiusDp ?: panelRadiusDp
         val bottom = radiusBottomDp ?: top
         val d = (view.background as? MapGlassDrawable)?.takeIf { it.kind == kind }
-            ?: MapGlassDrawable(c.night, kind, top, bottom, density).also { view.background = it }
-        d.night = c.night; d.radiusTopDp = top; d.radiusBottomDp = bottom
+            ?: MapGlassDrawable(c.theme, kind, top, bottom, density).also { view.background = it }
+        d.theme = c.theme; d.radiusTopDp = top; d.radiusBottomDp = bottom
         shadow(view, c, elevationDp)
     }
 
@@ -171,9 +175,9 @@ class MapGlassChrome(private val context: Context) {
         } else {
             if (standalone) {
                 val d = (view.background as? MapGlassDrawable)
-                    ?: MapGlassDrawable(c.night, MapGlassDrawable.Kind.KEY, MapGlassDrawable.PILL, density = density)
+                    ?: MapGlassDrawable(c.theme, MapGlassDrawable.Kind.KEY, MapGlassDrawable.PILL, density = density)
                         .also { view.background = it }
-                d.night = c.night
+                d.theme = c.theme
                 shadow(view, c, ELEVATION_DP)
                 if (view.getTag(R.id.map_glass_press) == null) press(view)
             } else {
@@ -301,7 +305,7 @@ class MapGlassChrome(private val context: Context) {
 
     /** A [MapGlassDrawable] for custom use (e.g. a row's own glass). */
     fun drawable(kind: MapGlassDrawable.Kind, radiusDp: Float, radiusBottomDp: Float = radiusDp): Drawable =
-        MapGlassDrawable(night, kind, radiusDp, radiusBottomDp, density)
+        MapGlassDrawable(theme, kind, radiusDp, radiusBottomDp, density)
 
     companion object {
         /** The HUD panels' near shadow, as a view elevation. */

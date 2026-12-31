@@ -2,7 +2,6 @@ package com.overdrive.app.voice;
 
 import android.content.Context;
 import android.content.res.AssetFileDescriptor;
-import android.media.AudioAttributes;
 import android.media.MediaPlayer;
 import android.util.Log;
 
@@ -64,21 +63,13 @@ final class VoicePrompts {
     }
 
     /** Plays a clip and returns its duration in ms, or -1 when it is missing or cannot play. */
-    @SuppressWarnings("deprecation")
     int play(String key, String locale, String channel) {
         stop();
         String lang = langOf(locale);
         if (lang == null) return -1;
         MediaPlayer mp = new MediaPlayer();
         try (AssetFileDescriptor fd = app.getAssets().openFd(DIR + lang + "/" + key + ".m4a")) {
-            int stream = Earcons.streamFor(channel);
-            // Attributes then the direct stream type: OEM nav/voice streams need both.
-            mp.setAudioAttributes(new AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .setLegacyStreamType(stream)
-                    .build());
-            mp.setAudioStreamType(stream);
+            ChannelAudio.route(mp, channel);
             mp.setDataSource(fd.getFileDescriptor(), fd.getStartOffset(), fd.getLength());
             mp.prepare();
             int duration = mp.getDuration();

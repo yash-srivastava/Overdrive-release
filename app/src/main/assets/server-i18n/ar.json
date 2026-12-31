@@ -297,7 +297,7 @@
     "deterrent_cloud": "السحابة",
     "recording_caption": "📹 التسجيل ({0}) - {1}ثانية",
     "recording_caption_no_label": "📹 التسجيل - {0}ثانية",
-    "proximity_alert": "بدأ التسجيل 🚨 تنبيه الاقتراب\nالوقت: {0}\nالمشغل: {1} ({2})\n",
+    "proximity_alert": "🚨 *تنبيه اقتراب*\nالوقت: {0}\nالسبب: {1} ({2})\nبدأ التسجيل…",
     "recording_label": {
       "person": "شخص",
       "bike": "دراجة",
@@ -328,11 +328,11 @@
       "permission_denied": "الجهاز رفض الإذن لهذه العملية.",
       "storage_full": "الجهاز ليس لديه مساحة تخزين مجانية كافية.",
       "http_status": "أعادت الخدمة HTTP {0}.",
-      "network": "ولم يتسن إنشاء وصلة شبكية.",
+      "network": "تعذّر إنشاء اتصال بالشبكة.",
       "download_failed": "فشل التنزيل.",
       "verification_failed": "فشل التحقق من الحزمة.",
       "install_failed": "فشل التثبيت.",
-      "unknown_daemon": "أما الرديمون المطلوب فهو غير معروف.",
+      "unknown_daemon": "الخدمة المطلوبة غير معروفة.",
       "generic": "راجع سجلات الجهاز للحصول على التفاصيل."
     },
     "router": {
@@ -344,37 +344,37 @@
       "sentry": "الحراسة",
       "surveillance": "المراقبة",
       "cloudflare_tunnel": "نفق Cloudflare",
-      "zrok_tunnel": "نفق زروك",
-      "tailscale_tunnel": "نفق مخصص",
+      "zrok_tunnel": "نفق Zrok",
+      "tailscale_tunnel": "نفق Tailscale",
       "wireguard_tunnel": "نفق WireGuard",
-      "sing_box": "صندوق واحد",
+      "sing_box": "Sing-Box",
       "telegram": "Telegram"
     },
     "buttons": {
-      "stop_named": "⛔ توقف {0}",
+      "stop_named": "⛔ إيقاف {0}",
       "start_named": "✅ بدء {0}",
       "refresh": "🔄 تحديث",
       "status": "📊 الحالة",
       "events": "📹 الأحداث",
       "start_surveillance": "✅ ابدأ المراقبة",
-      "stop_surveillance": "⛔ Stop Surveillance",
-      "daemons": "🤖 Daemons",
+      "stop_surveillance": "⛔ أوقف المراقبة",
+      "daemons": "🤖 الخدمات",
       "tunnel_url": "🌐 رابط النفق",
       "check_update": "⬆️ التحقق من التحديث",
       "backup": "💾 نسخة احتياطية",
-      "stop": "⛔ توقف",
+      "stop": "⛔ إيقاف",
       "start": "✅ ابدأ",
       "tunnel_switch": "🔁 التبديل إلى {0}",
       "tunnel_run_both": "➕ تشغيل الاثنين"
     },
     "daemons": {
-      "title": "🤖 *Daemons*\n\n"
+      "title": "🤖 *الخدمات في الخلفية*\n\n"
     },
     "url": {
-      "none_running": "⚠️ لا يوجد نفق يعمل\n\nابدأ واحد مع:\n`/daemon cloudflared start`\n`/daemon zrok start`\n`/daemon tailscalt`",
+      "none_running": "⚠️ لا يوجد نفق يعمل\n\nابدأ واحداً باستخدام:\n`/daemon cloudflared start`\n`/daemon zrok start`\n`/daemon tailscale start`",
       "title": "🌐 *عناوين النفق*\n\n",
       "resolved_line": "• *{0}:* {1}\n",
-      "pending_line": "• *{0}:* _starting, URL غير متوفر حتى الآن_\n",
+      "pending_line": "• *{0}:* _قيد البدء، الرابط غير متوفر بعد_\n",
       "retry_pending": "\n_حاول مرة أخرى في بضع ثوان لعناوين URL المعلقة._",
       "error": "⚠️ خطأ: {0}",
       "last_known": "\n_آخر معروف:_ {0}\n"
@@ -385,51 +385,51 @@
       "stopped": "⛔ توقفت المراقبة",
       "stop_failed": "⚠️ فشل في إيقاف المراقبة",
       "status_title": "📊 *الحالة*\n\n",
-      "status_active": "*المراقبة:* ✅ نشط\n",
-      "status_inactive": "* المراقبة:* ⛔ غير نشط\n",
-      "temperature": "*تمبي:* {0}\n\n",
-      "daemons_heading": "*Daemons:*\n",
+      "status_active": "*المراقبة:* ✅ نشطة\n",
+      "status_inactive": "*المراقبة:* ⛔ غير نشطة\n",
+      "temperature": "*الحرارة:* {0}\n\n",
+      "daemons_heading": "*الخدمات في الخلفية:*\n",
       "daemon_running": "✅ {0}\n",
-      "no_daemons_running": "_لا يوجد ديمونات قيد التشغيل_\n",
+      "no_daemons_running": "_لا توجد خدمات تعمل في الخلفية_\n",
       "not_available": "لا",
       "start_deferred": "✅ تم تفعيل المراقبة — ستبدأ عند إطفاء السيارة"
     },
     "daemon": {
       "usage": "الاستخدام: /daemon <name> start|stop|status\n\nالمتاح: {0}",
-      "unknown": "❌ deemon: {0}\n\nمتاح: {1}",
-      "already_running": "(ط) {0} قيد التشغيل بالفعل.",
+      "unknown": "❌ خدمة غير معروفة: {0}\n\nالمتاح: {1}",
+      "already_running": "ℹ️ {0} قيد التشغيل بالفعل.",
       "must_start_from_app": "⚠️ {0} يجب أن يبدأ من واجهة التطبيق.",
       "started": "✅ بدأ {0}.",
       "start_failed": "⚠️ فشل في بدء {0}.",
-      "not_running": "(ط) لا يعمل {0}.",
+      "not_running": "ℹ️ {0} لا يعمل.",
       "stopped": "⛔ توقف {0}.",
       "stop_failed": "⚠️ فشل في إيقاف {0}.",
-      "status_running": "{0}: ✅ تشغيل",
-      "status_stopped": "{0}: ⛔ توقف",
+      "status_running": "{0}: ✅ يعمل",
+      "status_stopped": "{0}: ⛔ متوقف",
       "action_usage": "الاستخدام: /daemon {0} start|stop|status",
-      "tunnel_url": "🌐 *URL*\n{0}",
+      "tunnel_url": "🌐 *رابط النفق*\n{0}",
       "tunnel_conflict": "⚠️ {0} قيد التشغيل بالفعل.\n\nهل تريد التبديل إلى {1} (سيؤدي ذلك إلى إيقاف {0})، أم تشغيل النفقين معًا؟",
       "cannot_control_telegram": "⚠️ لا يمكن التحكم بخدمة Telegram من خلال Telegram."
     },
     "events": {
       "invalid_hours": "⚠️ قيمة ساعة غير صالحة. الاستخدام: `/events [hours] [page]`\nمثال: `/events 12 2`",
       "download_usage": "⚠️ الاستخدام: `/download <filename>`\nمثال: `/download event_20260113_143022.mp4`",
-      "directory_missing": "📁 دليل الأحداث غير موجود",
+      "directory_missing": "📁 مجلد الأحداث غير موجود",
       "none_found": "📭 لا توجد تسجيلات أحداث",
-      "none_recent": "📭 لا توجد أحداث في آخر ساعة {0}",
-      "header": "📹 *أحداث* ({0}ساعة)",
-      "header_paged": "📹 *الأحداث* ({0}h) {1}/{2}",
+      "none_recent": "📭 لا توجد أحداث في آخر {0} ساعة",
+      "header": "📹 *الأحداث* ({0} ساعة)",
+      "header_paged": "📹 *الأحداث* ({0} ساعة) {1}/{2}",
       "download_button": "{0} {1} ({2})",
       "previous_button": "◀️ السابق",
       "next_button": "التالي ▶️",
       "legend": "⏺️ تسجيل ⚠️ > 50 ميغابايت 📥 جاهز",
-      "invalid_filename": "⚠️ اسم الملف غير صالح. يجب أن يتطابق مع `event_*.mp4`.",
-      "file_not_found": "لم يتم العثور على ملف ❌ `{0}`",
+      "invalid_filename": "⚠️ اسم الملف غير صالح. يجب أن يبدأ بـ `event_` وينتهي بـ `.mp4`.",
+      "file_not_found": "❌ لم يتم العثور على الملف: `{0}`",
       "recording_in_progress": "⏳ *التسجيل قيد التنفيذ*\n\nالملف: `{0}`\nالحجم الحالي: {1}\n\nانتظر 10-15 ثانية ثم حاول مرة أخرى.",
       "file_too_large": "❌ *الملف كبير جدا*\n\nالملف: `{0}`\nالحجم: {1}\nالحد: 50 ميغابايت",
-      "uploading": "📤 تحميل `{0}` ({1})…",
+      "uploading": "📤 جارٍ رفع `{0}` ({1})…",
       "video_caption": "📹 {0}",
-      "upload_failed": "فشل تحميل الفيديو :cross_mark. حاول مرة أخرى لاحقاً.",
+      "upload_failed": "❌ فشل رفع الفيديو. حاول مرة أخرى لاحقاً.",
       "size_bytes": "{0} B",
       "size_kb": "{0} كيلوبايت",
       "size_mb": "{0} ميغابايت"
@@ -437,28 +437,28 @@
     "update": {
       "checking": "🔍 التحقق من وجود تحديثات…",
       "check_failed": "⚠️ فشل التحقق من التحديث: {0}",
-      "switch_alpha_all_button": "📚 التبديل إلى ألفا (جميع الإصدارات)",
-      "up_to_date": "✅ *حتى الآن*\n_OverDrive {0} · شجاعة_",
-      "available": "⬆️ *تحديث متوفر* _(شجاعة)_\n\n*العمل:* {0}\n*Latest:* {1}\n\nيستغرق التثبيت حوالي دقيقتين. سيقوم البوت بإعادة تشغيل وإرسال عنوان URL جديد للنفق عند انتهائه._",
-      "available_with_notes": "⬆️ *تحديث متوفر* _(شجاعة)_\n\n*العمل:* {0}\n*Latest:* {1}\n\n*ملاحظات الإصدار:*\n{2}\n\nيستغرق التثبيت حوالي دقيقتين. سيقوم البوت بإعادة تشغيل وإرسال عنوان URL جديد للنفق عند انتهائه._",
+      "switch_alpha_all_button": "📚 التبديل إلى Alpha (جميع الإصدارات)",
+      "up_to_date": "✅ *محدّث*\n_OverDrive {0} · Braveheart_",
+      "available": "⬆️ *يتوفر تحديث* _(Braveheart)_\n\n*الحالي:* {0}\n*الأحدث:* {1}\n\n_يستغرق التثبيت نحو دقيقتين. سيُعاد تشغيل البوت ثم يرسل رابط نفق جديداً عند الانتهاء._",
+      "available_with_notes": "⬆️ *يتوفر تحديث* _(Braveheart)_\n\n*الحالي:* {0}\n*الأحدث:* {1}\n\n*ملاحظات الإصدار:*\n{2}\n\n_يستغرق التثبيت نحو دقيقتين. سيُعاد تشغيل البوت ثم يرسل رابط نفق جديداً عند الانتهاء._",
       "install_now_button": "🔄 تثبيت الآن",
-      "switch_alpha_button": "📚 التبديل إلى ألفا",
-      "list_service_unreachable": "⚠️ تعذر قائمة الإصدارات لأنه يتعذر الوصول إلى خدمة التحديث.",
-      "list_failed": "⚠️ لا يمكن قائمة الإصدار: {0}",
-      "no_versions": "(ط) لم يتم نشر أي إصدارات حتى الآن.",
+      "switch_alpha_button": "📚 التبديل إلى Alpha",
+      "list_service_unreachable": "⚠️ تعذّر عرض الإصدارات لأن خدمة التحديث غير متاحة.",
+      "list_failed": "⚠️ تعذّر عرض الإصدارات: {0}",
+      "no_versions": "ℹ️ لم تُنشر أي إصدارات بعد.",
       "version_button": "{0}",
       "version_installed_button": "✅ {0} (مثبت)",
       "version_older_button": "⬇️ {0}",
-      "switch_braveheart_button": "🚀 التبديل إلى شجاعة القلب (الأحدث فقط)",
-      "alpha_list": "📚 *ألفا — اختر اصدار*\n_Installed: {0}_\n\n_Downgrades مسموح._",
-      "alpha_list_truncated": "📚 *ألفا — اختر اصدار*\n_Installed: {0}_\n\n_عرض أحدث {1} من {2}. الإصدارات القديمة لا تزال متاحة على إصدارات GitHub ._\n_Downgrades مسموح بها._",
-      "channel_usage": "الاستخدام: `/تحديث قناة ألفا` أو `/تحديث قناة شجاعة`",
+      "switch_braveheart_button": "🚀 التبديل إلى Braveheart (الأحدث فقط)",
+      "alpha_list": "📚 *Alpha — اختر إصداراً*\n_المثبّت: {0}_\n\n_يمكن الرجوع إلى إصدار أقدم._",
+      "alpha_list_truncated": "📚 *Alpha — اختر إصداراً*\n_المثبّت: {0}_\n\n_يُعرض أحدث {1} من أصل {2}. تبقى الإصدارات الأقدم متاحة على GitHub Releases._\n_يمكن الرجوع إلى إصدار أقدم._",
+      "channel_usage": "الاستخدام: `/update channel alpha` أو `/update channel braveheart`",
       "channel_service_unreachable": "⚠️ تعذر تبديل قناة التحديث لأن خدمة التحديث لا يمكن الوصول إليها.",
       "channel_switch_failed": "⚠️ تعذر تبديل قناة التحديث: {0}",
-      "channel_set_braveheart": "✅ تحديث القناة التي تم تعيينها إلى *Braveheart (الأحدث فقط)*.\nأرسل /تحديث للمتابعة.",
-      "channel_set_alpha": "✅ تحديث القناة التي تم تعيينها إلى *Alpha (جميع الإصدار)*.\nأرسل /تحديث للمتابعة.",
-      "installing": "⏳ *تثبيت التحديث…*\n\nسيتم إيقاف الديمونات ، وسيتم تثبيت APK ، وسيتم إعادة تشغيل الجهاز. سيكون هذا البوت صامتا لنحو دقيقتين. ستصل رسالة رابط نفق جديدة عند عودتها على الإنترنت.",
-      "install_service_unreachable": "⚠️ تعذر بدء التثبيت لأنه لا يمكن الوصول إلى الكاميرا ديميون.",
+      "channel_set_braveheart": "✅ تم ضبط قناة التحديث على *Braveheart (الأحدث فقط)*.\nأرسل /update للمتابعة.",
+      "channel_set_alpha": "✅ تم ضبط قناة التحديث على *Alpha (جميع الإصدارات)*.\nأرسل /update للمتابعة.",
+      "installing": "⏳ *جارٍ تثبيت التحديث…*\n\nستتوقف خدمات OverDrive في الخلفية، ثم يُثبَّت التحديث ويُعاد تشغيل OverDrive. لن يرد هذا البوت لنحو دقيقتين. ستصلك رسالة برابط نفق جديد عند عودته.",
+      "install_service_unreachable": "⚠️ تعذّر بدء التثبيت لأن خدمة الكاميرا غير متاحة.",
       "install_rejected": "⚠️ تم رفض التثبيت: {0}",
       "install_failed": "⚠️ *فشل تحديث OverDrive*\nلا يزال الجهاز على الإصدار السابق.\nالسبب: {0}",
       "unknown_reason": "غير معروف (انظر وحدة الرأس)",
@@ -482,16 +482,16 @@
       "service_unreachable": "⚠️ تعذّر الوصول إلى خدمة النسخ الاحتياطي.\n\nقد تكون خدمة الكاميرا متوقفة. جرّب `/daemon camera start`."
     },
     "sendlog": {
-      "choose": "📄 *إرسال سجل Didemon*\n\nاختر demon أو استخدم `/sendlog <name>`:",
+      "choose": "📄 *إرسال سجل خدمة*\n\nاختر خدمة أو استخدم `/sendlog <name>`:",
       "daemon_button": "{0}",
-      "unknown_daemon": "❌ دايمون غير معروف `{0}`.\nجربة: {1}",
-      "uploading": "⏳ تحميل *{0}* سجل…",
-      "service_unreachable": "⚠️ تعذر الوصول إلى خدمة السجل. قد لا تكون الكاميرا دايمون قيد التشغيل. جرب `/daemon camera start`.",
-      "upload_failed": "فشل تحميل السجل: {0}",
-      "upload_success": "✅ *{0}* تم رفع السجل.\n\nشارك هذه التعليمات البرمجية معنا وأدرج ملاحظة تصف ما حدث من خطأ:\n`{1}`\n\nالتقرير عن:\n• Discord: {2}\n• GitHub: {3}\n• WhatsApp: {4}\n\nتم إزالة الأسرار قبل التحميل. ينتهي السجل تلقائياً._"
+      "unknown_daemon": "❌ خدمة غير معروفة `{0}`.\nجرّب: {1}",
+      "uploading": "⏳ جارٍ رفع سجل *{0}*…",
+      "service_unreachable": "⚠️ تعذّر الوصول إلى خدمة السجلات. قد تكون خدمة الكاميرا متوقفة. جرّب `/daemon camera start`.",
+      "upload_failed": "⚠️ فشل رفع السجل: {0}",
+      "upload_success": "✅ تم رفع سجل *{0}*.\n\nشارك هذا الرمز معنا مع ملاحظة تصف المشكلة:\n`{1}`\n\nأبلغ عنها على:\n• Discord: {2}\n• GitHub: {3}\n• WhatsApp: {4}\n\n_أُزيلت البيانات السرية قبل الرفع. تنتهي صلاحية السجل تلقائياً._"
     },
     "greeting": {
-      "online": "🤖 *Surveillance Bot Online*\n\nBot daemon بدأ و جاهز.\nاستخدم /help للأوامر المتاحة."
+      "online": "🤖 *بوت OverDrive متصل*\n\nالبوت متصل وجاهز.\nاستخدم /help لمعرفة الأوامر المتاحة."
     },
     "callback": {
       "not_authorized": "⚠️ غير مصرح به",
@@ -502,48 +502,48 @@
       "unknown_action": "إجراء غير معروف"
     },
     "pair": {
-      "no_owner": "⚠️ لا يوجد مالك مقترن. استخدم /parir <PIN> للإقران.",
+      "no_owner": "⚠️ لا يوجد مالك مقترن. استخدم /pair <PIN> للاقتران.",
       "already_paired": "❌ مقترن بالفعل مع مالك آخر.",
-      "invalid_format": "تنسيق PIN ❌ غير صالح. أدخل رمز PIN من 6 أرقام من التطبيق.",
-      "no_pin": "❌ لا يوجد رمز PIN تم إنشاؤه. أنشئ رمز PIN من التطبيق أولا.",
-      "expired": "انتهت صلاحية رمز PIN :cross_mark. إنشاء رمز PIN جديد من التطبيق.",
+      "invalid_format": "❌ تنسيق PIN غير صالح. أدخل رمز PIN المكوّن من 6 أرقام من التطبيق.",
+      "no_pin": "❌ لم يتم إنشاء رمز PIN. أنشئ رمز PIN من التطبيق أولاً.",
+      "expired": "❌ انتهت صلاحية رمز PIN. أنشئ رمز PIN جديداً من التطبيق.",
       "invalid": "❌ رمز PIN غير صالح. تحقق من رمز PIN المعروض في التطبيق.",
-      "storage_error": "⚠️ تعذّر حفظ الاقتران (خطأ في التخزين). الرجاء محاولة /زوج مرة أخرى؛ إذا استمر في الفشل، أعد تشغيل التطبيق.",
-      "success": "✅ اقرأت بنجاح!\n\nمرحباً، {0}!\nاستخدم /help لمشاهدة الأوامر المتاحة.",
-      "success_no_name": "✅ إقران بنجاح!\n\nاستخدم /help لمشاهدة الأوامر المتاحة."
+      "storage_error": "⚠️ تعذّر حفظ الاقتران (خطأ في التخزين). جرّب /pair مرة أخرى؛ وإذا استمر الفشل، فأعد تشغيل التطبيق.",
+      "success": "✅ تم الاقتران بنجاح!\n\nمرحباً، {0}!\nاستخدم /help لمعرفة الأوامر المتاحة.",
+      "success_no_name": "✅ تم الاقتران بنجاح!\n\nاستخدم /help لمعرفة الأوامر المتاحة."
     },
     "tunnel": {
-      "notification_url": "🌐 *URL*\n{0}",
+      "notification_url": "🌐 *رابط النفق*\n{0}",
       "notification_url_changed": "🔄 *تم تغيير رابط النفق*\n{0}"
     },
     "critical": {
       "type": {
         "low_battery": "🔋 بطارية منخفضة",
         "storage_full": "💾 التخزين ممتلئ",
-        "daemon_crash": "⚠️ تحطم دايمون",
+        "daemon_crash": "⚠️ تعطلت خدمة في الخلفية",
         "system_error": "خطأ في النظام ❌",
-        "system_reboot": "🔄 System reboot",
+        "system_reboot": "🔄 إعادة تشغيل النظام",
         "unknown": "❓ حدث حرج غير معروف"
       },
-      "message": "⚠️ *التنبيه الحرج*\n{0}",
-      "message_with_details": "⚠️ *تنبيه حاسم*\n{0}\n{1}"
+      "message": "⚠️ *تنبيه حرج*\n{0}",
+      "message_with_details": "⚠️ *تنبيه حرج*\n{0}\n{1}"
     },
     "motion": {
       "tier": {
-        "critical": "وضع",
+        "critical": "حرج",
         "alert": "تنبيه"
       },
       "actor": {
         "person": "شخص",
         "bike": "دراجة",
-        "vehicle": "السيارة",
+        "vehicle": "مركبة",
         "animal": "حيوان",
         "motion": "حركة"
       },
       "camera": {
-        "front": "الأمامي",
-        "right": "يمين",
-        "rear": "خلفية",
+        "front": "الأمام",
+        "right": "اليمين",
+        "rear": "الخلف",
         "left": "اليسار"
       },
       "title": {
@@ -553,13 +553,14 @@
         "tier": "{0} *{1}*",
         "actor_camera": "{0} *{1} في {2}*",
         "actor": "{0} *{1}*",
-        "camera": "{0} *الحركة في {1}*",
-        "detected": "{0} * تم اكتشاف الحركة *"
+        "camera": "{0} *حركة في {1}*",
+        "detected": "{0} *تم اكتشاف حركة*",
+        "impact": "{0} *صدمة أثناء الوقوف*"
       },
       "proximity": {
-        "very_close": "قريبة جداً",
-        "close": "أغلق",
-        "mid": "متوسط النطاق",
+        "very_close": "قريب جداً",
+        "close": "قريب",
+        "mid": "مسافة متوسطة",
         "far": "بعيد"
       },
       "count": {
@@ -574,7 +575,10 @@
       },
       "recording_in_progress": "_التسجيل جاري_",
       "detected_at": "🕒 _تم اكتشاف {0}_",
-      "cleared_no_event": "✅ تم مسح الحركة - لا يوجد حدث مسجل (تم تصفيته كتنبيه خاطئ غير ممثل)."
+      "cleared_no_event": "✅ انتهت الحركة — لم يُسجَّل أي حدث (استُبعدت كإنذار كاذب: لم يُرصد شخص أو مركبة أو دراجة أو حيوان حقيقي).",
+      "body": {
+        "impact": "تم تسجيل صدمة أو اهتزاز — اضغط للمراجعة"
+      }
     },
     "legacy": {
       "connectivity": {
@@ -582,21 +586,21 @@
         "disconnected": "📵 قطع الاتصال من {0}"
       },
       "motion": {
-        "detected_actor": "تم اكتشاف 🚨 {0} ({1}%)",
+        "detected_actor": "🚨 تم اكتشاف {0} ({1}%)",
         "detected": "👁️ تم اكتشاف الحركة"
       },
       "tunnel": {
-        "connected": "🌐 تم توصيل النفق\n{0}",
+        "connected": "🌐 اتصل النفق:\n{0}",
         "changed": "🔄 تغير رابط النفق:\n{0}"
       },
       "video": {
-        "saved_with_detection": "🎬 تم حفظ التسجيل ( تم اكتشاف{0} ) - {1}ثانية",
+        "saved_with_detection": "🎬 تم حفظ التسجيل (تم اكتشاف {0}) - {1} ثانية",
         "saved": "🎬 تم حفظ التسجيل - {0}ثانية"
       },
       "critical_with_details": "{0}: {1}"
     },
     "help": {
-      "text": "📖 *الأوامر*\n_OverDrive {0}_\n\n*المراقبة*\n`/start` - بدء المراقبة\n`/stop` - إيقاف المراقبة\n`/status` - حالة النظام\n\n*الأحداث*\n`/events [hours] [page]` - عرض التسجيلات\n`/download <file>` - تنزيل فيديو\n\n*الخدمات*\n`/daemons` - عرض كل الخدمات\n`/daemon <name> start|stop`\n\n*النظام*\n`/url` - رابط النفق\n`/update` - البحث عن تحديث للتطبيق\n`/backup` - تصدير نسخة احتياطية للإعدادات\n`/backup trips` - نسخة تشمل سجل الرحلات\n`/where` - أين ركنت؟\n`/help` - هذه الرسالة"
+      "text": "📖 *الأوامر*\n_OverDrive {0}_\n\n*المراقبة*\n`/start` - بدء المراقبة\n`/stop` - إيقاف المراقبة\n`/status` - حالة النظام\n\n*الأحداث*\n`/events [hours] [page]` - عرض التسجيلات\n`/download <file>` - تنزيل فيديو\n\n*الخدمات*\n`/daemons` - عرض كل الخدمات\n`/daemon <name> start|stop`\n\n*وضع الصيانة*\n`/service status|on [days]|off` - زيارة الورشة\n\n*النظام*\n`/url` - رابط النفق\n`/update` - البحث عن تحديث للتطبيق\n`/backup` - تصدير نسخة احتياطية للإعدادات\n`/backup trips` - نسخة تشمل سجل الرحلات\n`/where` - أين ركنت؟\n`/help` - هذه الرسالة"
     },
     "parking": {
       "where": {

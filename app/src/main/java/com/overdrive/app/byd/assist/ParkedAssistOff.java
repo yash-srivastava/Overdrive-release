@@ -8,6 +8,8 @@ import com.overdrive.app.byd.BydVehicleData;
 import com.overdrive.app.byd.BydFeatureIds;
 import com.overdrive.app.byd.assist.DiLink5AssistOffGate.Control;
 import com.overdrive.app.camera.dilink5.DiLink5Platform;
+import com.overdrive.app.config.ServiceModeFeatureGate;
+import com.overdrive.app.config.ServiceVisit;
 import com.overdrive.app.config.UnifiedConfigManager;
 import com.overdrive.app.config.VehicleModelSelection;
 import com.overdrive.app.logging.DaemonLogger;
@@ -119,6 +121,9 @@ public final class ParkedAssistOff {
     /** Repeated ON reports and startup reconciliation are the same ignition. */
     public synchronized void onPowerOn(Context context, BydDataCollector collector) {
         if (context == null || evaluated || !collector.isAccOn() || !collector.isInitialized()) return;
+        // A Service Mode pause changes nothing on the car by itself. Asked before this ignition is claimed.
+        if (ServiceVisit.isHiddenInConfig()
+                || ServiceModeFeatureGate.isPausedInConfig("vehicle_assistance")) return;
         evaluated = true;
         try {
             // Claim before reading preferences. Enabling a switch mid-drive must wait for the next ACC edge.
@@ -181,7 +186,9 @@ public final class ParkedAssistOff {
         return worker == Thread.currentThread() && !Thread.currentThread().isInterrupted()
                 && collector.isAccOn() && collector.isInitialized()
                 && DiLink5Platform.isSelected() == di5
-                && (di5 || (AccMonitor.isAccStateAuthoritative() && AccMonitor.isAccOn()));
+                && (di5 || (AccMonitor.isAccStateAuthoritative() && AccMonitor.isAccOn()))
+                && !ServiceVisit.isHiddenInConfig()
+                && !ServiceModeFeatureGate.isPausedInConfig("vehicle_assistance");
     }
 
     private static DiLink5AssistOffStationaryReader.Reading motion(

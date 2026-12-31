@@ -385,7 +385,7 @@ class ClusterAppDensityTest {
         val restore = stop.indexOf("ClusterAppDensity.restoreForSession(")
         assertTrue(rehome >= 0 && restore > rehome)
         assertTrue(stop.contains("return rehomed && densityRestored && projectionReleased;"))
-        assertTrue(stop.contains("rehomeMode != NO_REHOME && densityRestored"))
+        assertTrue(stop.contains("rehomeMode != NO_REHOME && rehomeMode != PACKAGE_REMOVED && densityRestored"))
     }
 
     @Test

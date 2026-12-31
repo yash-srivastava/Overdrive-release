@@ -54,25 +54,44 @@ void reference(const odcpu::Planes& s, const odcpu::Planes& d, int w, int h,
     }
 }
 
-void verifyJoinedStripeBoundaries(std::mt19937& rng) {
-    constexpr int w = 18, h = 34;  // Two full luma stripes and a two-row tail.
-    constexpr int sw = 4 * w + 4, dw = 2 * w + 2;
-    const int layouts[][4] = {{3 * w, 2 * w, 0, w}, {0, w, 3 * w, 2 * w}, {0, w, 2 * w, 3 * w}};
-    const int skips[][2] = {{0, 0}, {15, 9}, {17, 7}, {h + 15, h / 2 + 9},
-                           {h + 17, h / 2 + 7}, {2 * h - 1, h - 2}, {2 * h - 2, h - 1}};
-    for (int src : {0, 3}) {
-        Frame input(sw, h, src, 3, rng);
-        Frame initial(dw, 2 * h, src == 0 ? 1 : 2, 5, rng);
-        for (const auto& xs : layouts) {
-            for (const auto& cut : skips) {
-                Frame expected = initial, actual = initial;
-                reference(input.planes(), expected.planes(), w, h, xs, cut[0], cut[1]);
-                assert(odcpu::composeGrid(input.planes(), sw, h, actual.planes(), dw, 2 * h,
-                        xs, w, h, cut[0], cut[1]) == 0);
-                assert(actual == expected);
+// Every stripe height writes the reference bytes: all 24 tile orders (joined or not), tight and
+// padded strides, every chroma layout pair and skip cuts across stripe boundaries.
+int verifyStripeHeights(std::mt19937& rng) {
+    int cases = 0;
+    // {w, h, spare columns}. 34 rows: two 16-row stripes and a two-row tail.
+    const int sizes[][3] = {{18, 34, 2}, {48, 6, 0}};
+    for (const auto& size : sizes) {
+        const int w = size[0], h = size[1], sw = 4 * w + 2 * size[2], dw = 2 * w + size[2];
+        const int stripes[] = {INT_MIN, 0, 1, 2, 3, 16, h, INT_MAX};  // Below 1 runs as 1.
+        const int skips[][2] = {{0, 0}, {-2, -1}, {1, 0}, {0, 1}, {3, 2}, {15, 9}, {17, 7},
+                               {h + 15, h / 2 + 9}, {h + 17, h / 2 + 7}, {2 * h - 1, h - 2},
+                               {2 * h - 2, h - 1}, {2 * h, h}};
+        for (int pads = 0; pads < 4; ++pads) {
+            for (int src = 0; src < 4; ++src) {
+                for (int dst = 0; dst < 4; ++dst) {
+                    Frame input(sw, h, src, pads & 1 ? 3 : 0, rng);
+                    const Frame initial(dw, 2 * h, dst, pads & 2 ? 5 : 0, rng);
+                    int order[] = {0, 1, 2, 3};
+                    do {
+                        const int xs[4] = {order[0] * w, order[1] * w, order[2] * w, order[3] * w};
+                        for (const auto& cut : skips) {
+                            Frame expected = initial;
+                            reference(input.planes(), expected.planes(), w, h, xs, cut[0], cut[1]);
+                            for (int rows : stripes) {
+                                Frame actual = initial;
+                                assert(odcpu::composeGridStriped(input.planes(), sw, h,
+                                        actual.planes(), dw, 2 * h, xs, w, h, cut[0], cut[1],
+                                        rows) == 0);
+                                assert(actual == expected);
+                                ++cases;
+                            }
+                        }
+                    } while (std::next_permutation(order, order + 4));
+                }
             }
         }
     }
+    return cases;
 }
 
 void verifyMultiStripeAliasOrder(std::mt19937& rng) {
@@ -81,7 +100,7 @@ void verifyMultiStripeAliasOrder(std::mt19937& rng) {
     Frame input(4 * w, h, 2, 3, rng), expected(2 * w, 2 * h, 2, 3, rng);
     std::fill(input.y.begin(), input.y.end(), 0x31);
     std::fill(expected.y.begin(), expected.y.end(), 0xe7);
-    Frame actual = expected;
+    const Frame initial = expected;
     auto s = input.planes();
     auto d = expected.planes();
     // First chroma row reads luma row 16. The original tile order has already
@@ -90,10 +109,13 @@ void verifyMultiStripeAliasOrder(std::mt19937& rng) {
     s.u = d.y + 16 * d.rowY;
     reference(s, d, w, h, xs, 0, 0);
     assert(expected.u[0] == 0x31);
-    d = actual.planes();
-    s.u = d.y + 16 * d.rowY;
-    assert(odcpu::composeGrid(s, 4 * w, h, d, 2 * w, 2 * h, xs, w, h) == 0);
-    assert(actual == expected);
+    for (int rows : {1, 2, 16, h}) {
+        Frame actual = initial;
+        d = actual.planes();
+        s.u = d.y + 16 * d.rowY;
+        assert(odcpu::composeGridStriped(s, 4 * w, h, d, 2 * w, 2 * h, xs, w, h, 0, 0, rows) == 0);
+        assert(actual == expected);
+    }
 }
 }
 
@@ -126,20 +148,26 @@ int main() {
     // would overlap the source and destination on both rows. Preserve copy order.
     constexpr int w = 16, h = 2;
     const int xs[] = {w * 3, w * 2, 0, w};
-    Frame initial(w * 4, h, 0, 0, rng), yExpected(w * 2, h * 2, 0, 0, rng), yActual = yExpected;
+    Frame initial(w * 4, h, 0, 0, rng), yExpected(w * 2, h * 2, 0, 0, rng);
+    const Frame yBefore = yExpected;
+    Frame yActual = yBefore;
     std::vector<uint8_t> before(w * 13 + 8), expect, got;
     for (auto& value : before) value = (uint8_t) rng();
-    expect = got = before;
+    expect = before;
     auto s = initial.planes();
     auto d = yExpected.planes();
     s.y = expect.data() + w * 3;
     d.y = expect.data();
     reference(s, d, w, h, xs, 0, 0);
-    s.y = got.data() + w * 3;
-    d = yActual.planes();
-    d.y = got.data();
-    assert(odcpu::composeGrid(s, w * 4, h, d, w * 2, h * 2, xs, w, h) == 0);
-    assert(got == expect && yActual.u == yExpected.u);
+    for (int rows : {1, 2, 16}) {
+        got = before;
+        yActual = yBefore;
+        s.y = got.data() + w * 3;
+        d = yActual.planes();
+        d.y = got.data();
+        assert(odcpu::composeGridStriped(s, w * 4, h, d, w * 2, h * 2, xs, w, h, 0, 0, rows) == 0);
+        assert(got == expect && yActual.u == yExpected.u);
+    }
 
     // Malformed dimensions and stride multiplication fail before writing.
     const auto pristine = got;
@@ -150,8 +178,8 @@ int main() {
     s.pixUV = INT_MAX;
     assert(odcpu::composeGrid(s, w * 4, h, d, w * 2, h * 2, xs, w, h) == -15);
     assert(pristine == got);
-    verifyJoinedStripeBoundaries(rng);
+    const int stripeCases = verifyStripeHeights(rng);
     verifyMultiStripeAliasOrder(rng);
-    std::printf("%d byte-exact padded/stride/routing cases, stripe boundaries, alias order and overflow cases passed\n",
-                cases);
+    std::printf("%d byte-exact padded/stride/routing cases, %d stripe-height cases, alias order and overflow cases passed\n",
+                cases, stripeCases);
 }

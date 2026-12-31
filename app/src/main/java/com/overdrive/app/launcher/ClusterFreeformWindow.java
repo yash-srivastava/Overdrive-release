@@ -1653,6 +1653,7 @@ final class ClusterFreeformWindow {
      * roots (never home/recents/split). A background (non-visible) host root is preferred so the
      * foreground app's back-navigation is left untouched. The result is verified through the
      * task's actual display id; any doubt returns false so the caller keeps its recovery marker.
+     * From Android 12 on there is rarely such a host ({@link #canHostTask}); a stop then closes the app.
      */
     static boolean moveTaskToDefaultDisplayBackground(int taskId) {
         if (taskId <= 0) return false;
@@ -1687,7 +1688,8 @@ final class ClusterFreeformWindow {
                         if (child == taskId) containsTask = true;
                     }
                 }
-                if (containsTask || !isStandardFullscreenRoot(info)) continue;
+                if (containsTask || !isStandardFullscreenRoot(info)
+                        || !canHostTask(root, children, android.os.Build.VERSION.SDK_INT)) continue;
                 boolean visible = Boolean.TRUE.equals(readFieldNoThrow(info, "visible"));
                 if (hostRoot < 0 || (hostVisible && !visible)) {
                     hostRoot = root;
@@ -1818,6 +1820,20 @@ final class ClusterFreeformWindow {
                 return;
             }
         }
+    }
+
+    /**
+     * Whether an app's root task can take another task. From Android 12 on, one that holds the app's own activities can't:
+     * the move throws halfway, and Android then throws when apps are started (from 12L on for every app, and for stopping
+     * one too, until it restarts). Such a root lists itself as its task.
+     */
+    static boolean canHostTask(int root, int[] children, int sdk) {
+        if (sdk < 31) return true;
+        if (children == null) return false;
+        for (int child : children) {
+            if (child == root) return false;
+        }
+        return true;
     }
 
     /** True when a root-task/stack info describes a standard (type 1) fullscreen (mode 1)

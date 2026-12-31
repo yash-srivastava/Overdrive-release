@@ -28,7 +28,8 @@ internal object GlyphSprites {
     }
 
     fun get(spec: GlyphSpec, sizeDp: Float, u: Float, t: GlassTheme, glowK: Float, labelFace: Typeface): GlyphSprite {
-        val id = "${spec.key}|$sizeDp|${(u * 100f).toInt()}|${t.night}|$glowK"
+        // the theme by the colours a glyph is drawn in (the launcher's accent changes them)
+        val id = "${spec.key}|$sizeDp|${(u * 100f).toInt()}|${t.night}|${t.accent}|${t.glowAccent}|${t.text}|${t.ink}|${t.shadow}|$glowK"
         cache[id]?.let { if (!it.bitmap.isRecycled) return it }
         return render(GlyphShapes.build(spec), sizeDp, u, t, glowK, labelFace).also { cache[id] = it }
     }

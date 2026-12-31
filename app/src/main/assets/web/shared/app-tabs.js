@@ -33,11 +33,13 @@
 
     var STORAGE_PREFIX = 'ot-active-tab-';
     // Set at mount when the page's .page-body carries data-ot-flat-simple.
-    var flatOptIn = false;
+    var flatOptIn = false, flatAlways = false;
 
     // In Simple mode an opted-in page shows every panel at once; its CSS hides the tab strip.
+    // data-ot-flat-simple="always" keeps the one page in Advanced too.
     function flatSimple() {
-        return flatOptIn && document.documentElement.getAttribute('data-od-ui') === 'simple';
+        var ui = document.documentElement.getAttribute('data-od-ui');
+        return flatOptIn && (ui === 'simple' || (flatAlways && ui === 'advanced'));
     }
     // Flat Simple has no tab to switch to: a link or click for a tab scrolls to its first shown card.
     function scrollToSection(root, id) {
@@ -347,6 +349,7 @@
         var main = document.querySelector('.main-content') || document.body;
         var pageBody = main.querySelector('.page-body');
         flatOptIn = !!(pageBody && pageBody.hasAttribute('data-ot-flat-simple'));
+        flatAlways = flatOptIn && pageBody.getAttribute('data-ot-flat-simple') === 'always';
 
         // Resolve the active tab. Hash deep-link wins (e.g. cross-page link
         // like surveillance.html#integrations), then saved value, then the

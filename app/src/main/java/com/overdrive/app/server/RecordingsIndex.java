@@ -96,7 +96,7 @@ public final class RecordingsIndex {
     // (see SocHistoryDatabase.JDBC_URL for the full rationale).
     // WRITE_DELAY=5000: H2 housekeeps every WRITE_DELAY/10 ms; rows lost to a kill are
     // rebuilt from the files by the boot warmup and the reconcile. User-owned
-    // watched acknowledgements explicitly sync before returning success.
+    // watch history is synced separately before returning success.
     private static final String JDBC_URL = "jdbc:h2:file:" + DB_PATH +
             ";FILE_LOCK=FS;TRACE_LEVEL_FILE=0;DB_CLOSE_ON_EXIT=FALSE" +
             ";AUTO_COMPACT_FILL_RATE=50;WRITE_DELAY=5000";
@@ -193,6 +193,9 @@ public final class RecordingsIndex {
     // queryDates() memo, same exact-invalidation contract as cachedStats.
     private List<DateBucket> cachedDates = null;
 
+    // queryVolumeBytes() memo, same contract.
+    private Map<String, Map<String, Long>> cachedVolumeBytes = null;
+
     // Events-mode queryCount() memo, keyed by SQL text plus args, same contract as cachedStats.
     // WHY: H2 reuses a count only while its statement stays in the session's 8-entry cache, and
     // an Events page plus a playback step overflows it, so H2 recounts (~19 µs per row on the
@@ -213,6 +216,7 @@ public final class RecordingsIndex {
     private void invalidateQueryMemos() {
         cachedStats = null;
         cachedDates = null;
+        cachedVolumeBytes = null;
         cachedEventCounts.clear();
     }
 
@@ -317,7 +321,16 @@ public final class RecordingsIndex {
     private final AtomicInteger warmupTotal = new AtomicInteger(0);
     private final AtomicInteger warmupDone = new AtomicInteger(0);
 
+    private final RecordingsWatchHistory watchHistory;
+
     private RecordingsIndex() {
+        this("jdbc:h2:file:" + com.overdrive.app.util.ScratchRoot.path("overdrive_recordings_watched_h2")
+                + ";FILE_LOCK=FS;TRACE_LEVEL_FILE=0;DB_CLOSE_ON_EXIT=FALSE"
+                + ";AUTO_COMPACT_FILL_RATE=50;WRITE_DELAY=5000");
+    }
+
+    RecordingsIndex(String watchHistoryUrl) {
+        watchHistory = new RecordingsWatchHistory(watchHistoryUrl);
         reconcileRequests = new CoalescingTaskRunner(command -> {
             Thread thread = new Thread(command, "RecordingsIndexReconcile");
             thread.setDaemon(true);
@@ -374,6 +387,7 @@ public final class RecordingsIndex {
                 storeOpened = true;
                 createSchema();
                 restoreCarriedWatched();
+                watchHistory.restore(connection);
                 initialized = true;
                 everInitialized = true;
                 logger.info("RecordingsIndex initialized (schema v" + SCHEMA_VERSION + ")");
@@ -451,6 +465,7 @@ public final class RecordingsIndex {
         // blocks the next daemon boot. Same defense as
         // SocHistoryDatabase.reconnect()'s !isRunning guard.
         shuttingDown = true;
+        watchHistory.close();
         if (connection != null) {
             try { connection.close(); }
             catch (Exception e) { logger.warn("Index close failed: " + e.getMessage()); }
@@ -503,7 +518,10 @@ public final class RecordingsIndex {
         // trusting isClosed(), which cannot see this class of failure.
         if (storeUnhealthy) return reopen("unhealthy store");
         try {
-            if (connection != null && !connection.isClosed()) return true;
+            if (connection != null && !connection.isClosed()) {
+                watchHistory.retryRestore(connection);
+                return true;
+            }
         } catch (Exception e) {
             // isClosed() itself failed — treat as dead and re-open below.
             logger.debug("ensureOpen: isClosed() probe failed: " + e.getMessage());
@@ -558,6 +576,7 @@ public final class RecordingsIndex {
             // missing table. createSchema() is idempotent — it is already run
             // on every normal open.
             createSchema();
+            watchHistory.restore(connection);
             initialized = true;
             // Fresh connection + asserted schema: clear the unhealthy latch so
             // the next statement is trusted again. If the store is still
@@ -586,6 +605,7 @@ public final class RecordingsIndex {
                 try { connection.close(); } catch (Exception ignored) { /* best-effort */ }
                 connection = null;
             }
+            watchHistory.close();
             initialized = false;
             logger.error("Failed to re-open recordings index (" + reason + "): "
                     + e.getMessage(), e);
@@ -812,6 +832,7 @@ public final class RecordingsIndex {
      * false here) and is a slightly heavier "public shutdown" contract.
      */
     private void closeQuietly() {
+        watchHistory.close();
         if (connection != null) {
             try { connection.close(); }
             catch (Exception e) { logger.debug("closeQuietly failed: " + e.getMessage()); }
@@ -823,8 +844,8 @@ public final class RecordingsIndex {
      * Delete every H2 store artifact for a corrupt recordings index so the
      * next {@link DriverManager#getConnection} call creates a fresh empty DB.
      * The index is a derived cache of the filesystem — warmupAsync() rebuilds
-     * every row by walking the recording dirs — so wiping it loses no
-     * authoritative data, only the pre-parsed metadata cache.
+     * every row by walking the recording dirs. User-owned watch history is
+     * backed by a separate store, never included in this wipe.
      *
      * <p>MVStore uses {@code <path>.mv.db}; older PageStore builds and the
      * trace/lock siblings are removed too so no half-written companion file
@@ -1480,6 +1501,7 @@ public final class RecordingsIndex {
                     return;
                 }
 
+                if (deferFullWarmupOnDiLink5()) return;
                 runWarmup();
                 // Only mark complete on a clean run. A crash mid-warmup
                 // would otherwise leave the index partial while the API
@@ -1497,6 +1519,48 @@ public final class RecordingsIndex {
         }, "RecordingsIndexWarmup");
         t.setDaemon(true);
         t.start();
+    }
+
+    // DiLink 5: when the fast path misses, the full walk waits this much longer, past the head unit's
+    // busiest start-up minutes. The fast path itself still runs on time.
+    private static final long DILINK5_FULL_WARMUP_DELAY_MS = 3L * 60_000L;
+    private final AtomicBoolean diLink5FullWarmupDeferred = new AtomicBoolean(false);
+
+    /**
+     * DiLink 5, once per daemon run: true when the full walk was put off. Until it runs the index
+     * reports itself warming (total = files on disk), exactly as during the walk. A walk already put
+     * off (or cut short) by an earlier run is not put off again, so short drives can't postpone it
+     * forever. Never throws.
+     */
+    private boolean deferFullWarmupOnDiLink5() {
+        try {
+            if (!com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()
+                    || !diLink5FullWarmupDeferred.compareAndSet(false, true)
+                    || "in_progress".equals(readMeta("warmup_state"))) {
+                return false;
+            }
+            int onDisk = countDiskFiles();
+            if (onDisk <= 0) return false;  // nothing to walk
+            writeMeta("warmup_state", "in_progress");
+            Thread delay = new Thread(() -> {
+                try {
+                    Thread.sleep(DILINK5_FULL_WARMUP_DELAY_MS);
+                } catch (InterruptedException ignored) {
+                    // warm up early rather than never
+                }
+                com.overdrive.app.priority.ReversePriority.whenFree(this::warmupAsync);
+            }, "RecordingsIndexWarmupDelay");
+            delay.setDaemon(true);
+            warmupDone.set(0);
+            warmupTotal.set(onDisk);
+            delay.start();
+            logger.info("Full warmup deferred " + (DILINK5_FULL_WARMUP_DELAY_MS / 1000)
+                    + " s (DiLink 5 start-up), " + onDisk + " files on disk");
+            return true;
+        } catch (Throwable e) {
+            warmupTotal.set(0);
+            return false;  // could not defer: walk now, as before
+        }
     }
 
     /**
@@ -2101,11 +2165,8 @@ public final class RecordingsIndex {
         buildWhere(f, where, args);
 
         // One indexed watched lookup per returned row, not an additional
-        // HTTP request per card. The fingerprint rejects a replaced file.
-        String sql = "SELECT recordings.*, EXISTS (SELECT 1 FROM recordings_watched w"
-                + " WHERE w.recording_id = recordings.recording_id"
-                + " AND w.size_bytes = recordings.size_bytes"
-                + " AND w.mp4_mtime = recordings.mp4_mtime) AS watched"
+        // HTTP request per card.
+        String sql = "SELECT recordings.*, " + watchedSql("recordings") + " AS watched"
                 + fromRecordings(f)
                 + (where.length() > 0 ? " WHERE " + where : "")
                 + " ORDER BY ts_ms DESC, root_rank ASC, recording_id ASC"
@@ -2144,10 +2205,7 @@ public final class RecordingsIndex {
             Map<String, List<JSONObject>> owned = new HashMap<>();
             // tl_* is read only through the ev_ aliases: dev stores still carry tl_* on recordings.
             try (PreparedStatement ps = connection.prepareStatement("SELECT recordings.*,"
-                    + " EXISTS (SELECT 1 FROM recordings_watched w"
-                    + " WHERE w.recording_id = recordings.recording_id"
-                    + " AND w.size_bytes = recordings.size_bytes"
-                    + " AND w.mp4_mtime = recordings.mp4_mtime) AS watched,"
+                    + " " + watchedSql("recordings") + " AS watched,"
                     + " p.leader_id AS ev_leader, ft.tl_start_ms AS ev_start, ft.tl_end_ms AS ev_end,"
                     // Another 360 clip (not the owner, nor its mirror copy: same name, its span can
                     // differ) starts after the owner and more than 1 s before this clip ends:
@@ -2338,10 +2396,7 @@ public final class RecordingsIndex {
                         + (newer ? RecordingsIndexSchema.NEWER_INDEX
                                  : RecordingsIndexSchema.SORT_INDEX) + ")"
                 : " FROM recordings";
-        String sql = "SELECT recordings.*, EXISTS (SELECT 1 FROM recordings_watched w"
-                + " WHERE w.recording_id = recordings.recording_id"
-                + " AND w.size_bytes = recordings.size_bytes"
-                + " AND w.mp4_mtime = recordings.mp4_mtime) AS watched"
+        String sql = "SELECT recordings.*, " + watchedSql("recordings") + " AS watched"
                 + from + " WHERE " + where
                 + (newer ? " ORDER BY ts_ms ASC, root_rank DESC, recording_id DESC"
                          : " ORDER BY ts_ms DESC, root_rank ASC, recording_id ASC")
@@ -2417,10 +2472,7 @@ public final class RecordingsIndex {
             args.add(prefix);
         }
         if (unwatchedOnly) {
-            appendAnd(where, "NOT EXISTS (SELECT 1 FROM recordings_watched w"
-                    + " WHERE w.recording_id = recordings.recording_id"
-                    + " AND w.size_bytes = recordings.size_bytes"
-                    + " AND w.mp4_mtime = recordings.mp4_mtime)");
+            appendAnd(where, "NOT " + watchedSql("recordings"));
         }
     }
 
@@ -2474,6 +2526,17 @@ public final class RecordingsIndex {
     }
 
     /**
+     * SQL condition: the clip in {@code row} (a table or alias) was watched, not one it replaced.
+     * The file time is left out: on SD cards and USB drives it changes for the same clip, by the
+     * 2 s rounding once the drive is mounted again and by hours with the time zone.
+     */
+    public static String watchedSql(String row) {
+        return "EXISTS (SELECT 1 FROM recordings_watched w"
+                + " WHERE w.recording_id = " + row + ".recording_id"
+                + " AND w.size_bytes = " + row + ".size_bytes)";
+    }
+
+    /**
      * Record completed playback for the exact physical file revision the
      * client displayed. A replacement at the same stable path id must not
      * inherit the previous recording's watched state.
@@ -2484,33 +2547,40 @@ public final class RecordingsIndex {
         return withRetry("markWatched", Boolean.FALSE, () -> {
             try (PreparedStatement find = connection.prepareStatement(
                     "SELECT 1 FROM recordings WHERE recording_id = ?"
-                            + " AND size_bytes = ? AND mp4_mtime = ?"
-                            + " AND is_available = TRUE")) {
+                            + " AND size_bytes = ? AND is_available = TRUE")) {
                 find.setString(1, recordingId);
                 find.setLong(2, sizeBytes);
-                find.setLong(3, mp4Mtime);
                 try (ResultSet rs = find.executeQuery()) {
                     if (!rs.next()) return Boolean.FALSE;
                 }
             }
-            try (PreparedStatement save = connection.prepareStatement(
-                    "MERGE INTO recordings_watched"
-                            + " (recording_id, size_bytes, mp4_mtime, watched_at)"
-                            + " KEY(recording_id) VALUES (?, ?, ?, ?)")) {
-                save.setString(1, recordingId);
-                save.setLong(2, sizeBytes);
-                save.setLong(3, mp4Mtime);
-                save.setLong(4, System.currentTimeMillis());
-                save.executeUpdate();
-            }
-            // Unlike the derived index, watch history cannot be rebuilt from
-            // the MP4s. Do not acknowledge it while H2 may still have the
-            // commit buffered (e.g. the daemon is killed during sleep).
-            try (Statement sync = connection.createStatement()) {
-                sync.execute("CHECKPOINT SYNC");
+            try {
+                // History handles its own outage; only index failures escape save.
+                watchHistory.save(connection, recordingId, sizeBytes, mp4Mtime);
+            } catch (Exception e) {
+                // A failed mirror write may need restoring from durable history.
+                storeUnhealthy = true;
+                throw e;
             }
             return Boolean.TRUE;
         });
+    }
+
+    /** A clip moved to another drive has another id: its watched mark goes along. Call it once the new row is in. */
+    public synchronized void copyWatched(File from, File to) {
+        String fromId = RecordingIdentity.fromPath(from.getAbsolutePath()).recordingId;
+        long size = RemovableStorageFs.length(to);
+        Long mtime = withRetry("copyWatched", (Long) null, () -> {
+            try (PreparedStatement ps = connection.prepareStatement(
+                    "SELECT mp4_mtime FROM recordings_watched WHERE recording_id = ? AND size_bytes = ?")) {
+                ps.setString(1, fromId);
+                ps.setLong(2, size);
+                try (ResultSet rs = ps.executeQuery()) {
+                    return rs.next() ? (Long) rs.getLong(1) : null;
+                }
+            }
+        });
+        if (mtime != null) markWatched(RecordingIdentity.fromPath(to.getAbsolutePath()).recordingId, size, mtime);
     }
 
     public synchronized int queryCount(Filter f) {
@@ -2681,6 +2751,27 @@ public final class RecordingsIndex {
         + "          OR (d.root_rank = r.root_rank AND d.recording_id < r.recording_id))"
         + " )"
         + " GROUP BY type";
+
+    /** What the clips take on each volume: every copy counts, unlike {@link #STATS_SQL}. Rows from before the storage column go by path. */
+    static final String VOLUME_BYTES_SQL =
+        "SELECT COALESCE(storage, CASE WHEN abs_path LIKE '/storage/emulated/%' THEN 'INTERNAL' ELSE 'SD_CARD' END) AS vol,"
+        + " type, SUM(size_bytes) FROM recordings WHERE is_available = TRUE GROUP BY vol, type";
+
+    /** storage (INTERNAL / SD_CARD / USB) → type → bytes; null when the store is down. Read-only for callers. */
+    public synchronized Map<String, Map<String, Long>> queryVolumeBytes() {
+        if (cachedVolumeBytes != null) return cachedVolumeBytes;
+        cachedVolumeBytes = withRetry("queryVolumeBytes", null, () -> {
+            Map<String, Map<String, Long>> volumes = new HashMap<>();
+            try (PreparedStatement ps = connection.prepareStatement(VOLUME_BYTES_SQL);
+                    ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    volumes.computeIfAbsent(rs.getString(1), k -> new HashMap<>()).put(rs.getString(2), rs.getLong(3));
+                }
+            }
+            return volumes;
+        });
+        return cachedVolumeBytes;
+    }
 
     /**
      * Per-type aggregate stats: count, total bytes, count-from-today.

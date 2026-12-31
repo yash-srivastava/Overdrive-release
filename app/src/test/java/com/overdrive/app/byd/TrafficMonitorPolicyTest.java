@@ -59,5 +59,26 @@ public class TrafficMonitorPolicyTest {
                 + "__OD_PROBE__\n"
                 + "NOT_DISABLED\n";
         assertEquals(TrafficMonitorPolicy.STATE_ENABLED, TrafficMonitorPolicy.stateAfterApply(stillEnabled));
+        assertFalse(TrafficMonitorPolicy.isChangeBlocked(stillEnabled));
+    }
+
+    @Test
+    public void shellRefusalIsReportedAsBlockedWithStateKeptFromProbe() {
+        String output = "Exception occurred while executing 'disable-user':\n"
+                + "java.lang.SecurityException: Shell cannot change component state for null to 3\n"
+                + "\tat com.android.server.pm.PackageManagerService.setEnabledSettings(PackageManagerService.java:3972)\n"
+                + "__OD_PROBE__\n"
+                + "NOT_DISABLED\n";
+        assertTrue(TrafficMonitorPolicy.isChangeBlocked(output));
+        assertEquals(TrafficMonitorPolicy.STATE_ENABLED, TrafficMonitorPolicy.stateAfterApply(output));
+    }
+
+    @Test
+    public void changeBlockedOnlyInspectsMutationOutput() {
+        String output = "Package com.byd.trafficmonitor new state: disabled-user\n"
+                + "__OD_PROBE__\n"
+                + "Shell cannot change component state\n";
+        assertFalse(TrafficMonitorPolicy.isChangeBlocked(output));
+        assertFalse(TrafficMonitorPolicy.isChangeBlocked(null));
     }
 }

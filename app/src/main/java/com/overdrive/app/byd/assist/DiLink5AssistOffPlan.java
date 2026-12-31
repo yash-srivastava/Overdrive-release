@@ -11,8 +11,11 @@ import java.util.Locale;
  * <p>Budget: at most {@value #MAX_ATTEMPTS} writes, at least {@value #MIN_ATTEMPT_SPACING_MS} ms
  * apart; after an accepted write the getter is polled every {@value #VERIFY_POLL_MS} ms for up to
  * {@value #VERIFY_WINDOW_MS} ms before the next attempt. A confirming readback ends the control;
- * exhausting the budget gives up. DMS has no readback: a sent request is terminal
- * ({@link Action#REQUEST_SENT}) and the plan never reports it {@link Action#VERIFIED}.
+ * exhausting the budget gives up. DMS has no getter here (the applier reads it back through the
+ * settings callback): a request sent without an answer is terminal ({@link Action#REQUEST_SENT})
+ * and the plan never reports it {@link Action#VERIFIED}. SLW is never {@link Action#ALREADY_OFF}:
+ * each pass writes once, and an accepted write whose readback is neither off nor on ends
+ * {@link Action#REQUEST_SENT} instead of being retried.
  *
  * <p>The applier drives it as: read getter → {@link #nextAction} → on {@link Action#WRITE} write
  * and call {@link #noteWrite} (or {@link #noteRequestSent} for DMS); on {@link Action#WAIT} sleep
@@ -49,7 +52,7 @@ public final class DiLink5AssistOffPlan {
     public static final long VERIFY_POLL_MS = 500L;
 
     /**
-     * Readiness (adapter connected AND CPD getter 1/2, AND positive stationary evidence) must
+     * Readiness (adapter connected AND CPD getter 1/2/3, AND positive stationary evidence) must
      * appear within this after ACC ON.
      */
     public static final long READINESS_DEADLINE_MS = 90_000L;
@@ -130,7 +133,9 @@ public final class DiLink5AssistOffPlan {
         if (control == Control.DMS) {
             return nextDmsAction(nowMs);
         }
-        if (DiLink5AssistOffControls.isOff(control, lastRead, readinessObserved)) {
+        // SLW: a read proves nothing until an off write is accepted, so every pass sends one.
+        boolean offCounts = control != Control.SLW || lastWriteAccepted;
+        if (offCounts && DiLink5AssistOffControls.isOff(control, lastRead, readinessObserved)) {
             terminal = attempts == 0 ? Action.ALREADY_OFF : Action.VERIFIED;
             return terminal;
         }
@@ -138,6 +143,12 @@ public final class DiLink5AssistOffPlan {
         long elapsed = nowMs - lastAttemptAtMs;
         long wait = lastWriteAccepted ? VERIFY_WINDOW_MS : MIN_ATTEMPT_SPACING_MS;
         if (elapsed < wait) return Action.WAIT;
+        if (control == Control.SLW && lastWriteAccepted
+                && !DiLink5AssistOffControls.isOn(control, lastRead)) {
+            // Sent, but neither a clean off nor a clean on came back: no retry on that.
+            terminal = Action.REQUEST_SENT;
+            return terminal;
+        }
         if (attempts >= MAX_ATTEMPTS) {
             terminal = Action.GIVE_UP;
             failure = "no off readback after " + attempts + " attempts (last read "
@@ -171,7 +182,7 @@ public final class DiLink5AssistOffPlan {
         lastWriteAccepted = accepted;
     }
 
-    /** DMS only: the settings service accepted the request. There is no readback to confirm. */
+    /** DMS only: the settings service accepted the request but never answered its readback. */
     public void noteRequestSent(long nowMs) {
         if (terminal != null) return;
         attempts++;

@@ -335,7 +335,7 @@ public final class ParkingApiHandler {
         // Feature off: read the history from a transient store — but never CREATE
         // the database from a GET. No file ⇒ there is no history to show.
         if (!RemovableStorageFs.isFile(new File(ParkingStore.DEFAULT_DB_PATH + ".mv.db"))) return null;
-        ParkingStore tmp = new ParkingStore();
+        ParkingStore tmp = ParkingStore.forOneCall(ParkingStore.defaultJdbcUrl());
         try {
             if (!tmp.open()) return null;
             return fn.apply(tmp);

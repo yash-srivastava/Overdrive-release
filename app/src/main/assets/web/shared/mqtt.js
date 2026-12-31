@@ -224,6 +224,8 @@ const MQTT = {
         document.getElementById('formTopic').value = 'overdrive/vehicle/telemetry';
         document.getElementById('formUsername').value = '';
         document.getElementById('formPassword').value = '';
+        document.getElementById('formAccessClientId').value = '';
+        document.getElementById('formAccessClientSecret').value = '';
         document.getElementById('formClientId').value = '';
         document.getElementById('formQos').value = '0';
         document.getElementById('formMinInterval').value = '5';
@@ -259,6 +261,8 @@ const MQTT = {
         document.getElementById('formTopic').value = conn.topic || '';
         document.getElementById('formUsername').value = conn.username || '';
         document.getElementById('formPassword').value = '';  // Don't prefill password
+        document.getElementById('formAccessClientId').value = conn.accessClientId || '';
+        document.getElementById('formAccessClientSecret').value = '';  // nor this one
         document.getElementById('formClientId').value = conn.clientId || '';
         document.getElementById('formQos').value = conn.qos || 0;
         document.getElementById('formMinInterval').value = conn.minIntervalSeconds || conn.publishIntervalSeconds || 5;
@@ -270,6 +274,7 @@ const MQTT = {
         document.getElementById('formDiscoveryPrefix').value = conn.discoveryPrefix || 'homeassistant';
         var hbE = document.getElementById('formHeartbeatSendAll'); if (hbE) hbE.checked = conn.heartbeatSendAll || false;
         var fsE = document.getElementById('formFlushOnStateChange'); if (fsE) fsE.checked = conn.flushOnStateChange !== false;
+        document.getElementById('formHaEvents').checked = conn.homeAssistantEvents || false;
         document.getElementById('formAllowControl').checked = conn.allowControl || false;
         document.getElementById('formRetain').checked = conn.retainMessages || false;
         document.getElementById('formEnabled').checked = conn.enabled || false;
@@ -323,6 +328,8 @@ const MQTT = {
         var hbRow = document.getElementById('formHeartbeatSendAllRow');
         var fsRow = document.getElementById('formFlushOnStateChangeRow');
         if (prefixRow) prefixRow.style.display = on ? '' : 'none';
+        var eventsRow = document.getElementById('formHaEventsRow');
+        if (eventsRow) eventsRow.style.display = on ? 'flex' : 'none';
         if (controlRow) controlRow.style.display = on ? 'flex' : 'none';
         if (hbRow) hbRow.style.display = on ? 'flex' : 'none';
         if (fsRow) fsRow.style.display = on ? 'flex' : 'none';
@@ -336,6 +343,8 @@ const MQTT = {
             topic: document.getElementById('formTopic').value.trim(),
             username: document.getElementById('formUsername').value.trim(),
             password: document.getElementById('formPassword').value,
+            accessClientId: document.getElementById('formAccessClientId').value.trim(),
+            accessClientSecret: document.getElementById('formAccessClientSecret').value.trim(),
             clientId: document.getElementById('formClientId').value.trim(),
             qos: parseInt(document.getElementById('formQos').value) || 0,
             minIntervalSeconds: parseInt(document.getElementById('formMinInterval').value) || 5,
@@ -347,6 +356,7 @@ const MQTT = {
             discoveryPrefix: (document.getElementById('formDiscoveryPrefix').value || 'homeassistant').trim(),
             heartbeatSendAll: (function(){ var e=document.getElementById('formHeartbeatSendAll'); return e ? e.checked : false; })(),
             flushOnStateChange: (function(){ var e=document.getElementById('formFlushOnStateChange'); return e ? e.checked : true; })(),
+            homeAssistantEvents: document.getElementById('formHaEvents').checked,
             allowControl: document.getElementById('formAllowControl').checked,
             retainMessages: document.getElementById('formRetain').checked,
             enabled: document.getElementById('formEnabled').checked
@@ -364,6 +374,7 @@ const MQTT = {
         if (this.editingId && data.password === '') {
             delete data.password;
         }
+        if (this.editingId && data.accessClientSecret === '') delete data.accessClientSecret;
 
         if (!data.name) { this.toast(BYD.i18n.t('mqtt.err_name_required'), 'error'); return; }
         if (!data.brokerUrl) { this.toast(BYD.i18n.t('mqtt.err_broker_required'), 'error'); return; }

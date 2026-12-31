@@ -15,6 +15,7 @@ import android.view.WindowManager;
 import android.widget.FrameLayout;
 
 import com.overdrive.app.byd.routing.DrivingSafetyGuard;
+import com.overdrive.app.config.ServiceVisit;
 import com.overdrive.app.services.MediaPlaybackService;
 import com.overdrive.app.services.PlaybackDuckCoordinator;
 import com.overdrive.app.ui.view.ZoomableVideoView;
@@ -80,6 +81,13 @@ public final class VideoPlaybackActivity extends Activity {
         // Diagnostic: proves whether the activity was actually created (vs the launch being
         // dropped before onCreate — the real question behind "Play Video does nothing").
         Log.i(TAG, "onCreate reached");
+        // A hidden Service Mode visit, as this process knows it (memory only): gone before it shows anything. The
+        // saved visit is read off the main thread below, with the driving check.
+        if (ServiceVisit.isHidden()) {
+            Log.i(TAG, "a hidden Service Mode visit is on: nothing plays");
+            finish();
+            return;
+        }
 
         safetyExecutor = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread worker = new Thread(r, "VideoDrivingSafety");
@@ -139,11 +147,18 @@ public final class VideoPlaybackActivity extends Activity {
         }
         try {
             executor.execute(() -> {
-                boolean blocked = DrivingSafetyGuard.isActionBlockedViaDaemon(
+                // A video the daemon dispatched just before a hidden Service Mode visit began never shows.
+                boolean hidden = ServiceVisit.isHiddenInConfig();
+                boolean blocked = !hidden && DrivingSafetyGuard.isActionBlockedViaDaemon(
                         DrivingSafetyGuard.GUARD_SCREEN_MEDIA);
                 runOnUiThread(() -> {
                     if (generation != safetyRequestGeneration
                             || isFinishing() || isDestroyed()) {
+                        return;
+                    }
+                    if (hidden) {
+                        Log.i(TAG, "a hidden Service Mode visit is on: nothing plays");
+                        finish();
                         return;
                     }
                     if (blocked) {
@@ -175,7 +190,8 @@ public final class VideoPlaybackActivity extends Activity {
         }
         try {
             safetyMonitor = executor.scheduleWithFixedDelay(() -> {
-                if (!DrivingSafetyGuard.isActionBlockedViaDaemon(
+                // A hidden Service Mode visit that starts while it plays ends it too (memory only, each second).
+                if (!ServiceVisit.isHidden() && !DrivingSafetyGuard.isActionBlockedViaDaemon(
                         DrivingSafetyGuard.GUARD_SCREEN_MEDIA)) {
                     return;
                 }
