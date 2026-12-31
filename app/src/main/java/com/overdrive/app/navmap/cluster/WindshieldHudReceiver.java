@@ -167,6 +167,15 @@ public final class WindshieldHudReceiver extends BroadcastReceiver {
                     .invoke(device, icon, metres, 1);
         }
 
+        @Override public int mapFocus() {
+            try {
+                return android.provider.Settings.Global.getInt(context.getContentResolver(),
+                        ClusterGuidanceDi5Writer.FOCUS_SETTING, 0);
+            } catch (Throwable unreadable) {
+                return 0;
+            }
+        }
+
         private void call(String name, Class<?> type, Object value) throws Exception {
             Object target = device();
             target.getClass().getMethod(name, type).invoke(target, value);
