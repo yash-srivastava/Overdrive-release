@@ -86,6 +86,8 @@ jobs:
         run: node app/src/test/js/charging_simple_harness.js
       - name: Simple Parking page
         run: node app/src/test/js/parking_simple_harness.js
+      - name: Simple BYD Cloud page
+        run: node app/src/test/js/byd_cloud_simple_harness.js
       - name: Parking drain dashboard lifecycle
         run: node app/src/test/js/parking_drain_dashboard_harness.js
       - name: Vehicle state hydration
