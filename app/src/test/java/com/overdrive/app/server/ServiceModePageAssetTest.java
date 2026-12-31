@@ -19,8 +19,8 @@ public class ServiceModePageAssetTest {
     @Test
     public void scriptVersionIsBumped() throws Exception {
         String html = read(HTML);
-        assertTrue(html.contains("../shared/service-mode.js?v=11\""));
-        for (int old = 5; old <= 10; old++) assertFalse(html.contains("service-mode.js?v=" + old + "\""));
+        assertTrue(html.contains("../shared/service-mode.js?v=12\""));
+        for (int old = 5; old <= 11; old++) assertFalse(html.contains("service-mode.js?v=" + old + "\""));
     }
 
     @Test

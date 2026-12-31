@@ -61,6 +61,13 @@
         appsLoaded: false,
         // Whether an owner PIN guards the on-car exit, as the car says (null: not known).
         ownerPin: null,
+        // For the Simple page (service-mode-simple.js), which claims and starts nothing before they are read.
+        features: Object.keys(FEATURES),
+        presetRead: null,
+        preset: null,
+        visitSeen: false,
+        appsFailed: false,
+        loadFailed: false,
 
         async request(path, options) {
             const response = await fetch(path, Object.assign({
@@ -77,6 +84,14 @@
         },
 
         byId(id) { return document.getElementById(id); },
+
+        // In the Simple interface its page is drawn, and the classic cards behind it are not: true then.
+        drawSimple() {
+            const simple = window.ServiceModeSimple;
+            if (!simple || !simple.on()) return false;
+            simple.draw();
+            return true;
+        },
 
         // Isolated value, so RTL text can't reorder dates, packages or paths.
         fill(node, template, token, value, className) {
@@ -177,6 +192,8 @@
                 this.selectedPackages.add(input.getAttribute('data-package'));
             });
             this.renderAppsNote(this.t('loading_apps', 'Loading installed apps…'));
+            this.appsFailed = false;
+            this.drawSimple();
             try {
                 const data = await this.request('/api/service-mode/apps');
                 this.apps = Array.isArray(data.apps) ? data.apps : [];
@@ -194,13 +211,15 @@
             } catch (error) {
                 const text = error.message || this.t('apps_failed', 'Could not load installed apps.');
                 this.renderAppsNote(text);
-                this.notify(text, 'error');
+                this.appsFailed = true;
+                if (!this.drawSimple()) this.notify(text, 'error');
             }
         },
 
         renderApps() {
             const container = this.byId('smApps');
             container.textContent = '';
+            if (this.drawSimple()) return;
             if (!this.apps.length) {
                 this.renderAppsNote(this.t('no_apps', 'No eligible user-installed launchable apps were found.'));
                 return;
@@ -265,12 +284,16 @@
 
         async loadPreset() {
             let preset = {};
+            this.presetRead = null;
             try {
                 const data = await this.request('/api/service-mode/preset');
                 preset = data.preset || {};
                 this.ownerPin = typeof data.ownerPin === 'boolean' ? data.ownerPin : null;
+                this.presetRead = true;
+                this.preset = preset;
             } catch (_) {
                 // The defaults below.
+                this.presetRead = false;
             }
             const keep = preset.keep || {};
             this.byId('smHideOverDrive').checked = preset.hidden === true;
@@ -295,10 +318,15 @@
                 this.request('/api/service-mode/preset', {
                     method: 'POST',
                     body: JSON.stringify({ hidden: this.hidden(), keep: this.keepChoice() })
-                }).catch(error => {
+                }).then(data => this.adopt(data.preset, ['hidden', 'keep'])).catch(error => {
                     this.notify(error.message || this.t('hide_preset_failed', 'Could not save the Hide OverDrive choice.'), 'error');
                 });
             }, 400);
+        },
+
+        // Only what this page saved: the rest of the answer may be another device's, not shown here yet.
+        adopt(saved, names) {
+            if (this.preset && saved) names.forEach(name => { this.preset[name] = saved[name]; });
         },
 
         validKeys(keys) {
@@ -380,14 +408,17 @@
             this.byId('smComboEdit').hidden = open;
             if (open) this.renderKeys(this.byId('smComboDraft'), this.draftKeys);
             if (open && !this.mappedKeysLoaded) this.loadMappedKeys();
+            this.drawSimple();
             if (open) this.revealAboveStartBar(this.byId('smComboSave'));
         },
 
         // Scrolls [element] up until it clears the floating Start bar (and, on a phone, the bottom nav under it).
         // By hand: the car's Chrome 74 ignores scroll margins in scrollIntoView here.
         revealAboveStartBar(element) {
-            const bar = this.byId('smStartBar');
-            const limit = (bar && !bar.hidden ? bar.getBoundingClientRect().top : window.innerHeight) - 24;
+            // Simple has no Start bar: a phone's bottom nav, else nothing.
+            const start = this.byId('smStartBar');
+            const bar = start && start.offsetHeight ? start : document.querySelector('.app-bottom-nav');
+            const limit = (bar && bar.offsetHeight ? bar.getBoundingClientRect().top : window.innerHeight) - 24;
             const overlap = element.getBoundingClientRect().bottom - limit;
             if (overlap <= 0) return;
             let scroller = element.parentElement;
@@ -423,6 +454,7 @@
                     body: JSON.stringify({ exitKeys: keys })
                 });
                 const saved = data.preset && data.preset.exitKeys;
+                this.adopt(data.preset, ['exitKeys']);
                 this.exitKeys = this.validKeys(saved) ? saved.slice() : keys.slice();
                 this.editCombo(false);
                 this.renderCombo();
@@ -504,8 +536,30 @@
             details.appendChild(exit);
         },
 
+        featureLabels() {
+            return {
+                automations: this.t('feature_automations', 'Automations'),
+                keymap: this.t('feature_keymap', 'Key Mapping'),
+                proximity: this.t('feature_proximity', 'Proximity'),
+                roadsense: this.t('feature_roadsense', 'RoadSense'),
+                rear_view: this.t('feature_rear_view', 'Rear view in reverse'),
+                widgets: this.t('feature_widgets', 'Widgets'),
+                seat_positions: this.t('feature_seat_positions', 'Seat Positions'),
+                dashcam: this.t('feature_dashcam', 'Dashcam while driving'),
+                vehicle_assistance: this.t('feature_vehicle_assistance', 'Startup assistance'),
+                deterrence: this.t('feature_deterrence', 'Deterrence'),
+                remote_communication: this.t('feature_remote_communication', 'Remote voice & cabin audio'),
+                voice_assistant: this.t('feature_voice_assistant', 'Voice Assistant'),
+                navigation: this.t('feature_navigation', 'Navigation & trip guidance'),
+                updates: this.t('feature_updates', 'App updates'),
+                hotspot_autostart: this.t('feature_hotspot_autostart', 'Hotspot auto-start')
+            };
+        },
+
         renderStatus(status) {
             this.lastStatus = status;
+            if (status.active || status.restoring) this.visitSeen = true;
+            if (this.drawSimple()) return;
             const active = !!status.active;
             const restoring = !!status.restoring;
             const hidden = !!status.hidden;
@@ -535,23 +589,7 @@
                 meta.textContent = this.t('hero_desc', 'Temporarily hide selected third-party apps during a dealer visit. OverDrive stays on the car unless you turn on Hide OverDrive.');
             }
 
-            const labels = {
-                automations: this.t('feature_automations', 'Automations'),
-                keymap: this.t('feature_keymap', 'Key Mapping'),
-                proximity: this.t('feature_proximity', 'Proximity'),
-                roadsense: this.t('feature_roadsense', 'RoadSense'),
-                rear_view: this.t('feature_rear_view', 'Rear view in reverse'),
-                widgets: this.t('feature_widgets', 'Widgets'),
-                seat_positions: this.t('feature_seat_positions', 'Seat Positions'),
-                dashcam: this.t('feature_dashcam', 'Dashcam while driving'),
-                vehicle_assistance: this.t('feature_vehicle_assistance', 'Startup assistance'),
-                deterrence: this.t('feature_deterrence', 'Deterrence'),
-                remote_communication: this.t('feature_remote_communication', 'Remote voice & cabin audio'),
-                voice_assistant: this.t('feature_voice_assistant', 'Voice Assistant'),
-                navigation: this.t('feature_navigation', 'Navigation & trip guidance'),
-                updates: this.t('feature_updates', 'App updates'),
-                hotspot_autostart: this.t('feature_hotspot_autostart', 'Hotspot auto-start')
-            };
+            const labels = this.featureLabels();
             this.byId('smStats').hidden = !active;
             this.byId('smStatApps').textContent = String(packages.length);
             this.byId('smStatFeatures').textContent = features.length
@@ -621,6 +659,7 @@
             this.byId('smStartButton').disabled = value;
             this.byId('smEndButton').disabled = value;
             this.byId('smRefreshApps').disabled = value;
+            this.drawSimple();
         },
 
         // Hiding OverDrive takes it off the car's screen, this page too when it is open there: ask first.
@@ -690,6 +729,18 @@
             }
         },
 
+        async load() {
+            this.loadFailed = false;
+            try {
+                // The preset first: its apps are selected once the list arrives.
+                await Promise.all([this.loadStatus(), this.loadPreset().then(() => this.loadApps())]);
+            } catch (error) {
+                this.loadFailed = true;
+                if (!this.drawSimple()) this.notify(error.message || this.t('start_failed', 'Could not start Service Mode.'), 'error');
+            }
+            // loadStatus owns the one polling timer; never lose its handle.
+        },
+
         async init() {
             if (window.BYD && BYD.i18n && typeof BYD.i18n.onChange === 'function') {
                 BYD.i18n.onChange(() => this.onLocaleChange());
@@ -725,15 +776,10 @@
             }));
             this.byId('smComboSave').addEventListener('click', () => this.saveCombo());
             this.renderCombo();
-            try {
-                // The preset first: its apps are selected once the list arrives.
-                await Promise.all([this.loadStatus(), this.loadPreset().then(() => this.loadApps())]);
-            } catch (error) {
-                this.notify(error.message || this.t('start_failed', 'Could not start Service Mode.'), 'error');
-            }
-            // loadStatus owns the one polling timer; never lose its handle.
+            await this.load();
         }
     };
 
+    window.ServiceMode = page;
     document.addEventListener('DOMContentLoaded', () => page.init());
 })();
