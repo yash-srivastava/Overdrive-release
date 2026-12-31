@@ -547,6 +547,11 @@ public class TripAnalyticsManager {
             public double getRecordedDistanceKm() {
                 return recorder != null ? recorder.getTotalDistanceKm() : 0;
             }
+
+            @Override
+            public boolean sawVehicleSpeed() {
+                return recorder != null && recorder.sawVehicleSpeed();
+            }
         });
 
         // Recorder

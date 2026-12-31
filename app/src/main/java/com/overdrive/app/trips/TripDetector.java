@@ -37,6 +37,11 @@ public class TripDetector {
     static final long GPS_SPEED_MAX_AGE_MS = 10_000;
     static final long MIN_TRIP_DURATION_MS = 60_000;  // 1 minute
     static final double MIN_TRIP_DISTANCE_KM = 0.2;   // 200 meters
+    // A move the car's own sensors saw is a trip from 10 s and 20 m, such as a car moved in a
+    // garage or at a dealership (#2898). GPS alone keeps the floors above: parked jitter
+    // adds about 0.18 km a minute.
+    static final long MIN_SENSED_TRIP_DURATION_MS = 10_000;
+    static final double MIN_SENSED_TRIP_DISTANCE_KM = 0.02;
 
     // State machine
     enum State { IDLE, ACTIVE, PARK_PENDING }
@@ -87,6 +92,8 @@ public class TripDetector {
         void onTripDiscarded(TripRecord trip, String reason);
         /** Called before finalization to get the GPS distance from the recorder. */
         default double getRecordedDistanceKm() { return 0; }
+        /** Whether the car's own speed reading showed this trip moving; GPS speed does not count. */
+        default boolean sawVehicleSpeed() { return false; }
     }
 
     /**
@@ -540,6 +547,17 @@ public class TripDetector {
         // DI5: the car's own trip counters, when they followed the whole trip, replace our figures.
         applyDiLink5Counters();
 
+        // The car's own sensors saw it move: the odometer advanced, the DI5 counters counted,
+        // or the wheel speed read above 0. GPS alone does not count.
+        boolean carSawMove = odometerPairTrusted || activeTrip.diLink5CarCounters;
+        if (!carSawMove && listener != null) {
+            try {
+                carSawMove = listener.sawVehicleSpeed();
+            } catch (Exception e) {
+                logger.warn("Failed to read vehicle speed evidence: " + e.getMessage());
+            }
+        }
+
         // Compute efficiency if we have distance
         if (activeTrip.distanceKm > 0) {
             // Prefer kWh-based efficiency (direct BMS measurement)
@@ -565,21 +583,24 @@ public class TripDetector {
                 + ", kWh=" + String.format("%.2f", activeTrip.kwhStart) + "→" + String.format("%.2f", activeTrip.kwhEnd)
                 + ", elecCon=" + String.format("%.3f", activeTrip.elecConStart) + "→" + String.format("%.3f", activeTrip.elecConEnd)
                 + " (used=" + String.format("%.3f", activeTrip.getEnergyUsedKwh()) + " kWh"
-                + (activeTrip.hasMeteredEnergy() ? ", metered" : ", derived") + ")");
+                + (activeTrip.hasMeteredEnergy() ? ", metered" : ", derived") + ")"
+                + ", sensed move=" + carSawMove);
 
         // Check minimum thresholds
         long durationMs = activeTrip.endTime - activeTrip.startTime;
-        if (durationMs < MIN_TRIP_DURATION_MS) {
+        long minDurationMs = minTripDurationMs(carSawMove);
+        if (durationMs < minDurationMs) {
             VehicleTrace.trip(activeTrip, 5);
-            String reason = "Duration " + (durationMs / 1000) + "s < minimum " + (MIN_TRIP_DURATION_MS / 1000) + "s";
+            String reason = "Duration " + (durationMs / 1000) + "s < minimum " + (minDurationMs / 1000) + "s";
             logger.info("Trip discarded: " + reason);
             discardTrip(reason);
             return;
         }
 
-        if (activeTrip.distanceKm < MIN_TRIP_DISTANCE_KM) {
+        double minDistanceKm = minTripDistanceKm(carSawMove);
+        if (activeTrip.distanceKm < minDistanceKm) {
             VehicleTrace.trip(activeTrip, 6);
-            String reason = "Distance " + activeTrip.distanceKm + "km < minimum " + MIN_TRIP_DISTANCE_KM + "km";
+            String reason = "Distance " + activeTrip.distanceKm + "km < minimum " + minDistanceKm + "km";
             logger.info("Trip discarded: " + reason);
             discardTrip(reason);
             return;
@@ -601,6 +622,22 @@ public class TripDetector {
                 logger.error("Listener.onTripEnded failed: " + e.getMessage());
             }
         }
+    }
+
+    /** Shortest trip kept: 10 s when the car's own sensors saw it move, else 60 s. */
+    static long minTripDurationMs(boolean carSawMove) {
+        return carSawMove ? MIN_SENSED_TRIP_DURATION_MS : MIN_TRIP_DURATION_MS;
+    }
+
+    /** Shortest distance kept: 20 m when the car's own sensors saw it move, else 200 m. */
+    static double minTripDistanceKm(boolean carSawMove) {
+        return carSawMove ? MIN_SENSED_TRIP_DISTANCE_KM : MIN_TRIP_DISTANCE_KM;
+    }
+
+    /** Whether a finished trip is long enough to keep. Recovery applies the same floors. */
+    static boolean isLongEnough(long durationMs, double distanceKm, boolean carSawMove) {
+        return durationMs >= minTripDurationMs(carSawMove)
+                && distanceKm >= minTripDistanceKm(carSawMove);
     }
 
     /**

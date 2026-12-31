@@ -123,8 +123,9 @@ public class TripTelemetryRecorder {
     // snapshot whose speedKmh is simply the int 0 initialiser because the
     // BYDAutoSpeedDevice bind failed. Distance integration trusts the speed
     // channel only after that proof; until then GPS carries the distance. Reset
-    // per trip in startRecording so one bad trip can't poison the next.
-    private boolean speedChannelEverLive = false;
+    // per trip in startRecording so one bad trip can't poison the next. Volatile: the
+    // trip's finalize reads it as proof the car moved (sawVehicleSpeed).
+    private volatile boolean speedChannelEverLive = false;
     // DI5 only: the latest distinct GPS fix: its own trusted speed, position and checked speed (-1 unknown).
     private long diLink5FixId = 0L;
     private int diLink5FixRawKmh = -1;
@@ -566,6 +567,11 @@ public class TripTelemetryRecorder {
      */
     public double getTotalDistanceKm() {
         return totalDistanceKm;
+    }
+
+    /** Whether the car's own speed reading has shown this trip moving; GPS speed does not count. */
+    public boolean sawVehicleSpeed() {
+        return recording && speedChannelEverLive;
     }
 
     /**

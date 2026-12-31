@@ -1495,13 +1495,20 @@ public class TripDatabase {
      *  instead of treating it as an orphan whose file was deleted. */
     public static final String IMPORTED_PATH = "imported://no-telemetry";
 
-    // Minimum-trip thresholds, mirroring TripDetector.MIN_TRIP_DURATION_MS /
-    // MIN_TRIP_DISTANCE_KM. Recovery applies the SAME floor the live path uses so
-    // a tiny/idle telemetry file (e.g. a flushed but later-discarded short trip
-    // whose delete was skipped on a dropped volume) doesn't resurrect as a
-    // phantom trip in history + rollups + routes.
-    private static final long MIN_TRIP_DURATION_MS = 60_000L;
-    private static final double MIN_TRIP_DISTANCE_KM = 0.2;
+    /**
+     * Whether a journal shows the car's own speed above 0 (a DI5 GPS-fallback speed does not
+     * count). Recovery applies the live path's floors (TripDetector.isLongEnough) so a tiny/idle
+     * telemetry file (e.g. a flushed but later-discarded short trip whose delete was skipped on a
+     * dropped volume) doesn't resurrect as a phantom trip in history + rollups + routes; this is
+     * its only move evidence, as a journal has no end odometer.
+     */
+    static boolean journalSawVehicleSpeed(java.util.List<TelemetrySample> samples) {
+        for (TelemetrySample s : samples) {
+            if (s.hasVehicleSpeed() && s.speedKmh > 0) return true;
+        }
+        return false;
+    }
+
     // Elevation reconstruction uses the SAME ElevationEstimator as the live
     // scoring path (TripScoreEngine) — one implementation, one set of noise/
     // accuracy constants, instead of a hand-synced duplicate deadband here.
@@ -1760,8 +1767,8 @@ public class TripDatabase {
                 // marker before acting. The below-floor branch is DESTRUCTIVE
                 // (deletes row + file) and must never touch a live trip.
                 if (isActiveTripFileNow(absPath)) { skipped++; continue; }
-                if (recon.durationSeconds * 1000L < MIN_TRIP_DURATION_MS
-                        || recon.distanceKm < MIN_TRIP_DISTANCE_KM) {
+                if (!TripDetector.isLongEnough(recon.durationSeconds * 1000L, recon.distanceKm,
+                        journalSawVehicleSpeed(reconstruction.samples))) {
                     // Mirror the live discard path: a below-threshold trip
                     // leaves no history — drop the half-open row AND its file.
                     // Under the monitor, RE-READ the row first: if the live
@@ -1852,10 +1859,10 @@ public class TripDatabase {
             if (isActiveTripFileNow(absPath)) { skipped++; continue; }
 
             // Same minimum-trip thresholds the live path enforces (TripDetector
-            // MIN_TRIP_DURATION_MS / MIN_TRIP_DISTANCE_KM), so a tiny/idle junk
-            // file can't become a phantom trip polluting history + rollups.
-            if (t.durationSeconds * 1000L < MIN_TRIP_DURATION_MS
-                    || t.distanceKm < MIN_TRIP_DISTANCE_KM) { skipped++; continue; }
+            // isLongEnough), so a tiny/idle junk file can't become a phantom trip
+            // polluting history + rollups.
+            if (!TripDetector.isLongEnough(t.durationSeconds * 1000L, t.distanceKm,
+                    journalSawVehicleSpeed(freshRecon.samples))) { skipped++; continue; }
 
             // Start-time key catches the import-then-recover dup (imported row
             // shares this trip's start_time but no path/basename/distance match).
