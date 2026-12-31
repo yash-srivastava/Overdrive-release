@@ -133,6 +133,39 @@ public class AvcHalWarmupLaunchGateTest {
         assertFalse(AvcLaunchGate.coldOpen(RUNNING, true, viewUp).start);
     }
 
+    // ── The HAL settle wait (#2898) ──────────────────────────────────────────────────────────────────────────────
+
+    @Test
+    public void theSettleWaitFollowsOnlyAStartHereBydsViewOrAFreshAccOn() {
+        long settled = 4_000L; // AvcHalWarmup.HAL_WARMUP_DELAY_MS
+        // In D nothing is started here: with BYD's view known down and ACC on long enough, the camera opens at once.
+        assertFalse(AvcHalWarmup.settles(false, Boolean.FALSE, false, settled));
+        assertFalse(AvcHalWarmup.settles(false, Boolean.FALSE, false, 60_000L));
+        // A start or bring-to-front here, BYD's view up or unreadable, or BYD100F: the wait stays.
+        assertTrue(AvcHalWarmup.settles(true, Boolean.FALSE, false, 60_000L));
+        assertTrue(AvcHalWarmup.settles(false, Boolean.TRUE, false, 60_000L));
+        assertTrue(AvcHalWarmup.settles(false, null, false, 60_000L));
+        assertTrue(AvcHalWarmup.settles(false, Boolean.FALSE, true, 60_000L));
+        // ACC on for less than the settle time, off, or its on-edge unknown: the wait stays.
+        assertTrue(AvcHalWarmup.settles(false, Boolean.FALSE, false, settled - 1));
+        assertTrue(AvcHalWarmup.settles(false, Boolean.FALSE, false, -1L));
+    }
+
+    @Test
+    public void theSettleCheckSitsBetweenTheLaunchDecisionAndTheWait() throws IOException {
+        String src = read("app/src/main/java/com/overdrive/app/camera/AvcHalWarmup.java");
+        assertOrdered(method(src, "public boolean warmupAndWait(\n            java.util.function.BooleanSupplier stillRequired)",
+                        "\n    private static boolean isWarmupStillRequired("),
+                "final AvcLaunchGate.Car car = AvcLaunchGate.Car.now();",
+                "AvcLaunchGate.coldOpen(",
+                "launched = launchAvc();",
+                "AVC warmup owner retired after launch decision",
+                "if (!settles(launchAttempted, car.viewUp, ReverseViewCameraGate.appliesHere(), accOnForMs())) {",
+                "lastWarmupCompletedNanos = System.nanoTime();",
+                "return true;",
+                "Thread.sleep(HAL_WARMUP_DELAY_MS)");
+    }
+
     // ── Every start and force-stop asks first ────────────────────────────────────────────────────────────────────
 
     @Test

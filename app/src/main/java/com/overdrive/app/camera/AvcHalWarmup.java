@@ -359,8 +359,9 @@ public class AvcHalWarmup {
                 // Decided after the probe, the car as it is now (it may have left P meanwhile): com.byd.avc is
                 // started only parked and never over BYD's camera view, and brought to the front only with ACC off.
                 // Started out of R, BYD's view would stay up until the steering-wheel camera key (AvcLaunchGate).
+                final AvcLaunchGate.Car car = AvcLaunchGate.Car.now();
                 final AvcLaunchGate.ColdOpen start = AvcLaunchGate.coldOpen(
-                        beforeLaunch.state != AvcProbeState.RUNNING, recoveryRequested, AvcLaunchGate.Car.now());
+                        beforeLaunch.state != AvcProbeState.RUNNING, recoveryRequested, car);
                 final boolean recoveryLaunch = start.bringToFront;
                 boolean launchAttempted = start.start;
                 if (start.refusal != null) {
@@ -396,6 +397,12 @@ public class AvcHalWarmup {
                 if (!isWarmupStillRequired(stillRequired)) {
                     logger.info("AVC warmup owner retired after launch decision");
                     return false;
+                }
+                if (!settles(launchAttempted, car.viewUp, ReverseViewCameraGate.appliesHere(), accOnForMs())) {
+                    lastWarmupCompletedNanos = System.nanoTime();
+                    logger.info("AVC warmup: nothing started here, BYD's camera view isn't up and ACC has been on "
+                        + HAL_WARMUP_DELAY_MS + " ms; opening the camera without the HAL settle wait");
+                    return true;
                 }
 
                 try {
@@ -480,6 +487,24 @@ public class AvcHalWarmup {
                 coldOpenWarmupInProgress = false;
             }
         }
+    }
+
+    /**
+     * Whether a cold open waits {@link #HAL_WARMUP_DELAY_MS} first: after com.byd.avc was started or brought forward
+     * here, while BYD's camera view is up or unreadable, on BYD100F (its own view also opens on P->D, #1001), or before
+     * ACC has been on that long ({@code accOnForMs} -1: off or unknown). Otherwise nothing settles and D records at once
+     * (#2898).
+     */
+    static boolean settles(boolean launchAttempted, Boolean viewUp, boolean byd100fAvmPath, long accOnForMs) {
+        return launchAttempted || !Boolean.FALSE.equals(viewUp) || byd100fAvmPath
+                || accOnForMs < HAL_WARMUP_DELAY_MS;
+    }
+
+    /** How long ACC has been on by this process's reports; -1 while it is off or its on-edge is unknown. */
+    private static long accOnForMs() {
+        long edge = AccMonitor.lastAccOnEdgeElapsedMs();
+        if (!AccMonitor.isAccOn() || edge <= 0L) return -1L;
+        return android.os.SystemClock.elapsedRealtime() - edge;
     }
 
     private static boolean isWarmupStillRequired(
