@@ -20,10 +20,10 @@ class Clock extends Date {
 
 function el() {
     const cls = {}, attr = {};
-    return { cls, attr, textContent: '', innerHTML: '', value: '', checked: false, disabled: false, style: {}, dataset: {}, href: '',
+    return { cls, attr, on: {}, textContent: '', innerHTML: '', value: '', checked: false, disabled: false, style: {}, dataset: {}, href: '',
         classList: { toggle(c, v) { cls[c] = v === undefined ? !cls[c] : !!v; }, add(c) { cls[c] = true; }, remove(c) { cls[c] = false; }, contains: c => !!cls[c] },
         setAttribute(k, v) { attr[k] = v; }, getAttribute: k => (k in attr ? attr[k] : null), removeAttribute(k) { delete attr[k]; },
-        querySelector: () => null, querySelectorAll: () => [], closest: () => null, addEventListener() {}, appendChild() { this.innerHTML += '<child>'; }, insertBefore() {}, focus() {} };
+        querySelector: () => null, querySelectorAll: () => [], closest: () => null, addEventListener(n, f) { this.on[n] = f; }, appendChild() { this.innerHTML += '<child>'; }, insertBefore() {}, focus() {} };
 }
 
 function open(ui, o) {
@@ -32,7 +32,7 @@ function open(ui, o) {
     const on = (name, fn) => { (state.events[name] = state.events[name] || []).push(fn); };
     const sandbox = {
         console, Promise, Date: Clock, setTimeout: fn => { state.timers.push(fn); return 0; }, clearTimeout() {}, setInterval: fn => { state.tick = fn; }, clearInterval() {},
-        location: { hash: '' }, URL: { createObjectURL: () => 'blob:x', revokeObjectURL() {} }, scrollTo() {}, addEventListener: on,
+        location: { hash: state.hash || '' }, URL: { createObjectURL: () => 'blob:x', revokeObjectURL() {} }, scrollTo() {}, addEventListener: on,
         document: { hidden: false, activeElement: null, addEventListener: on, removeEventListener() {}, createElement: el, head: el(), body: el(),
             documentElement: { getAttribute: n => (n === 'data-od-ui' ? state.ui || null : n === 'data-android-embed' && state.embed ? '1' : null), hasAttribute: () => false },
             getElementById: id => (id === 'odAdvHere' ? null : get(id)), querySelector: () => null, querySelectorAll: () => [] },
@@ -78,6 +78,17 @@ async function loaded(latest, o) {
     await answer(env, '/api/parking/status', status(Object.assign(latest ? (latest.open ? { current: latest } : { latest }) : {}, o.status)));
     await answer(env, '/api/parking/sessions?', { success: true, sessions: o.rows || (latest ? [latest, EARLIER] : []), total: 2 });
     if (o.detail) await answer(env, '/api/parking/sessions/' + latest.sessionId, Object.assign({ session: latest, events: [], assets: {} }, o.detail));
+    return env;
+}
+
+/** One parking opened by its link. `more()` is a tap on More details. */
+async function one(s, o) {
+    o = o || {};
+    const env = open('ui' in o ? o.ui : 'simple', { hash: '#/session/' + s.sessionId, answer: o.answer !== false });
+    env.sandbox.Parking.init();
+    await answer(env, '/api/parking/sessions/' + s.sessionId, 'reply' in o ? o.reply : Object.assign({ session: s, events: [], neighbours: [], assets: {} }, o.detail), o.http);
+    env.page = () => env.get('pkDetailView').innerHTML;
+    env.more = () => { env.get('pkMoreToggle').on.click(); return env.get('pkMoreBody').innerHTML; };
     return env;
 }
 
@@ -305,11 +316,100 @@ async function loaded(latest, o) {
             if (!sent) assert.ok(input.checked && !input.disabled, 'the switch is back on');
         }
     }
+    // ---- one parking: Simple has its own, Advanced and classic keep theirs
+    const clip = (n, o) => Object.assign({ filename: n + '.mp4', timestamp: NOW - 4 * H + n * 60000, peakSeverity: 'NOTICE', cameras: ['left'], personCount: 0, vehicleCount: 1 }, o);
+    const beside = o => Object.assign({ side: 3, kind: 'NEIGHBOUR', classGroup: 'VEHICLE', confirmed: true, status: 'ARRIVED', frames: [] }, o);
+    const FOUR = { mosaic: '/p/m', front: '/p/f', left: '/p/l' };
+    for (const ui of [null, 'advanced']) {
+        const env = await one(session(), { ui });
+        assert.ok(env.page().includes('Neighbours') && !env.page().includes('pkMore') && env.page().includes('Recordings'));
+        env.sandbox.confirm = () => false;
+        env.get('pkDeleteBtn').on.click(); await flush();
+        assert.strictEqual(env.state.asked.length, 0);
+        await mode(env, 'simple');
+        assert.ok(env.page().includes('pkMore') && env.state.requests.filter(r => r.url.endsWith('/sessions/a')).length === 1, 'drawn again, not read again');
+        await mode(env, ui);
+        assert.ok(!env.page().includes('pkMore'));
+    }
+    // ---- a parking that could not be read is not a missing one; classic says what it said
+    for (const [ui, o, text, retry] of [['simple', { reply: null }, 'detail_failed', true], ['advanced', { reply: {}, http: 500 }, 'detail_failed', true], ['simple', { reply: {}, http: 404 }, 'detail_gone', true], [null, { reply: null }, 'No parking sessions yet', false]]) {
+        const page = (await one(session(), Object.assign({ ui }, o))).page();
+        assert.ok(page.includes(text) && page.includes('pkDetailRetry') === retry, page);
+    }
+    // ---- what happened: in order, one line for a vehicle and its clip, nothing of a vehicle the detector doubted
+    {
+        const at = m => NOW - 4 * H + m * 60000;
+        const env = await one(session({ eventCount: 4 }), { detail: { events: [clip(30, { peakSeverity: 'ALERT' }), clip(20, { personCount: 1 }), clip(10)], assets: { arrived: FOUR }, neighbours: [
+            beside({ arrivedMs: at(10), arrivalEvent: '10.mp4' }), beside({ status: 'DEPARTED', departedMs: at(20), departureEvent: '20.mp4' }), beside({ side: 1, classGroup: 'BIKE', status: 'DEPARTED', arrivedMs: at(5), departedMs: at(25), departureEvent: 'gone.mp4' }),
+            beside({ side: 0, status: 'STILL_THERE' }), beside({ side: 2, confirmed: false, arrivedMs: at(7) }), beside({ kind: 'CLOSE_PASS', classGroup: 'PERSON', status: 'PASSED' })] } });
+        const page = env.page(), list = page.slice(page.indexOf('id="pkHappened"'), page.indexOf('id="pkPhotos"'));
+        assert.deepStrictEqual(list.match(/<b>.*?<\/b>/g).map(x => x.replace(/<[^>]*>/g, '')), ['arrived(Bike,where_right)', 'arrived(Vehicle,where_left)', 'Person · Left', 'left(Bike,where_right)', 'Vehicle · Left']);
+        assert.strictEqual((list.match(/data-parking-clip/g) || []).length, 3);
+        assert.ok(list.includes('left(Vehicle,where_left)'), 'said under the person of the same clip');
+        assert.ok(list.includes('events.severity_alert') && list.includes('clips_gone'), 'four events, three clips left');
+        assert.ok(page.includes('>4</div>') && /detail-stat-value">4<\/div><div class="detail-stat-label">vehicles/.test(page));
+        // More details: written when opened, kept when the page is drawn again, closed for the next parking.
+        assert.strictEqual(env.get('pkMoreBody').innerHTML, '');
+        const more = env.more();
+        assert.ok(more.includes('pk-lanes') && more.includes('/p/f') && more.includes('cameras') && more.includes('parkingSessionId=a'));
+        const redrawn = () => { delete env.els.pkMoreBody; delete env.els.pkMoreToggle; };
+        await mode(env, 'advanced'); redrawn(); await mode(env, 'simple');
+        assert.ok(env.get('pkMoreBody').innerHTML.includes('pk-lanes'));
+        redrawn(); env.state.events.hashchange.forEach(f => f());
+        await answer(env, '/api/parking/sessions/a', { session: session(), events: [], neighbours: [], assets: {} });
+        assert.strictEqual(env.get('pkMoreBody').innerHTML, '');
+        assert.strictEqual(env.get('pkMoreToggle').attr['aria-expanded'], undefined);
+    }
+    // ---- nothing seen is said only when Sentry watched; guessed ends and unset clocks give no time
+    {
+        for (const [sentryState, title, watch, tile] of [['armed', 'no_sentry_events', true, true], ['unknown', 'no_sentry_info', true, false], ['lock_wait', 'no_sentry_info', true, false], ['surveillance_off', 'not_watching', false, false]]) {
+            const page = (await one(session({ sentryState }))).page();
+            assert.ok(page.includes(title) && page.includes('view=timeline') === watch && page.includes('Sentry events<') === tile, sentryState);
+        }
+        let page = (await one(session({ endTrigger: 'recovered' }))).page();
+        assert.ok(page.includes('end_unknown') && !page.includes('17:30') && !page.includes('Parked for'));
+        page = (await one(session({ clockUntrusted: true, eventCount: 1 }), { detail: { events: [clip(3)], assets: { arrived: FOUR } } })).page();
+        assert.ok(page.includes('date_unknown') && !/\d\d:\d\d/.test(page) && !page.includes('view=timeline'), page);
+        page = (await one(session({ gps: {}, place: null }))).page();
+        assert.ok(page.includes('Location unavailable') && !page.includes('maps.google'));
+        page = (await one(session({ open: true, endedMs: 0 }))).page();
+        assert.ok(page.includes('since(14:30)') && !page.includes('pkDeleteBtn') && !page.includes('&end='));
+    }
+    // ---- leaving the page answers No to what it was asking
+    {
+        const env = await one(session()), closed = [];
+        env.sandbox.BYD.utils._modalStack = [{}];
+        env.sandbox.BYD.utils._dismissTopModal = v => { closed.push(v); env.sandbox.BYD.utils._modalStack.pop(); };
+        env.state.events.hashchange.forEach(f => f());
+        assert.deepStrictEqual(closed, [false]);
+    }
+    // ---- energy: "used" already says the direction, "charged" does not
+    for (const [energy, text] of [[{ kwh: -0.82, socDelta: -1 }, '>0.82 kWh'], [{ kwh: -0.3, socDelta: 1, charged: true }, '>−0.30 kWh']]) {
+        const more = (await one(session({ energy: Object.assign({ measurable: true, source: 'bms' }, energy) }))).more();
+        assert.ok(more.includes(text), more);
+    }
+    // ---- the signs: what was read and how sure; read again only when the car can
+    for (const [running, again] of [[true, true], [false, false]]) {
+        const env = await one(session({ signageState: 'done', signage: { found: true, label: 'Level B2', level: 'B2', confidence: 0.86, evidence: [{ text: 'B2' }] } }));
+        await answer(env, '/api/parking/status', status({ running }));
+        const more = env.more();
+        assert.ok(more.includes('“B2”') && more.includes('sure(86%)') && more.includes('<small class="pk-location">') && !more.includes('pk-card-title') && more.includes('pkReadAgainBtn') === again, more);
+    }
+    // ---- delete: asked first, sent once said yes
+    for (const yes of [false, true]) {
+        const env = await one(session(), { answer: yes });
+        env.get('pkDeleteBtn').on.click(); await flush();
+        assert.deepStrictEqual(env.state.asked, ['delete_title']);
+        assert.strictEqual(env.state.requests.filter(r => r.options.method === 'DELETE').length, yes ? 1 : 0);
+    }
     // ---- texts and markup
     {
         const used = new Set();
         for (const m of (web('shared/parking-simple.js') + html).matchAll(/parking\.simple\.([a-z_]+)/g)) used.add(m[1]);
         for (const m of web('shared/parking-simple.js').matchAll(/(?:ts|count)\(([^;]*?)\)/g)) for (const k of m[1].matchAll(/'([a-z_]+)'/g)) used.add(k[1]);
+        for (const k of ['delete', 'deleted']) assert.ok(web('shared/parking.js').includes("'parking.simple." + k + "'")) || used.add(k);
+        for (const m of web('shared/parking-simple.js').matchAll(/(?:add\([^\n]*|head\()'([a-z_]+)'\)/g)) used.add(m[1]);
+        for (const side of ['front', 'right', 'rear', 'left', 'near']) used.add('where_' + side);
         for (const m of web('shared/parking-simple.js').match(/const key = failed[^;]*;/)[0].matchAll(/'([a-z_]+)'/g)) used.add(m[1]);
         for (const k of Object.keys(en)) assert.ok(used.has(k), 'unused text ' + k);
         for (const m of html.matchAll(/data-i18n="parking\.simple\.([a-z_]+)"/g)) assert.ok(en[m[1]], 'missing text ' + m[1]);

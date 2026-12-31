@@ -1,6 +1,6 @@
 /**
  * New interface of the Parking page (#1944): the parking under way (where the car is) or the last one (what happened
- * meanwhile), then the earlier ones. parking.js reads the data and calls draw() when some of it changed.
+ * meanwhile), then the earlier ones; and one parking on its own. parking.js reads the data and calls draw() when some of it changed.
  * Nothing here runs in classic. Chrome 58: no optional chaining, no flex gap.
  */
 (function () {
@@ -11,7 +11,7 @@
     const SHIELD = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>';
     const SEVERITY = { CRITICAL: 0, ALERT: 1, NOTICE: 2 };
     let queued = false, isSimple = false, classicDays = 30, busy = false, settling = false, listKey = null;
-    let detail = null, detailKey = null, map = null, mapKey = '';
+    let detail = null, detailKey = null, map = null, mapKey = '', moreFor = 0;
 
     const $ = (id) => document.getElementById(id);
     const mode = () => document.documentElement.getAttribute('data-od-ui');
@@ -60,6 +60,7 @@
     // The head unit's clock was not set yet: no date and no duration to show.
     const dayOf = (s) => (s.clockUntrusted ? ts('date_unknown') : day(s.startedMs));
     const times = (s) => (s.clockUntrusted ? '' : P.fmtTime(s.startedMs) + (endKnown(s) ? ' – ' + P.fmtTime(s.endedMs) : ''));
+    const since = (s) => ts('since', { time: (day(s.startedMs) === day(Date.now()) ? '' : day(s.startedMs) + ', ') + P.fmtTime(s.startedMs) });
     const duration = (s) => (s.clockUntrusted || !(s.open || endKnown(s)) ? '' : P.fmtDur((s.endedMs || Date.now()) - s.startedMs));
 
     /**
@@ -160,9 +161,8 @@
         $('pkLast').classList.toggle('is-live', live);
         $('pkLastBtn').onclick = () => { location.hash = '#/session/' + encodeURIComponent(s.sessionId); };
         if (live) {
-            const today = !s.clockUntrusted && day(s.startedMs) === P.t('tlview.today');
             html('pkLastWhen', '<i class="pk-dot" aria-hidden="true"></i>' + facts([P.t('parking.now_parked'),
-                s.clockUntrusted ? '' : ts('since', { time: (today ? '' : day(s.startedMs) + ', ') + P.fmtTime(s.startedMs) })]));
+                s.clockUntrusted ? '' : since(s)]));
             html('pkLastTitle', '<span class="pk-location">' + esc(place(s)) + '</span>');
             html('pkLastSub', level ? '<b class="pk-level pk-location">' + esc(level) + '</b>' : '');
         } else {
@@ -209,30 +209,42 @@
 
     const LABELS = [['personCount', 'person'], ['vehicleCount', 'vehicle'], ['bikeCount', 'bike'], ['animalCount', 'animal']];
 
+    /** The photos the car took: one picture of the four cameras, or the first camera there is. */
+    function photos(s, assets) {
+        const shots = s.snapshots || {}, list = [];
+        const add = (set, at, label) => {
+            const src = set && (set.mosaic || set.front || set.right || set.rear || set.left);
+            if (src) list.push({ src: src, at: at, label: label, set: set });
+        };
+        add(assets.arrived, shots.arrivedMs || s.startedMs, ts('you_parked'));
+        // Taken at any unlock or door: a return only when the parking ended there.
+        const back = endKnown(s) && shots.returnedMs && s.endedMs - shots.returnedMs < 600000;
+        add(assets.returned, shots.returnedMs || s.endedMs, ts(back ? 'came_back' : 'opened'));
+        return list;
+    }
+
+    /** What Sentry saw on a clip, and from which side. */
+    function eventLabel(e) {
+        const seen = LABELS.filter((l) => e[l[0]] > 0)[0];
+        return [seen ? P.t('parking.' + seen[1]) : P.t('tlview.kindMotion'),
+            e.cameras ? String(e.cameras).split(',').map((c) => P.t('parking.side_' + c)).join(', ') : ''];
+    }
+
     /** The parking in pictures, in order: the photos and the two most serious clips. */
     function strip(s, d) {
         if (!d) {
             html('pkStrip', '');
             return;
         }
-        const shots = s.snapshots || {}, items = [], assets = d.assets || {};
-        const photo = (set, at, label) => {
-            const src = set && (set.mosaic || set.front || set.right || set.rear || set.left);
-            if (src) items.push({ at: at, html: '<div class="pk-shot"><button type="button" class="pk-shot-img" data-lightbox data-screenshot-private data-img="' + esc(src) + '" aria-label="' + esc(label) + '"></button>', label: esc(label) });
-        };
-        photo(assets.arrived, shots.arrivedMs || s.startedMs, ts('you_parked'));
-        // Taken at any unlock or door: a return only when the parking ended there.
-        const back = endKnown(s) && shots.returnedMs && s.endedMs - shots.returnedMs < 600000;
-        photo(assets.returned, shots.returnedMs || s.endedMs, ts(back ? 'came_back' : 'opened'));
+        const items = photos(s, d.assets || {}).map((p) => ({ at: p.at, label: esc(p.label),
+            html: '<div class="pk-shot"><button type="button" class="pk-shot-img" data-lightbox data-screenshot-private data-img="' + esc(p.src) + '" aria-label="' + esc(p.label) + '"></button>' }));
         const rank = (e) => (e.peakSeverity in SEVERITY ? SEVERITY[e.peakSeverity] : 3);
         const events = (d.events || []).filter((e) => e.filename).sort((a, b) => rank(a) - rank(b) || a.timestamp - b.timestamp);
         const picked = events.slice(0, 2).sort((a, b) => a.timestamp - b.timestamp);
         picked.forEach((e, i) => {
-            const seen = LABELS.filter((l) => e[l[0]] > 0)[0];
-            const cameras = e.cameras ? String(e.cameras).split(',').map((c) => P.t('parking.side_' + c)).join(', ') : '';
             const more = i === picked.length - 1 && events.length > 2 ? ts('more', { count: events.length - 2 }) : '';
             const thumb = e.heroThumbnailUrl || e.thumbnailUrl;
-            items.push({ at: e.timestamp, more: more, label: facts([seen ? P.t('parking.' + seen[1]) : P.t('tlview.kindMotion'), cameras]),
+            items.push({ at: e.timestamp, more: more, label: facts(eventLabel(e)),
                 html: '<a class="pk-shot" href="events.html?file=' + encodeURIComponent(e.filename) + '" data-parking-clip="' + esc(e.filename) + '"><span class="pk-shot-img is-event" data-screenshot-private'
                     + (thumb ? ' data-img="' + esc(thumb) + '"' : '') + '>' + PLAY + '</span>' });
         });
@@ -326,6 +338,122 @@
         $('pkFirstBtn').onclick = turnOn;
     }
 
+    // ---------------------------------------------------------------- one parking
+
+    /** A time of this parking, with its day once it is another one. */
+    function clock(s, ms) {
+        if (s.clockUntrusted || !ms) return '';
+        return (day(ms) === day(s.startedMs) ? '' : day(ms) + ', ') + P.fmtTime(ms);
+    }
+
+    const picture = (src, label) => '<button type="button" class="pk-still" data-lightbox data-screenshot-private data-img="' + esc(src) + '" aria-label="' + esc(label) + '"></button>';
+
+    /** Everything between the page's header and its Delete button. */
+    function oneParking(d) {
+        const s = d.session, events = (d.events || []).filter((e) => e.filename), n = Math.max(s.eventCount || 0, events.length);
+        const saw = sentry(s, n), used = battery(s), level = P.levelOf(s), maps = P.mapsUrl(s), long = duration(s);
+        // A vehicle the detector was not sure of is under More details, marked as such.
+        const next = (d.neighbours || []).filter((x) => x.kind !== 'CLOSE_PASS' && x.confirmed !== false);
+        const when = s.open ? [P.t('parking.now_parked'), s.clockUntrusted ? '' : since(s)]
+            : [[dayOf(s), times(s)].filter(Boolean).join(', '), endKnown(s) ? '' : ts('end_unknown')];
+        const stat = (value, label) => '<div class="detail-stat"><div class="detail-stat-value">' + esc(value) + '</div><div class="detail-stat-label">' + esc(label) + '</div></div>';
+        // Nothing to watch when Sentry was off; when it is not known, there may be.
+        const start = Number(s.startedMs), watch = start > 0 && !s.clockUntrusted && !(saw.kind === 'off' && saw.row);
+        return '<div class="detail-summary"><div class="detail-title pk-location">' + esc(place(s)) + '</div>'
+            + (level ? '<div class="pk-level pk-location">' + esc(level) + '</div>' : '')
+            + '<div class="detail-subtitle">' + facts(when) + '</div><div class="detail-summary-grid">'
+            + (long ? stat(long, P.t('parking.stat_parked_for')) : '')
+            + (saw.kind === 'off' ? '' : stat(n, P.t('parking.events')))
+            + (used ? stat(used.value, used.charged ? P.t('parking.soc_charged') : ts('battery_used')) : '')
+            + (next.length ? stat(next.length, ts('vehicles')) : '') + '</div>' + precision(s)
+            + (maps || watch ? '<div class="pk-acts">' + (maps ? '<a class="btn btn-secondary" target="_blank" rel="noopener" href="' + esc(maps) + '">' + esc(P.t('charge.view_on_map')) + '</a>' : '')
+                + (watch ? '<a class="btn btn-secondary" href="events.html?view=timeline&t=' + start + (s.endedMs > start ? '&end=' + Number(s.endedMs) : '') + '">' + esc(ts('watch')) + '</a>' : '') + '</div>' : '')
+            + '</div>' + happened(s, events, next, saw, n) + pictures(s, d.assets || {})
+            + '<div class="card" id="pkMore"><button type="button" class="ts-open" id="pkMoreToggle" aria-expanded="false" aria-controls="pkMoreBody"><span><span>' + esc(P.t('trip.simple.more')) + '</span><small>'
+            + esc(ts('more_hint')) + '</small></span>' + CHEVRON + '</button><div id="pkMoreBody"></div></div>';
+    }
+
+    /**
+     * Sentry clips, and vehicles that came or went, in order. The car notices a vehicle on a clip: one line for both,
+     * said as the vehicle's when there is nothing else on that clip.
+     */
+    function happened(s, events, next, saw, n) {
+        const changes = [], rows = [];
+        next.forEach((x) => {
+            const add = (at, clip, key) => {
+                const what = P.t(x.classGroup === 'BIKE' ? 'parking.bike' : 'parking.vehicle'), frame = (x.frames || [])[0];
+                if (at) changes.push({ at: at, clip: clip, text: ts(key, { what: what, where: ts('where_' + (['front', 'right', 'rear', 'left'][x.side] || 'near')) }),
+                    img: frame ? '/parking/asset/' + encodeURIComponent(s.sessionId) + '/' + encodeURIComponent(frame.name) : '' });
+            };
+            add(x.arrivedMs, x.arrivalEvent, 'arrived');
+            add(x.departedMs, x.departureEvent, 'left');
+        });
+        events.forEach((e) => {
+            const same = changes.filter((c) => c.clip === e.filename).map((c) => c.text);
+            const alone = same.length && !e.personCount && !e.bikeCount && !e.animalCount;
+            const severe = { CRITICAL: 'events.severity_critical', ALERT: 'events.severity_alert' }[e.peakSeverity];
+            rows.push({ at: e.timestamp, clip: e.filename, img: e.heroThumbnailUrl || e.thumbnailUrl, title: alone ? same : eventLabel(e),
+                sub: [P.t('genai.history_event_sentry'), severe ? P.t(severe) : ''].concat(alone ? [] : same) });
+        });
+        const listed = events.map((e) => e.filename);
+        changes.filter((c) => listed.indexOf(c.clip) < 0).forEach((c) => rows.push({ at: c.at, img: c.img, title: [c.text], sub: [] }));
+        rows.sort((a, b) => a.at - b.at);
+        const lost = n > events.length ? '<p class="pk-lost">' + esc(ts('clips_gone')) + '</p>' : '';
+        return '<h3 class="day-header">' + esc(ts('happened')) + '</h3><div class="card ts-day" id="pkHappened">' + rows.map((r) => {
+            const thumb = '<span class="pk-ev-thumb" data-screenshot-private' + (r.img ? ' data-img="' + esc(r.img) + '"' : '') + '></span>';
+            const text = '<span class="pk-ev-main"><b>' + facts(r.title) + '</b><small>' + facts([clock(s, r.at)].concat(r.sub)) + '</small></span>';
+            return r.clip ? '<a class="ts-row" href="events.html?file=' + encodeURIComponent(r.clip) + '" data-parking-clip="' + esc(r.clip) + '">' + thumb + text + '<span class="btn btn-secondary">' + esc(P.t('tlview.ariaPlay')) + '</span></a>'
+                : '<div class="ts-row">' + thumb + text + '</div>';
+        }).join('') + (rows.length && saw.kind !== 'off' ? '' : '<p class="pk-lost">' + facts([saw.title, saw.why]) + '</p>') + lost + '</div>';
+    }
+
+    function pictures(s, assets) {
+        const list = photos(s, assets);
+        return !list.length ? '' : '<div class="summary-card" id="pkPhotos"><h3>' + esc(ts('photos_title')) + '</h3><div class="pk-stills">'
+            + list.map((p) => '<div>' + picture(p.src, p.label) + '<b>' + esc(p.label) + '</b><small>' + esc(clock(s, p.at)) + '</small></div>').join('') + '</div></div>';
+    }
+
+    /** More details: written, and its photos read, only once opened. */
+    function moreBody(d) {
+        const s = d.session, cell = (value, label) => (value ? '<div class="ts-cell"><b><bdi>' + esc(value) + '</bdi></b><span>' + esc(label) + '</span></div>' : '');
+        const cameras = photos(s, d.assets || {}).filter((p) => p.set.mosaic).map((p) => '<div class="pk-each"><small>' + facts([p.label, clock(s, p.at)]) + '</small><div class="pk-tiles">'
+            + ['front', 'right', 'rear', 'left'].filter((k) => p.set[k]).map((k) => '<button type="button" class="pk-tile" data-lightbox data-screenshot-private data-img="' + esc(p.set[k]) + '" aria-label="' + esc(P.t('parking.side_' + k)) + '"></button>').join('') + '</div></div>').join('');
+        // "Energy used" already gives the direction.
+        const energy = (P.fmtEnergy(s) || '').replace(s.energy && s.energy.charged ? '' : /−/g, '');
+        const head = (key) => '<h3>' + esc(ts(key)) + '</h3>';
+        return '<div class="ts-cells">' + cell(energy, energy && P.energyLabel(s)) + cell(P.gpsText(s), ts('position'))
+            + cell(P.t('parking.sentry_' + (s.sentryState || 'unknown')), P.t('parking.sentry_label')) + cell(P.triggerLabel(s.endTrigger), ts('ended')) + '</div>' + P.signageCard(s)
+            + ((d.neighbours || []).length ? head('around') + P.neighbourLanes(s, d.neighbours).replace(/class="pk-frame"/g, '$& data-screenshot-private') : '') + (cameras ? head('cameras') + cameras : '')
+            + ((d.events || []).length ? '<a class="btn btn-secondary" href="events.html?filter=sentry&parkingSessionId=' + encodeURIComponent(s.sessionId) + '">' + esc(ts('clips')) + '</a>' : '');
+    }
+
+    /** Level and bay, with what was read on the signs. */
+    function signs(s, st, canRead) {
+        const sign = s.signage || {}, read = (sign.evidence || []).slice(0, 4).map((e) => '“' + e.text + '”').join(', ');
+        return '<div class="pk-signs" id="pkSignageCard"><span><b>' + esc(ts('signs_title')) + '</b><small' + (st === 'found' ? ' class="pk-location"' : '') + '>'
+            + (st === 'found' ? facts([P.levelOf(s), read, ts('sure', { value: Math.round((sign.confidence || 0) * 100) + '%' })]) : esc(P.t('parking.signage_' + st))) + '</small></span>'
+            + (canRead ? '<button type="button" class="btn btn-secondary" id="pkReadAgainBtn">' + esc(P.t('parking.read_again')) + '</button>' : '') + '</div>';
+    }
+
+    /** Closed each time a parking is opened, whatever the way; kept when the same one is drawn again. */
+    function bindDetail(d) {
+        const button = $('pkMoreToggle'), body = $('pkMoreBody');
+        if (!button) return;
+        const paint = () => {
+            const open = moreFor === state.detailRequest;
+            button.setAttribute('aria-expanded', open ? 'true' : 'false');
+            body.innerHTML = open ? moreBody(d) : '';
+            if (!open) return;
+            P.hydrateImages(body);
+            P.bindReadAgain(d.session);
+        };
+        button.addEventListener('click', () => {
+            moreFor = moreFor === state.detailRequest ? 0 : state.detailRequest;
+            paint();
+        });
+        if (moreFor === state.detailRequest) paint();
+    }
+
     // ---------------------------------------------------------------- mode and settings
 
     /** Simple has no period: the whole history, page by page. Advanced and classic get their period back. */
@@ -337,6 +465,7 @@
         if (simple) classicDays = state.days;
         state.days = simple ? 0 : classicDays;
         if (state.listRequest) P.reload();
+        P.redrawDetail();
     }
 
     /** This page shows information, not options: the app-wide switch says what it brings here, and that it is app-wide. */
@@ -373,6 +502,13 @@
         /** Address lookup: in Simple one switch covers the online one too, and its line says so. */
         setAddresses: (input) => ParkingSettings.saveGeocoding('enabled', input.checked, isSimple && input.checked),
         /** The page revoked its pictures. */
+        detail: oneParking,
+        bindDetail: bindDetail,
+        signs: signs,
+        // The car answers "not found" for a parking it could not read too.
+        detailFailed: (gone) => '<div class="card rec-fix" role="status"><span>' + esc(ts(gone ? 'detail_gone' : 'detail_failed')) + '</span>'
+            + '<button type="button" class="btn btn-primary" id="pkDetailRetry">' + esc(P.t('common.retry')) + '</button></div>',
+        askDelete: () => BYD.utils.confirmDialog({ title: ts('delete_title'), body: ts('delete_body'), confirmLabel: P.t('common.delete'), cancelLabel: P.t('common.cancel'), danger: true }),
         forget: () => { if ($('pkStrip')) $('pkStrip')._html = null; },
         /** `running` follows a save a moment later: not a fault meanwhile. */
         settling: (on) => { settling = on; draw(); },
@@ -387,8 +523,12 @@
                 P.renderHero((state.status && state.status.current) || null);
                 draw();
             });
-            window.addEventListener('byd:clock-changed', draw);
-            if (BYD.i18n.onChange) BYD.i18n.onChange(draw);
+            const again = () => {
+                draw();
+                if (isSimple) P.redrawDetail();
+            };
+            window.addEventListener('byd:clock-changed', again);
+            if (BYD.i18n.onChange) BYD.i18n.onChange(again);
         }
     };
 })();

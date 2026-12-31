@@ -562,6 +562,48 @@
         #pkFirst h2 { margin: 0 0 4px; font-size: 20px; }
         #pkFirst p { margin: 0; color: var(--on-surface-variant); font-size: var(--fs-body); }
         #pkFirst .btn { margin-top: 14px; }
+        /* One parking, Simple */
+        .detail-summary > .pk-level { margin-top: 4px; font-size: 20px; font-weight: 700; }
+        .pk-acts { display: flex; flex-wrap: wrap; margin: 16px -10px -10px 0; }
+        .pk-acts > .btn { margin: 0 10px 10px 0; text-decoration: none; }
+        [dir="rtl"] .pk-acts { margin: 16px 0 -10px -10px; }
+        [dir="rtl"] .pk-acts > .btn { margin: 0 0 10px 10px; }
+        #pkDetailView > .day-header { margin: 16px 4px 8px; }
+        #pkDetailView > .rec-fix { margin: 0; }
+        #pkHappened.card { margin: 0 0 12px; }
+        #pkHappened > .ts-row { box-sizing: border-box; flex-wrap: nowrap; min-height: 80px; padding: 8px 20px; text-decoration: none; }
+        #pkHappened > div.ts-row { cursor: default; }
+        #pkHappened .pk-ev-thumb { background: var(--well); }
+        #pkHappened .btn { flex: none; margin-left: 12px; }
+        [dir="rtl"] #pkHappened .btn { margin-left: 0; margin-right: 12px; }
+        #pkHappened b, #pkHappened small, #pkPhotos b, #pkPhotos small, .pk-signs b, .pk-signs small { display: block; white-space: normal; }
+        #pkHappened small, #pkPhotos small, .pk-signs small, .pk-each > small { color: var(--on-surface-variant); font-size: var(--fs-label); font-weight: 400; line-height: 1.45; }
+        .pk-lost { margin: 0; padding: 16px 20px; color: var(--on-surface-variant); font-size: var(--fs-body); }
+        .ts-row + .pk-lost { box-shadow: inset 0 1px 0 var(--hairline); }
+        #pkPhotos h3, #pkMoreBody h3 { margin: 0 0 12px; font-size: var(--fs-body); }
+        #pkPhotos b { margin-top: 8px; font-size: var(--fs-body); }
+        button.pk-still, button.pk-tile { display: block; width: 100%; padding: 0; border: 0; }
+        #pkMore.card { margin: 12px 0 0; padding: 4px 20px; }
+        #pkMoreToggle { margin: 0; }
+        #pkMoreToggle > span > span { display: block; font-size: var(--fs-body); font-weight: 600; }
+        #pkMoreToggle > svg { transform: rotate(90deg); }
+        #pkMoreToggle[aria-expanded="true"] > svg { transform: rotate(-90deg); }
+        #pkMoreBody:not(:empty) { padding-bottom: 16px; }
+        #pkMoreBody .ts-cell { flex: 1 1 180px; }
+        #pkMoreBody .ts-cell b { font-size: var(--fs-body); }
+        #pkMoreBody .ts-cell b::first-letter { text-transform: uppercase; }
+        #pkMoreBody > h3 { margin-top: 20px; }
+        #pkMoreBody > .btn { margin-top: 16px; text-decoration: none; }
+        .pk-signs { display: flex; align-items: center; margin-top: 8px; padding: 12px 0; border-top: 1px solid var(--hairline); border-bottom: 1px solid var(--hairline); }
+        .pk-signs > span { flex: 1 1 0; min-width: 0; overflow-wrap: break-word; }
+        .pk-signs > .btn { flex: none; margin-left: 12px; }
+        [dir="rtl"] .pk-signs > .btn { margin-left: 0; margin-right: 12px; }
+        .pk-each + .pk-each { margin-top: 12px; }
+        .pk-each .pk-tile { height: 96px; }
+        .pk-each .pk-tile + .pk-tile { margin-left: 8px; }
+        [dir="rtl"] .pk-each .pk-tile + .pk-tile { margin-left: 0; margin-right: 8px; }
+        html[data-od-ui][data-android-embed="1"] #pkDetailView .btn { min-height: 56px; }
+        #pkMoreBody .pk-neigh-times a { display: inline-block; min-width: 56px; line-height: 56px; text-align: center; }
         @media (min-width: 769px) {
             #pkLast.is-live { display: flex; flex-wrap: wrap; }
             #pkLast.is-live > #pkMap { flex: 0 0 42%; }
@@ -572,6 +614,9 @@
         [dir="rtl"] .pk-saw > svg { margin-right: 0; margin-left: 12px; }
         @media (max-width: 768px) {
             #pkMap { min-height: 170px; }
+            #pkHappened > .ts-row { padding: 8px 16px; }
+            #pkHappened .pk-ev-thumb { width: 64px; height: 48px; }
+            .pk-each .pk-tile { height: 56px; }
             #pkGo { display: block; box-sizing: border-box; width: 100%; text-align: center; }
             #pkNote > .btn + .btn { margin-top: 8px; }
             #pkStrip { flex-wrap: wrap; padding-bottom: 4px; }
@@ -829,8 +874,8 @@
     <script src="../shared/parking-settings.js?v=9"></script>
     <script src="../shared/range-calendar.js?v=3"></script>
     <script src="../shared/events.js?v=revamp56"></script>
-    <script src="../shared/parking.js?v=31"></script>
-    <script src="../shared/parking-simple.js?v=1"></script>
+    <script src="../shared/parking.js?v=32"></script>
+    <script src="../shared/parking-simple.js?v=2"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');
