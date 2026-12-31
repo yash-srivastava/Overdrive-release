@@ -12,6 +12,7 @@ public class WindshieldHudSessionTest {
     private static final class FakeHud implements WindshieldHudSession.Hud {
         final List<String> calls = new ArrayList<>();
         boolean failConnect, failStop, failTurn;
+        int focus;
 
         @Override public void connect() throws Exception {
             calls.add("connect");
@@ -28,6 +29,7 @@ public class WindshieldHudSessionTest {
             if (failTurn) throw new IllegalStateException("transient");
             calls.add("turn:" + icon + ":" + metres);
         }
+        @Override public int mapFocus() { return focus; }
 
         int count(String call) {
             int found = 0;
@@ -328,6 +330,71 @@ public class WindshieldHudSessionTest {
         assertTrue(memory.shown);
         session.clear();
         assertFalse(memory.shown);
+    }
+
+    // The car drops the HUD arrow when the cluster map comes up; stop and start gets it back.
+
+    @Test public void aMapComingUpOpensTheHudAgain() {
+        openMain();
+        hud.focus = 1;
+        scheduler.advance(2_000); // the resend reads the setting
+        scheduler.advance(2_000); // the settle wait
+        assertEquals(1, hud.count("navi:4"));
+        assertEquals(1, hud.count("navi:2"));
+        scheduler.advance(1_000);
+        assertEquals(2, hud.count("navi:2"));
+        scheduler.advance(220);
+        assertEquals("turn:3:350", hud.last());
+    }
+
+    @Test public void aMapAlreadyUpDoesNotReopen() {
+        hud.focus = 1;
+        openMain();
+        scheduler.advance(60_000);
+        assertEquals(0, hud.count("navi:4"));
+    }
+
+    @Test public void aMapGoingAwayDoesNotReopen() {
+        hud.focus = 1;
+        openMain();
+        hud.focus = 0;
+        scheduler.advance(60_000);
+        assertEquals(0, hud.count("navi:4"));
+    }
+
+    @Test public void aTurnDuringThePauseIsTheOneShown() {
+        openMain();
+        hud.focus = 1;
+        scheduler.advance(2_000);
+        scheduler.advance(2_000); // the stop is out, the start waits a further second
+        session.show(5, 120, "Second St");
+        assertFalse(hud.calls.contains("turn:5:120"));
+        assertEquals("supplier:0", hud.last());
+        scheduler.advance(1_000); // the pause ends, but the start gap is still to come
+        assertEquals(2, hud.count("navi:2"));
+        assertFalse(hud.calls.contains("turn:5:120"));
+        scheduler.advance(220);
+        assertEquals("turn:5:120", hud.last());
+    }
+
+    @Test public void clearBeforeTheReopenStaysCleared() {
+        openMain();
+        hud.focus = 1;
+        scheduler.advance(2_000); // detected, the reopen is pending
+        session.clear();
+        scheduler.advance(60_000);
+        assertEquals(1, hud.count("navi:2"));
+        assertEquals(1, hud.count("navi:4"));
+    }
+
+    @Test public void aFlickeringMapReopensAtMostEveryThirtySeconds() {
+        openMain();
+        for (int step = 0; step < 30; step++) {
+            hud.focus = step % 2 == 0 ? 1 : 0;
+            scheduler.advance(2_000);
+        }
+        int stops = hud.count("navi:4");
+        assertTrue("stops: " + stops, stops >= 1 && stops <= 3);
     }
 
     private static int icon(int override) {
