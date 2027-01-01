@@ -2,11 +2,35 @@ package com.overdrive.glasskit.card
 
 import com.overdrive.glasskit.R
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** The home's Trip card (#2749): the word for the trip's consumption, and which figures its bottom line keeps. */
 class TripCardTest {
+    @Test
+    fun tripDetailsAreOptInAndOnlyOfferedOnTrip() {
+        assertFalse(CardStyle.DEFAULT.tripDetails)
+        val kinds = CardCatalog.KINDS.filter { CardStyle.Option.TRIP_DETAILS in it.styles }
+        assertEquals(listOf("trip"), kinds.map { it.id })
+        assertEquals(setOf(CardStyle.Option.TRIP_DETAILS), kinds.single().styles)
+    }
+
+    @Test
+    fun aNarrowStripKeepsTheBatteryWhenTheAverageDoesNotFit() {
+        val speed = "AVG 68 KM/H"
+        val battery = "28→22%"
+        val both = "$speed  ·  $battery"
+        fun shown(room: Int) = TripFace.stripText(speed, battery) { it.length <= room }
+        assertEquals(both, shown(both.length))
+        assertEquals(speed, shown(speed.length))
+        assertEquals(battery, shown(battery.length))
+        assertEquals("", shown(battery.length - 1))
+        assertEquals(battery, TripFace.stripText("", battery) { true })
+        assertEquals(speed, TripFace.stripText(speed, "") { true })
+        assertEquals("", TripFace.stripText("", "") { true })
+    }
+
     private fun word(whPerKm: Int, usual: Int = 160, engine: Int = 0) =
         TripFace.wordOf(CardTrip(kwh100Deci = whPerKm, usualWhPerKm = usual, engine = engine))
 

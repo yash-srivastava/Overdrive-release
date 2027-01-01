@@ -138,7 +138,9 @@ class CardBareTest {
     fun onlySparseKindsDropTheirGlass() {
         val bare = CardCatalog.KINDS.filter { CardStyle.Option.GLASS in it.styles }.map { it.id }.toSet()
         assertEquals(setOf("battery", "power", "clock", "speed"), bare)
-        assertEquals(CardStyle.Option.entries.toSet(), CardCatalog.kind("clock")!!.styles)
+        val clockStyles = setOf(CardStyle.Option.GLASS, CardStyle.Option.WEIGHT, CardStyle.Option.ALIGN,
+            CardStyle.Option.DATE, CardStyle.Option.AM_PM, CardStyle.Option.COLOUR)
+        assertEquals(clockStyles, CardCatalog.kind("clock")!!.styles)
         assertTrue(CardCatalog.APP.styles.isEmpty())
         assertTrue(CardCatalog.kind("climate")!!.styles.isEmpty())
     }
