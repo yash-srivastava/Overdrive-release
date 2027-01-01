@@ -56,8 +56,10 @@ object SimpleHomeState {
      * [stopped]: the services OverDrive can't do without that were last found stopped. An old answer says nothing, and
      * neither does a check that finds the camera service stopped, since that is the service giving the status.
      */
-    fun isServiceDown(stopped: List<DaemonState>, now: Long) =
-        stopped.none { it.type == DaemonType.CAMERA_DAEMON } && stopped.any { now - it.lastUpdated in 0 until SERVICE_CHECK_MS }
+    fun isServiceDown(stopped: List<DaemonState>, now: Long): Boolean {
+        val fresh = stopped.filter { it.lastUpdated > 0 && now - it.lastUpdated in 0 until SERVICE_CHECK_MS }
+        return fresh.isNotEmpty() && fresh.none { it.type == DaemonType.CAMERA_DAEMON }
+    }
 
     fun isDriving(status: JSONObject): Boolean {
         val gear = status.optJSONObject("recordingStatus")?.optString("gear").orEmpty()

@@ -99,9 +99,21 @@ class SimpleHomeStateTest {
         assertTrue(SimpleHomeState.isServiceDown(listOf(old), old.lastUpdated + 15_000))
         assertFalse("not checked since", SimpleHomeState.isServiceDown(listOf(old), old.lastUpdated + hour))
         assertFalse("the clock stepped back", SimpleHomeState.isServiceDown(listOf(old), old.lastUpdated - hour))
-        assertFalse("the camera service is the one answering", SimpleHomeState.isServiceDown(listOf(old, DaemonState.stopped(DaemonType.CAMERA_DAEMON)), old.lastUpdated))
+        val camera = DaemonState.stopped(DaemonType.CAMERA_DAEMON).copy(lastUpdated = old.lastUpdated)
+        assertFalse("the camera service is the one answering", SimpleHomeState.isServiceDown(listOf(old, camera), old.lastUpdated))
         assertFalse("never checked", SimpleHomeState.isServiceDown(listOf(old.copy(lastUpdated = 0)), old.lastUpdated))
         assertFalse(SimpleHomeState.isServiceDown(emptyList(), old.lastUpdated))
+    }
+
+    @Test fun onlyAFreshCameraCheckCanInvalidateAStoppedServiceReport() {
+        val now = 2 * hour
+        val camera = DaemonState.stopped(DaemonType.CAMERA_DAEMON)
+        val sentry = DaemonState.stopped(DaemonType.SENTRY_DAEMON).copy(lastUpdated = now - 1_000)
+        fun down(cameraTime: Long) = SimpleHomeState.isServiceDown(listOf(camera.copy(lastUpdated = cameraTime), sentry), now)
+        assertTrue("camera not checked", down(0))
+        assertTrue("camera check expired", down(now - 60_000))
+        assertTrue("camera check from the future", down(now + 1))
+        assertFalse("camera check still fresh", down(now - 59_999))
     }
 
     @Test fun drivesAreNotSaidUnrecordedWhenTheWindshieldCameraRecordsThem() {
