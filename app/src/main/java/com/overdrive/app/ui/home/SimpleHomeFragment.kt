@@ -54,6 +54,7 @@ class SimpleHomeFragment : Fragment(R.layout.fragment_simple_home) {
     private val io: ExecutorService = Executors.newSingleThreadExecutor()
     private val daemons: DaemonsViewModel by activityViewModels()
     private var generation = 0
+    private var latestRead = 0
     private var passes = 0
     private var openedAt = 0L
     private var saidDown = false
@@ -128,12 +129,14 @@ class SimpleHomeFragment : Fragment(R.layout.fragment_simple_home) {
     private fun read(full: Boolean) {
         main.removeCallbacks(refresh)
         val now = generation
+        val request = ++latestRead
         val waiting = SystemClock.elapsedRealtime() - openedAt < STARTING_MS
         val serviceDown = serviceDown().also { saidDown = it }
         io.execute {
             val reading = runCatching { readAll(full, waiting, serviceDown) }.getOrNull()
             main.post {
-                if (view == null || now != generation) return@post
+                // A service update or a resume can start another read before this reply arrives.
+                if (!isResumed || now != generation || request != latestRead) return@post
                 if (reading != null) render(reading)
                 if (isResumed) main.postDelayed(refresh, if (waiting && reading?.answered != true) RETRY_MS else REFRESH_MS)
             }
