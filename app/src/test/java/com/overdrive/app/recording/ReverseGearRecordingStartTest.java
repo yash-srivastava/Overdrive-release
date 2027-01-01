@@ -47,8 +47,8 @@ public class ReverseGearRecordingStartTest {
                 "targetMode == Mode.DRIVE_MODE && startsDriveRecording(gearNow, " + open + ")"));
         assertTrue(rmm.contains("&& !startsDriveRecording(currentGear, " + open + "))) {"));
         assertTrue(rmm.contains("|| startsDriveRecording(currentGear, false));"));
-        assertTrue(rmm.contains("boolean cameraOpen = " + open + "; if (mode == Mode.DRIVE_MODE"
-                + " && !startsDriveRecording(gearNow, cameraOpen)) {"));
+        assertTrue(rmm.contains("boolean pipelineRunning = " + open + "; if (mode == Mode.DRIVE_MODE"
+                + " && !startsDriveRecording(gearNow, pipelineRunning)) {"));
         // A switch to drive recording keeps the camera up only for a start that will come.
         assertTrue(rmm.contains(
                 "case DRIVE_MODE: return startsDriveRecording(currentGear, " + open + ");"));
@@ -66,38 +66,24 @@ public class ReverseGearRecordingStartTest {
         int skip = worker.indexOf("if (!stillRequired.getAsBoolean()) {", closedCamera);
         int stop = worker.indexOf("return;", skip);
         int reverseWait = worker.indexOf("ReverseViewCameraGate.awaitLeaveReverse(");
-        int warmup = worker.indexOf("avcWarmup.warmupAndWait(stillRequired)");
+        int warmup = worker.indexOf("avcWarmup.warmupAndWait(stillRequired");
         assertTrue(cold > 0 && closedCamera > cold && skip > closedCamera);
         assertTrue(stop > skip && reverseWait > stop && warmup > reverseWait);
     }
 
     @Test
-    public void dashcamMirrorInRWaitsForAnOpenCameraOrTheNextGear() throws Exception {
+    public void aDriveStartInRKeepsTheOpenCameraWithoutAnFpsRestart() throws Exception {
         String rmm = read(RMM);
         String drive = between(between(rmm, "private void activateModeBody(",
                 "private void deactivateMode("), "case DRIVE_MODE:", "case PROXIMITY_GUARD:");
         int record = drive.indexOf("pipeline.startRecording();");
-        int gate = drive.indexOf(
-                "if (currentGear != GEAR_R || OemDashcamMirror.isDashcamCameraOpen()) {", record);
-        assertTrue(record > 0 && gate > record);
-        assertTrue(drive.indexOf("OemDashcamMirror.onPanoRecordingStarted();") > gate);
-        // A drive start in R keeps the open camera: no FPS restart there.
+        int mirror = drive.indexOf("OemDashcamMirror.onPanoRecordingStarted();", record);
+        assertTrue(record > 0 && mirror > record);
         assertTrue(rmm.contains("boolean keepCameraInReverse = mode == Mode.DRIVE_MODE"
                 + " && currentGear == GEAR_R;"));
         assertTrue(rmm.contains("&& !keepCameraInReverse) {"));
-
-        String gear = flat(between(rmm, "private void onGearChangedLocked(int gear) {",
-                "public boolean isAccOn() {"));
-        assertTrue(gear.contains("dashcamAfterReverse = previousGear == GEAR_R && nowDriving"
-                + " && (modeActive || activatingCameraOwner);"));
-        assertTrue(gear.contains(
-                "if (dashcamAfterReverse) { OemDashcamMirror.onReverseEnded(); }"));
-
-        String mirror = flat(read(
-                "app/src/main/java/com/overdrive/app/recording/OemDashcamMirror.java"));
-        assertTrue(mirror.contains("return oem != null && oem.isRunning();"));
-        assertTrue(mirror.contains(
-                "if (oem == null || !oem.isRecording()) onPanoRecordingStarted();"));
+        assertTrue(rmm.contains(
+                "Camera FPS config stale — keeping pipeline open in R until next start"));
     }
 
     @Test
@@ -108,7 +94,7 @@ public class ReverseGearRecordingStartTest {
         assertTrue(wanted.contains("CameraDaemon.isCameraStartEpochCurrent(cameraStartEpoch)"));
         assertTrue(wanted.contains("&& accIsOn"));
         assertTrue(wanted.contains("&& currentMode == mode"));
-        assertTrue(wanted.contains("startsDriveRecording(currentGear, cameraOpen)"));
+        assertTrue(wanted.contains("startsDriveRecording(currentGear, pipelineRunning)"));
 
         String body = between(rmm, "private void activateModeBody(", "private void deactivateMode(");
         assertStartChecked(between(body, "case CONTINUOUS:", "case DRIVE_MODE:"),

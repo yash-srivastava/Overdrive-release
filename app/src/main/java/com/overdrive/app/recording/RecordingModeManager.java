@@ -1669,10 +1669,10 @@ public class RecordingModeManager {
                     return false;
                 }
                 int gearNow = currentGear;
-                boolean cameraOpen = pipeline.isRunning();
-                if (mode == Mode.DRIVE_MODE && !startsDriveRecording(gearNow, cameraOpen)) {
+                boolean pipelineRunning = pipeline.isRunning();
+                if (mode == Mode.DRIVE_MODE && !startsDriveRecording(gearNow, pipelineRunning)) {
                     logger.info("DRIVE_MODE waiting for a driving gear (current="
-                        + gearToString(gearNow) + ", camera open=" + cameraOpen + ") — " + reason);
+                        + gearToString(gearNow) + ", pipeline running=" + pipelineRunning + ") — " + reason);
                     return false;
                 }
                 // PROXIMITY_GUARD: no gear gate — ACC-on in ALL gears (incl P).
@@ -2418,7 +2418,6 @@ public class RecordingModeManager {
     private void onGearChangedLocked(int gear) {
         Mode toDeactivate = null;
         Runnable activateAfter = null;
-        boolean dashcamAfterReverse = false;
         synchronized (this) {
             // Suppress no-op notifications — GearMonitor.start() calls onGearChanged()
             // once with the initial gear so the rest of the system gets primed, but
@@ -2469,16 +2468,10 @@ public class RecordingModeManager {
             } else if (gear == GEAR_R && !modeActive) {
                 logger.info("In R, camera closed - DRIVE_MODE starts once the gear leaves R");
             }
-            // A dashcam mirror that waited out R starts with the next driving gear (#2898).
-            dashcamAfterReverse = previousGear == GEAR_R && nowDriving
-                    && (modeActive || activatingCameraOwner);
         }
 
         if (toDeactivate != null) {
             runDeactivateGuarded(toDeactivate);
-        }
-        if (dashcamAfterReverse) {
-            OemDashcamMirror.onReverseEnded();
         }
         if (activateAfter != null) {
             // activateModeWithWarmup spawns its own worker thread that takes
@@ -2553,8 +2546,8 @@ public class RecordingModeManager {
      * already open, because a cold open in R races the car's reverse view (#1802, #2898). A
      * recording that is already running keeps going through R ({@link #isDrivingGear}).
      */
-    public static boolean startsDriveRecording(int gear, boolean cameraOpen) {
-        return isDrivingGear(gear) && (gear != GEAR_R || cameraOpen);
+    public static boolean startsDriveRecording(int gear, boolean pipelineRunning) {
+        return isDrivingGear(gear) && (gear != GEAR_R || pipelineRunning);
     }
     
     /**
@@ -2602,15 +2595,15 @@ public class RecordingModeManager {
      * a start at its next step, not after it has opened every camera (#1802). The I/O runs under
      * activationLock, so a setMode(NONE) waiting for that lock has already updated currentMode.
      *
-     * @param cameraOpen the camera was already open before this start
+     * @param pipelineRunning the camera pipeline was already running before this start
      */
-    private boolean activationStillWanted(Mode mode, long cameraStartEpoch, boolean cameraOpen) {
+    private boolean activationStillWanted(Mode mode, long cameraStartEpoch, boolean pipelineRunning) {
         synchronized (this) {
             return !shuttingDown
                 && CameraDaemon.isCameraStartEpochCurrent(cameraStartEpoch)
                 && accIsOn
                 && currentMode == mode
-                && (mode != Mode.DRIVE_MODE || startsDriveRecording(currentGear, cameraOpen));
+                && (mode != Mode.DRIVE_MODE || startsDriveRecording(currentGear, pipelineRunning));
         }
     }
 
@@ -2674,6 +2667,8 @@ public class RecordingModeManager {
                 && !keepCameraInReverse) {
             logger.info("Camera FPS config changed — restarting pipeline to apply");
             pipeline.stop();
+        } else if (mode != Mode.NONE && pipeline.isFpsConfigStale() && keepCameraInReverse) {
+            logger.info("Camera FPS config stale — keeping pipeline open in R until next start");
         } else if (mode != Mode.NONE && pipeline.isFpsConfigStale() && dilink4FpsSkip) {
             logger.info("Camera FPS config stale — keeping pipeline alive (dilink4 oem-parity)");
         }
@@ -2846,11 +2841,7 @@ public class RecordingModeManager {
                         }
                         applyDrivingGeometry(pipeline);
                         pipeline.startRecording();
-                        // In R the dashcam never opens its camera: a closed one waits for
-                        // the next driving gear (#2898).
-                        if (currentGear != GEAR_R || OemDashcamMirror.isDashcamCameraOpen()) {
-                            OemDashcamMirror.onPanoRecordingStarted();
-                        }
+                        OemDashcamMirror.onPanoRecordingStarted();
                     }
                     // Start AVC keep-alive (pipeline is now running with ACC ON)
                     CameraDaemon.startAvcKeepAliveIfNeeded();
