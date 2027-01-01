@@ -509,7 +509,21 @@ public final class CameraConfigResolver {
         }
         putSafely(update, "probedAndValidated", validated);
         putSafely(update, "fallbackFromProbe", fallback);
-        return UnifiedConfigManager.updateSection("camera", update);
+        // A manual selection can land while the sweep is running. Check the latest
+        // saved ID under the same lock as the merge, including on the fallback path.
+        return UnifiedConfigManager.runUnderConfigLock(() -> {
+            JSONObject camera = UnifiedConfigManager.forceReload().optJSONObject("camera");
+            if (!canSavePanoramicProbe(camera, cameraId)) {
+                logger.info("Skipping probe ID " + cameraId + " to keep the manual camera selection");
+                return false;
+            }
+            return UnifiedConfigManager.updateSection("camera", update);
+        });
+    }
+
+    static boolean canSavePanoramicProbe(JSONObject camera, int cameraId) {
+        return camera == null || !camera.optBoolean("manualOverride", false)
+                || camera.optInt("probedCameraId", -1) == cameraId;
     }
 
     /** Role catalog for the diagnostics camera-mapping dialog. */

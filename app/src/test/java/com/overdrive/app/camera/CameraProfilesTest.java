@@ -1,11 +1,25 @@
 package com.overdrive.app.camera;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import org.json.JSONObject;
 import org.junit.Test;
 
 public class CameraProfilesTest {
+
+    @Test
+    public void aProbeCannotReplaceAnIdPinnedWhileItWasRunning() throws Exception {
+        JSONObject camera = new JSONObject().put("probedCameraId", 5);
+        assertTrue(CameraConfigResolver.canSavePanoramicProbe(null, 0));
+        assertTrue(CameraConfigResolver.canSavePanoramicProbe(camera, 0));
+        camera.put("manualOverride", true);
+        assertFalse(CameraConfigResolver.canSavePanoramicProbe(camera, 0));
+        assertTrue(CameraConfigResolver.canSavePanoramicProbe(camera, 5));
+        camera.put("manualOverride", false);
+        assertTrue(CameraConfigResolver.canSavePanoramicProbe(camera, 0));
+    }
 
     @Test
     public void atto3SelectedModelUsesFieldVerifiedCameraZero() {

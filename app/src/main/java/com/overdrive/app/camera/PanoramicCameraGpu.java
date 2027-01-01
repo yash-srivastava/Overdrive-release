@@ -8005,34 +8005,17 @@ public class PanoramicCameraGpu {
                     } else {
                         // Camera has non-black data at frame 50 — it's working.
                         // Persist as validated so next restart skips all frame checks.
-                        // BUT: don't overwrite if user has a manual override set — they may have
-                        // changed the camera ID in the UI and it hasn't taken effect yet.
                         int currentId = cameraIdOverride >= 0 ? cameraIdOverride : PHYSICAL_CAMERA_ID;
                         logger.info("Frame 50 recheck: camera ID " + currentId + " confirmed working");
                         probeComplete = true;
                         try {
-                            org.json.JSONObject existingCam = com.overdrive.app.config.UnifiedConfigManager
-                                .loadConfig().optJSONObject("camera");
-                            boolean hasManualOverride = existingCam != null && existingCam.optBoolean("manualOverride", false);
-                            int savedId = existingCam != null ? existingCam.optInt("probedCameraId", -1) : -1;
-                            
-                            // Only write back if there's no manual override, or if the manual override
-                            // matches what we're currently running (user's choice is already applied)
-                            if (!hasManualOverride || savedId == currentId) {
-                                // Pass OBSERVED dims, not the configured ones —
-                                // writing `width, height` here is what made
-                                // probedWidth/Height self-confirming. -1 when
-                                // unobserved leaves the stored values alone.
-                                com.overdrive.app.camera.CameraConfigResolver.persistPanoramicProbe(
-                                    currentId,
-                                    cameraSurfaceMode,
-                                    getObservedProducerWidth(),
-                                    getObservedProducerHeight(),
-                                    true,
-                                    false);
-                            } else {
-                                logger.info("Skipping config write — manual override exists (saved=" + savedId + ", running=" + currentId + ")");
-                            }
+                            com.overdrive.app.camera.CameraConfigResolver.persistPanoramicProbe(
+                                currentId,
+                                cameraSurfaceMode,
+                                getObservedProducerWidth(),
+                                getObservedProducerHeight(),
+                                true,
+                                false);
                         } catch (Exception ignored) {}
                     }
                 } catch (Exception e) {
@@ -8693,14 +8676,15 @@ public class PanoramicCameraGpu {
                 // Persist this as a fallback so next restart doesn't re-probe
                 try {
                     // OBSERVED dims only (see persistPanoramicProbe javadoc).
-                    com.overdrive.app.camera.CameraConfigResolver.persistPanoramicProbe(
+                    if (com.overdrive.app.camera.CameraConfigResolver.persistPanoramicProbe(
                         lastDataCameraId,
                         0,
                         getObservedProducerWidth(),
                         getObservedProducerHeight(),
                         true,
-                        true);
-                    logger.info("Persisted fallback camera ID " + lastDataCameraId + " for next launch");
+                        true)) {
+                        logger.info("Persisted fallback camera ID " + lastDataCameraId + " for next launch");
+                    }
                 } catch (Exception ex) {
                     logger.warn("Failed to persist fallback camera config: " + ex.getMessage());
                 }
