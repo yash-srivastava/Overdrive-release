@@ -15,6 +15,7 @@ import org.json.JSONObject;
 
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * HTTP API handler for BYD Cloud account setup and testing.
@@ -30,6 +31,9 @@ public class BydCloudApiHandler {
     private static final String TAG = "BydCloudApi";
     private static final DaemonLogger logger = DaemonLogger.getInstance(TAG);
 
+    /** Held while /setup or /signin-again runs: two at once would each start a cloud runtime. */
+    private static final AtomicBoolean signInRunning = new AtomicBoolean();
+
     /**
      * Handle BYD Cloud API requests.
      * @return true if handled
@@ -41,8 +45,22 @@ public class BydCloudApiHandler {
             handleStatus(out);
             return true;
         }
-        if (cleanPath.equals("/api/bydcloud/setup") && method.equals("POST")) {
-            handleSetup(out, body);
+        boolean setup = cleanPath.equals("/api/bydcloud/setup");
+        if (method.equals("POST") && (setup || cleanPath.equals("/api/bydcloud/signin-again"))) {
+            if (!signInRunning.compareAndSet(false, true)) {
+                JSONObject response = new JSONObject();
+                response.put("success", false);
+                response.put("error", Messages.get("errors.bydcloud_signin_in_progress"));
+                response.put("reason", "in_progress");
+                HttpResponse.sendJson(out, response.toString());
+                return true;
+            }
+            try {
+                if (setup) handleSetup(out, body);
+                else handleSignInAgain(out);
+            } finally {
+                signInRunning.set(false);
+            }
             return true;
         }
         if (cleanPath.equals("/api/bydcloud/settings") && method.equals("POST")) {
@@ -51,10 +69,6 @@ public class BydCloudApiHandler {
         }
         if (cleanPath.equals("/api/bydcloud/test") && method.equals("POST")) {
             handleTest(out, body);
-            return true;
-        }
-        if (cleanPath.equals("/api/bydcloud/signin-again") && method.equals("POST")) {
-            handleSignInAgain(out);
             return true;
         }
         if (cleanPath.equals("/api/bydcloud/clear") && method.equals("POST")) {
@@ -141,8 +155,8 @@ public class BydCloudApiHandler {
     /**
      * POST /api/bydcloud/setup — derive keys from raw credentials, test login, save.
      * Nothing is saved until every step passed, so a failed change keeps the account that worked.
-     * A failed check carries a {@code reason}: signin, busy, no_answer, no_car, car_list, pin_rejected,
-     * pin_refused or not_saved.
+     * A failed BYD step carries a {@code reason}: signin, busy, no_answer, no_car, car_list, pin_rejected,
+     * pin_refused or not_saved. While another sign-in runs, the reason is in_progress.
      * 
      * Request body:
      * {
@@ -155,11 +169,10 @@ public class BydCloudApiHandler {
      */
     private static void handleSetup(OutputStream out, String body) throws Exception {
         JSONObject response = new JSONObject();
-        // Set once BYD accepted a new login of the account that is already saved: that login
-        // replaced the running session, so a later failure has to start the saved one again.
-        boolean savedSessionReplaced = false;
+        boolean restart = false;
 
         try {
+            int clears = BydCloudConfig.clearCount();
             JSONObject req = new JSONObject(body);
             String username = req.optString("username", "").trim();
             String password = req.optString("password", "").trim();
@@ -186,7 +199,6 @@ public class BydCloudApiHandler {
             if (username.isEmpty()) {
                 response.put("success", false);
                 response.put("error", Messages.get("errors.bydcloud_email_required"));
-                HttpResponse.sendJson(out, response.toString());
                 return;
             }
 
@@ -208,7 +220,6 @@ public class BydCloudApiHandler {
             } else {
                 response.put("success", false);
                 response.put("error", Messages.get("errors.bydcloud_password_required_first_setup"));
-                HttpResponse.sendJson(out, response.toString());
                 return;
             }
 
@@ -216,7 +227,6 @@ public class BydCloudApiHandler {
                 if (!controlPin.matches("\\d{4,6}")) {
                     response.put("success", false);
                     response.put("error", Messages.get("errors.bydcloud_pin_format"));
-                    HttpResponse.sendJson(out, response.toString());
                     return;
                 }
                 commandPwd = BydCryptoUtils.md5Hex(controlPin);
@@ -225,7 +235,6 @@ public class BydCloudApiHandler {
             } else {
                 response.put("success", false);
                 response.put("error", Messages.get("errors.bydcloud_pin_required_first_setup"));
-                HttpResponse.sendJson(out, response.toString());
                 return;
             }
 
@@ -237,14 +246,13 @@ public class BydCloudApiHandler {
             // Test login
             BydCloudConfig config = BydCloudConfig.forSetup(username, loginKey, signPassword,
                     commandPwd, rawPasswordForSave, countryCode, language, region);
-            BydCloudClient client = new BydCloudClient(config);
+            BydCloudClient client = BydCloudClient.forSetup(config);
 
             InputStream tablesStream = getTablesStream(config);
             if (tablesStream == null) {
                 logger.error("  FAILED: transport tables not found at /data/local/tmp/ or in assets");
                 response.put("success", false);
                 response.put("error", Messages.get("errors.bydcloud_bangcle_tables_missing_reinstall"));
-                HttpResponse.sendJson(out, response.toString());
                 return;
             }
 
@@ -257,9 +265,11 @@ public class BydCloudApiHandler {
 
             // Login
             logger.info("  Step 1/3: Logging in to BYD cloud...");
-            client.loginForSetup();
-            savedSessionReplaced = existing.isVerified()
-                    && existing.username.equalsIgnoreCase(username);
+            client.login();
+            // Only the saved credentials on the saved node replaced the running session. After any
+            // other login, the runtime and a "signed out elsewhere" pause stay as they were.
+            restart = existing.isVerified() && existing.username.equalsIgnoreCase(username)
+                    && existing.region.equals(region) && existing.loginKey.equals(loginKey);
             logger.info("  Step 1/3: Login succeeded");
 
             // Fetch VIN and vehicle type
@@ -282,8 +292,6 @@ public class BydCloudApiHandler {
                         ? Messages.get("errors.bydcloud_temporarily_unavailable")
                         : Messages.get("errors.bydcloud_vehicle_list_failed"));
                 response.put("reason", carListReason(e));
-                if (savedSessionReplaced) restartCloudRuntime();
-                HttpResponse.sendJson(out, response.toString());
                 return;
             }
 
@@ -297,8 +305,6 @@ public class BydCloudApiHandler {
                 response.put("success", false);
                 response.put("error", pinStepErrorText(e));
                 response.put("reason", pinStepReason(e));
-                if (savedSessionReplaced) restartCloudRuntime();
-                HttpResponse.sendJson(out, response.toString());
                 return;
             }
 
@@ -306,21 +312,24 @@ public class BydCloudApiHandler {
             // Clear it before replacing the stored account/VIN configuration.
             VehicleCommandRouter.getInstance().clearRemoteClimateSession();
 
-            // Read the cloudDataMerge toggle now: it may have changed during the checks.
-            if (!BydCloudConfig.saveCredentials(username, loginKey, signPassword,
-                    commandPwd, rawPasswordForSave, vin, countryCode, language, region,
-                    energyType, BydCloudConfig.isCloudDataMergeEnabled())) {
+            // An account removed while this ran stays removed.
+            boolean saved;
+            synchronized (BydCloudConfig.class) {
+                saved = BydCloudConfig.clearCount() == clears
+                        && BydCloudConfig.saveCredentials(username, loginKey, signPassword,
+                        commandPwd, rawPasswordForSave, vin, countryCode, language, region,
+                        energyType);
+            }
+            if (!saved) {
                 response.put("success", false);
                 response.put("error", Messages.get("errors.bydcloud_settings_save_failed"));
                 response.put("reason", "not_saved");
-                if (savedSessionReplaced) restartCloudRuntime();
-                HttpResponse.sendJson(out, response.toString());
                 return;
             }
 
             // Reset deterrent so it picks up new credentials
             BydCloudDeterrent.getInstance().reset();
-            restartCloudRuntime();
+            restart = true;
 
             logger.info("BYD Cloud setup complete: VIN=***" + vin.substring(Math.max(0, vin.length() - 4)));
 
@@ -334,9 +343,11 @@ public class BydCloudApiHandler {
             response.put("success", false);
             response.put("error", signInErrorText(e));
             response.put("reason", signInReason(e));
+        } finally {
+            // Every exit, and before the answer: the page reads the status as soon as it has it.
+            if (restart) restartCloudRuntime();
+            HttpResponse.sendJson(out, response.toString());
         }
-
-        HttpResponse.sendJson(out, response.toString());
     }
 
     /**
@@ -494,33 +505,49 @@ public class BydCloudApiHandler {
     private static void handleSignInAgain(OutputStream out) throws Exception {
         JSONObject response = new JSONObject();
         BydCloudConfig config = BydCloudConfig.fromUnifiedConfig();
-        if (!config.isConfigured()) {
+        if (!config.isVerified()) {
             response.put("success", false);
             response.put("error", Messages.get("errors.bydcloud_not_configured_setup_required"));
             HttpResponse.sendJson(out, response.toString());
             return;
         }
-        BydCloudClient client =
-                com.overdrive.app.byd.cloud.BydCloudDataProvider.getInstance().getSharedClient();
+        com.overdrive.app.byd.cloud.BydCloudDataProvider provider =
+                com.overdrive.app.byd.cloud.BydCloudDataProvider.getInstance();
+        // reset() drops the shared client: sign in on the new one, which the subscriber then reuses.
+        provider.reset();
         try {
-            // No shared client yet: ending the pause lets the next cloud call sign in.
-            if (client != null) client.signInAgainByUser();
-            restartCloudRuntime();
-            response.put("success", true);
-            response.put("message", Messages.get("messages.bydcloud_signed_in_again"));
+            BydCloudClient client = provider.getSharedClient();
+            if (client == null) {
+                response.put("success", false);
+                response.put("error", Messages.get("errors.bydcloud_signin_failed"));
+                response.put("reason", "no_answer");
+            } else {
+                client.signInAgainByUser();
+                response.put("success", true);
+                response.put("message", Messages.get("messages.bydcloud_signed_in_again"));
+            }
         } catch (Exception e) {
             logger.warn("Sign in again failed: " + e.getMessage());
             response.put("success", false);
             response.put("error", signInErrorText(e));
             response.put("reason", signInReason(e));
+        } finally {
+            // While the pause still holds, the subscriber stays idle.
+            provider.startSubscriberIfConfigured();
+            CameraDaemon.reconcileDi5CloudKeepAliveFromConfig();
         }
         HttpResponse.sendJson(out, response.toString());
     }
 
     private static void handleClear(OutputStream out) throws Exception {
         VehicleCommandRouter.getInstance().clearRemoteClimateSession();
-        com.overdrive.app.byd.cloud.CloudSignOutState.clear();
-        BydCloudConfig.clearCredentials();
+        JSONObject response = new JSONObject();
+        if (!BydCloudConfig.clearCredentials()) {
+            response.put("success", false);
+            response.put("error", Messages.get("errors.bydcloud_settings_save_failed"));
+            HttpResponse.sendJson(out, response.toString());
+            return;
+        }
         BydCloudDeterrent.getInstance().reset();
         // Tear down a live MQTT subscriber too — clearCredentials() flips the
         // enabled flag but the running subscriber captured its credentials by
@@ -530,8 +557,9 @@ public class BydCloudApiHandler {
         // cancels the scheduler, disconnects Paho, and stops the REST poller.
         // Mirrors the setup path which already calls reset() before re-arming.
         com.overdrive.app.byd.cloud.BydCloudDataProvider.getInstance().reset();
+        // Last: until the account is gone, ending the pause would let it sign in again.
+        com.overdrive.app.byd.cloud.CloudSignOutState.clear();
 
-        JSONObject response = new JSONObject();
         response.put("success", true);
         response.put("message", Messages.get("messages.bydcloud_credentials_cleared"));
         HttpResponse.sendJson(out, response.toString());

@@ -4,6 +4,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
+import com.overdrive.app.byd.cloud.crypto.BydCryptoUtils;
 import com.overdrive.app.byd.cloud.crypto.EnvelopeCodec;
 
 import okhttp3.Call;
@@ -120,7 +121,7 @@ public class CloudSignOutStateTest {
         CloudSignOutState.resetForTest(1L);
         CountingCalls calls = new CountingCalls("1005");
         try {
-            client(calls).loginForSetup();
+            setupClient(calls).login();
             fail("the login was refused");
         } catch (BydCloudClient.ReplyCodeException expected) {
             // BYD refused the login
@@ -129,7 +130,43 @@ public class CloudSignOutStateTest {
         assertTrue(CloudSignOutState.isSignedOutElsewhere());
     }
 
+    @Test
+    public void onlyTheSaveEndsThePauseAfterASetupLogin() throws Exception {
+        CloudSignOutState.resetForTest(1L);
+        CountingCalls calls = loginAccepted();
+        BydCloudClient client = setupClient(calls);
+        client.login();
+        client.ensureSession();
+        assertTrue(calls.created.get() == 1);
+        assertTrue(CloudSignOutState.isSignedOutElsewhere());
+    }
+
+    @Test
+    public void aSuccessfulSignInAgainEndsThePause() throws Exception {
+        CloudSignOutState.resetForTest(1L);
+        CountingCalls calls = loginAccepted();
+        BydCloudClient client = client(calls);
+        client.signInAgainByUser();
+        assertFalse(CloudSignOutState.isSignedOutElsewhere());
+        client.ensureSession();
+        assertTrue("the session of that login is reused", calls.created.get() == 1);
+    }
+
     private static final String KEY = "00000000000000000000000000000001";
+
+    private static CountingCalls loginAccepted() throws Exception {
+        JSONObject token = new JSONObject().put("token", new JSONObject()
+                .put("userId", "fixture").put("signToken", "sign").put("encryToken", "encry"));
+        CountingCalls calls = new CountingCalls("0");
+        calls.respondData = BydCryptoUtils.aesEncryptHex(token.toString(), KEY);
+        return calls;
+    }
+
+    private static BydCloudClient setupClient(Call.Factory calls) throws Exception {
+        IdentityCodec codec = new IdentityCodec();
+        BydCloudConfig config = BydCloudConfig.forSetup("fixture", KEY, KEY, KEY, "", "NL", "en", "eu");
+        return new BydCloudClient(config, codec, new BydCloudTransport(config, codec, calls), true);
+    }
 
     private static BydCloudClient client(Call.Factory calls) throws Exception {
         IdentityCodec codec = new IdentityCodec();
@@ -173,21 +210,27 @@ public class CloudSignOutStateTest {
     private static final class CountingCalls implements Call.Factory {
         final AtomicInteger created = new AtomicInteger();
         final String code;
+        String respondData = "";
 
         CountingCalls(String code) { this.code = code; }
 
         @Override public Call newCall(Request request) {
             created.incrementAndGet();
-            return new FixedCall(request, code);
+            return new FixedCall(request, code, respondData);
         }
     }
 
     private static final class FixedCall implements Call {
         final Request request;
         final String code;
+        final String respondData;
         volatile boolean executed;
 
-        FixedCall(Request request, String code) { this.request = request; this.code = code; }
+        FixedCall(Request request, String code, String respondData) {
+            this.request = request;
+            this.code = code;
+            this.respondData = respondData;
+        }
 
         @Override public Request request() { return request; }
         @Override public Response execute() {
@@ -195,7 +238,8 @@ public class CloudSignOutStateTest {
             return new Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
                     .code(200).message("OK")
                     .body(ResponseBody.create("{\"response\":\"{\\\"code\\\":\\\"" + code
-                            + "\\\",\\\"message\\\":\\\"fixture\\\"}\"}",
+                            + "\\\",\\\"message\\\":\\\"fixture\\\",\\\"respondData\\\":\\\""
+                            + respondData + "\\\"}\"}",
                             MediaType.parse("application/json")))
                     .build();
         }
@@ -204,7 +248,7 @@ public class CloudSignOutStateTest {
         @Override public boolean isExecuted() { return executed; }
         @Override public boolean isCanceled() { return false; }
         @Override public Timeout timeout() { return new Timeout(); }
-        @Override public Call clone() { return new FixedCall(request, code); }
+        @Override public Call clone() { return new FixedCall(request, code, respondData); }
     }
 
     @Test
