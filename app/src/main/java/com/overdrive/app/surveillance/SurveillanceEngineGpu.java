@@ -2189,9 +2189,11 @@ public class SurveillanceEngineGpu {
         // ~0.8s-old pixels pass the "500ms" budget — fast subjects then
         // seeded background templates and missed the motion-overlap window.
         long ageAnchor = slot.captureNanos > 0 ? slot.captureNanos : slot.publishedNanos;
-        long age = System.nanoTime() - ageAnchor;
-        if (age > FOVEATED_SLOT_STALE_NANOS) return null;
-        return slot;
+        return foveatedExpired(ageAnchor, System.nanoTime()) ? null : slot;
+    }
+
+    static boolean foveatedExpired(long anchorNanos, long nowNanos) {
+        return nowNanos - anchorNanos > FOVEATED_SLOT_STALE_NANOS;
     }
 
     /**
@@ -2286,6 +2288,11 @@ public class SurveillanceEngineGpu {
     public void publishFoveatedResult(FoveatedServiceResult pending) {
         if (pending == null || pending.result == null) return;
         FoveatedCropper.Result result = pending.result;
+        if (result.captureNanos > 0 && foveatedExpired(result.captureNanos, System.nanoTime())) {
+            // An expired replacement must still displace the previous crop.
+            foveatedSlots[result.quadrant].set(null);
+            return;
+        }
         // Deep-copy: cropper.rgb is borrowed internal storage and the next
         // service call overwrites it. Keep the copy outside cameraTextureLock
         // so a 0.9 MB CPU memcpy cannot delay SurfaceTexture buffer turnover.
