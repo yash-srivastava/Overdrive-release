@@ -138,7 +138,7 @@ class SimpleHomeFragment : Fragment(R.layout.fragment_simple_home) {
                 // A service update or a resume can start another read before this reply arrives.
                 if (!isResumed || now != generation || request != latestRead) return@post
                 if (reading != null) render(reading)
-                main.postDelayed(refresh, if (waiting && reading?.answered != true) RETRY_MS else REFRESH_MS)
+                if (isResumed) main.postDelayed(refresh, if (waiting && reading?.answered != true) RETRY_MS else REFRESH_MS)
             }
         }
     }
