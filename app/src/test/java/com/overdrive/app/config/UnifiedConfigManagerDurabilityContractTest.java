@@ -19,6 +19,29 @@ import org.junit.Test;
 public class UnifiedConfigManagerDurabilityContractTest {
 
     @Test
+    public void inheritedSurveillanceFpsKeepsTheTenFpsFloor() throws Exception {
+        JSONObject camera = new JSONObject().put("targetFps", 3);
+        assertEquals(10, UnifiedConfigManager.resolveSurveillanceTargetFps(camera));
+
+        camera.put("targetFps", 1);
+        assertEquals(10, UnifiedConfigManager.resolveSurveillanceTargetFps(camera));
+
+        camera.put("surveillanceTargetFps", 12);
+        assertEquals(12, UnifiedConfigManager.resolveSurveillanceTargetFps(camera));
+
+        assertTrue(managerSource().contains(
+                "fun getOemFollowParkedFps(): Int = getSurveillanceTargetFps()"));
+        String gpu = readRepositoryFile(
+                "app/src/main/java/com/overdrive/app/surveillance/GpuSurveillancePipeline.java");
+        assertTrue(gpu.contains("getSurveillanceTargetFps()"));
+        assertTrue(gpu.contains(
+                "isSurveillanceMode() ? loadSurveillanceTargetFps() : loadTargetFps()"));
+        assertTrue(readRepositoryFile(
+                "app/src/main/java/com/overdrive/app/recording/RecordingModeManager.java")
+                .contains("getSurveillanceTargetFps()"));
+    }
+
+    @Test
     public void lifecycleSnapshotDoesNotEnterTheCrossProcessConfigLock()
             throws IOException {
         String source = managerSource();

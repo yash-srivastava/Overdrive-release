@@ -1383,8 +1383,8 @@ public class QualitySettingsApiHandler {
                 .loadConfig().optJSONObject("camera");
             if (cameraConfig != null) {
                 currentFps = cameraConfig.optInt("targetFps", 15);
-                // Surveillance fps falls back to the ACC-on fps when unset.
-                currentSurveillanceFps = cameraConfig.optInt("surveillanceTargetFps", currentFps);
+                currentSurveillanceFps =
+                    com.overdrive.app.config.UnifiedConfigManager.resolveSurveillanceTargetFps(cameraConfig);
             }
         } catch (Exception e) { /* use default */ }
         response.put("cameraFps", currentFps);
@@ -1436,13 +1436,15 @@ public class QualitySettingsApiHandler {
         // Bitrate scales with fps, so the parked picker needs its own table.
         response.put("surveillanceQualityOptions",
             buildQualityOptions(codecForEstimate, currentSurveillanceFps));
-        // One table per selectable fps so both pickers can preview an unsaved fps.
+        // One table per integer slider value so unsaved FPS picks preview
+        // the correct bitrate and quality-equivalent estimate.
         JSONObject optionsByFps = new JSONObject();
-        for (int f : new int[] {10, 15, 20, 25, 30, currentFps, currentSurveillanceFps}) {
-            String key = String.valueOf(f);
-            if (!optionsByFps.has(key)) {
-                optionsByFps.put(key, buildQualityOptions(codecForEstimate, f));
-            }
+        for (int f = 1; f <= 30; f++) {
+            optionsByFps.put(String.valueOf(f), buildQualityOptions(codecForEstimate, f));
+        }
+        if (currentSurveillanceFps < 1 || currentSurveillanceFps > 30) {
+            optionsByFps.put(String.valueOf(currentSurveillanceFps),
+                buildQualityOptions(codecForEstimate, currentSurveillanceFps));
         }
         response.put("qualityOptionsByFps", optionsByFps);
         response.put("nativeResolution", "2560×1920 mosaic · 4 × 1280×960 cameras");
@@ -1539,15 +1541,12 @@ public class QualitySettingsApiHandler {
         // Advisory hardware capabilities for the shared panoramic recording codec.
         appendCodecAvailability(response, currentFps, currentSurveillanceFps, activeTier, survTier);
 
-        // Add FPS options for UI. Range 10..30 — clamped server-side by
-        // GpuSurveillancePipeline.applyFpsChange. The HAL on this device
-        // tops out around 26 fps panoramic, so 30 will clamp gracefully.
+        // Sentry's independent picker remains in its established 10..30 range.
         JSONObject fpsInfo = new JSONObject();
-        fpsInfo.put("10", "10 FPS (Low power)");
-        fpsInfo.put("15", "15 FPS (Balanced)");
-        fpsInfo.put("20", "20 FPS (Smooth)");
-        fpsInfo.put("25", "25 FPS (High motion)");
-        fpsInfo.put("30", "30 FPS (Max — HAL ceiling ~26)");
+        for (int f : new int[] {10, 15, 20, 25, 30}) {
+            String label = f == 30 ? "30 FPS (Max — HAL ceiling ~26)" : f + " FPS";
+            fpsInfo.put(String.valueOf(f), label);
+        }
         response.put("fpsOptions", fpsInfo);
         
         HttpResponse.sendJson(out, response.toString());
@@ -1626,7 +1625,7 @@ public class QualitySettingsApiHandler {
             }
             if (oemBlock.has("fps")) {
                 int f = oemBlock.optInt("fps", -1);
-                if (f >= 10 && f <= 30) oemDelta.put("fps", f);
+                if (f >= 1 && f <= 60) oemDelta.put("fps", f);
             }
         }
         return oemDelta;
@@ -1694,11 +1693,11 @@ public class QualitySettingsApiHandler {
             Integer pendingFps = null;
             if (settings.has("cameraFps")) {
                 int fps = settings.getInt("cameraFps");
-                if (fps < 10 || fps > 30) {
-                    CameraDaemon.log("Rejecting cameraFps=" + fps + " — out of range [10..30]");
+                if (fps < 1 || fps > 30) {
+                    CameraDaemon.log("Rejecting cameraFps=" + fps + " — out of range [1..30]");
                     rejected.put(new JSONObject()
                         .put("field", "cameraFps").put("value", fps)
-                        .put("reason", "out of range [10..30]"));
+                        .put("reason", "out of range [1..30]"));
                 } else {
                     pendingFps = fps;
                 }

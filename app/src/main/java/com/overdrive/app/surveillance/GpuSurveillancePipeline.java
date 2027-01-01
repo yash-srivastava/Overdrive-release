@@ -1032,9 +1032,8 @@ public class GpuSurveillancePipeline {
      * (so the HAL clamps emission to that rate), and reinitializes the
      * encoder so KEY_FRAME_RATE matches.
      *
-     * Range: 10-30 fps. Values outside this range are clamped — the panoramic
-     * HAL on this device tops out at ~26 fps and the V2 motion pipeline is
-     * tuned for 10 fps minimum (aiFrameSkip handles the higher rates).
+     * Range: 1-30 fps. Low rates intentionally reduce camera, recording and
+     * Sentry sampling; higher rates remain bounded by the panoramic HAL ceiling.
      *
      * If recording is active, it is stopped, the encoder reinitialized, and
      * recording resumes at the new rate. If the requested fps already matches
@@ -1047,9 +1046,9 @@ public class GpuSurveillancePipeline {
     }
 
     private void applyFpsChangeLocked(int fps) {
-        int clamped = Math.max(10, Math.min(30, fps));
+        int clamped = Math.max(1, Math.min(30, fps));
         if (clamped != fps) {
-            logger.warn("FPS " + fps + " out of range [10..30] — clamped to " + clamped);
+            logger.warn("FPS " + fps + " out of range [1..30] — clamped to " + clamped);
         }
 
         // Persist to config first so reinitializeEncoder picks it up via loadTargetFps().
@@ -1307,7 +1306,7 @@ public class GpuSurveillancePipeline {
             }
             if (quality != null) {
                 // After the codec switch, at the fps this apply leaves in effect.
-                int targetFps = fps != null ? Math.max(10, Math.min(30, fps)) : loadTargetFps();
+                int targetFps = fps != null ? Math.max(1, Math.min(30, fps)) : loadTargetFps();
                 int eff = config.getEffectiveBitrate(targetFps);
                 if (encoder != null && encoder.getBitrate() != eff) {
                     newBitrate = eff;
@@ -1315,7 +1314,7 @@ public class GpuSurveillancePipeline {
             }
             int clampedFps = -1;
             if (fps != null) {
-                clampedFps = Math.max(10, Math.min(30, fps));
+                clampedFps = Math.max(1, Math.min(30, fps));
                 try {
                     org.json.JSONObject cameraCfg = com.overdrive.app.config.UnifiedConfigManager
                         .loadConfig().optJSONObject("camera");
@@ -1442,9 +1441,8 @@ public class GpuSurveillancePipeline {
 
     /**
      * Reads the user-selected camera FPS from unified config.
-     * Falls back to 15 if missing or unreadable. Restricted to BYD-supported
-     * values {8, 15, 25} via the UI; other values are clamped to 15 by the
-     * settings API before being persisted.
+     * Falls back to 15 if missing or unreadable. The settings API accepts
+     * integer values from 1 through 30 before persisting.
      */
     private static int loadTargetFps() {
         try {
@@ -1457,24 +1455,9 @@ public class GpuSurveillancePipeline {
         return 15;
     }
 
-    /**
-     * Reads the user-selected ACC-off surveillance camera FPS from unified
-     * config (camera.surveillanceTargetFps). Falls back to the ACC-on
-     * targetFps, then to 15 — so a config predating the split (key absent)
-     * resolves to EXACTLY the pre-split rate (byte-identical). Same {8,15,25}
-     * UI restriction as loadTargetFps(); the settings API clamps before
-     * persisting.
-     */
+    /** Reads the Sentry FPS, flooring an inherited driving rate at 10 fps. */
     private static int loadSurveillanceTargetFps() {
-        try {
-            org.json.JSONObject cameraConfig = com.overdrive.app.config.UnifiedConfigManager
-                .loadConfig().optJSONObject("camera");
-            if (cameraConfig != null) {
-                int accOnFallback = cameraConfig.optInt("targetFps", 15);
-                return cameraConfig.optInt("surveillanceTargetFps", accOnFallback);
-            }
-        } catch (Exception ignored) {}
-        return 15;
+        return com.overdrive.app.config.UnifiedConfigManager.getSurveillanceTargetFps();
     }
 
     /**
@@ -3777,7 +3760,7 @@ public class GpuSurveillancePipeline {
             // fps. RMM mode activations independently call applyFullRecordingProfile
             // first; this is the safety net for non-RMM record paths. Idempotent
             // (setTargetFps no-ops if already at this rate).
-            int recFps = loadTargetFps();
+            int recFps = isSurveillanceMode() ? loadSurveillanceTargetFps() : loadTargetFps();
             if (camLane.getTargetFps() < recFps) {
                 camLane.setTargetFps(recFps);
             }

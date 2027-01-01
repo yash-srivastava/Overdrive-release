@@ -534,7 +534,7 @@ public class OemDashcamPipeline {
                 startRenderLoop();
                 logger.info("OemDashcamPipeline started: " + width + "x" + height + " @ "
                     + fps + " fps" + (clipDrawStride > 1
-                        ? " (encode " + encodeFps() + " fps, stride " + clipDrawStride + ", follow "
+                        ? " (encode " + encodeFps() + " fps, stride " + clipDrawStride + ", target "
                             + activeFollowFps + ")" : "")
                     + (sessionProximityIdleThrottle ? " [proximity-idle throttle]" : "")
                     + ", " + (bitrate / 1_000_000) + " Mbps, id=" + oemDashcamCameraId
@@ -750,14 +750,12 @@ public class OemDashcamPipeline {
         synchronized (recordingStateLock) {
             if (!recording.compareAndSet(false, true)) return false;
             recordingEventOwned.set(eventOwned);
-            // Parked-idle throttle: snap the encode draw-stride back to 1 the
-            // instant we win the CAS — INSIDE the lock so a concurrent
-            // reapplyIdleStrideAfterStop (which re-checks recording under the same
-            // lock) can never clobber it after we've opened a full-rate clip. The
-            // clip body then records at full frame rate from frame 1 (parity with
-            // today). No-op when stride was already 1. triggerEventRecording (below)
-            // issues its own splice IDR, so strided pre-roll frames stay valid.
-            // clipDrawStride is 1 unless the session follows the recording fps.
+            // Restore the session clip stride when a clip opens, rather than
+            // the parked-idle throttle. Do this under the lock so a concurrent
+            // idle reapply cannot overwrite it after the clip has started.
+            // clipDrawStride is 1 for full-rate targets and greater than 1 for
+            // Follow or fixed output rates below the camera HAL floor. The
+            // trigger's own splice IDR keeps strided pre-roll frames valid.
             recorderDrawStride = clipDrawStride;
         }
         String path = generateOutputPath(eventOwned);
@@ -949,15 +947,19 @@ public class OemDashcamPipeline {
             boolean surveillanceAxis = !com.overdrive.app.monitor.AccMonitor.isAccOn();
             int throttle = idleThrottleStride(surveillanceAxis);
             int axisFollow = surveillanceAxis ? sessionFollowParkedFps : sessionFollowDriveFps;
+            int oldEncodeFps;
+            int newEncodeFps;
             synchronized (recordingStateLock) {
                 if (recording.get()) return;  // a new clip already opened — leave its stride
-                // Between clips the follow target tracks the current axis.
+                oldEncodeFps = encodeFps();
+                // Between clips the output target tracks the current axis.
                 activeFollowFps = axisFollow;
                 clipDrawStride = followDrawStride(fps, axisFollow);
                 recorderDrawStride = Math.max(clipDrawStride, throttle);
+                newEncodeFps = encodeFps();
             }
             HardwareEventRecorderGpu enc = encoder;
-            if (enc != null && axisFollow > 0) enc.setTargetFps(encodeFps());
+            if (enc != null && newEncodeFps != oldEncodeFps) enc.setTargetFps(newEncodeFps);
         } catch (Throwable t) {
             recorderDrawStride = clipDrawStride;  // fail safe: full session rate
         }
@@ -1196,9 +1198,9 @@ public class OemDashcamPipeline {
             // DRIVE-time recording axis. The surveillance axis honors the
             // surveillance page's independent quality/fps knobs
             // (recording.surveillanceQuality / camera.surveillanceTargetFps),
-            // falling back to the recording-axis chain when those are unset so
-            // a config predating the split is byte-identical. The recording
-            // axis is UNCHANGED. Codec is SHARED across both axes (device-compat
+            // falling back to the recording-axis chain with Sentry's 10 fps
+            // floor when those are unset. The recording axis is UNCHANGED.
+            // Codec is SHARED across both axes (device-compat
             // choice, not a per-mode quality knob) so it does not branch here.
             boolean surveillanceAxis = !com.overdrive.app.monitor.AccMonitor.isAccOn();
 
@@ -1222,23 +1224,25 @@ public class OemDashcamPipeline {
             } else {
                 requestedFps = recAxisFps;
             }
-            fps = Math.max(15, Math.min(60, requestedFps));
+            fps = clampHalFps(requestedFps);
 
-            // "follow" encodes at the current axis's recording fps (driving:
-            // camera.targetFps, parked: camera.surveillanceTargetFps) by striding
-            // the encode over the camera rate, so frames stay evenly spaced. The
-            // camera rate is raised to oemDashcam.fps only when the axis rate
-            // can't reach the follow rate. Targets lock per session; a clip in
-            // flight keeps the rate it opened with. Fixed mode: untouched.
-            if (sessionStart && UnifiedConfigManager.isOemFpsFollow()) {
-                sessionFollowDriveFps = UnifiedConfigManager.getOemFollowFps();
-                sessionFollowParkedFps = UnifiedConfigManager.getOemFollowParkedFps();
-            }
+            // Follow tracks the selected axis. In fixed mode, low-rate stride is
+            // only for the driving slider; parked Sentry keeps the 15 fps HAL floor.
+            boolean follow = UnifiedConfigManager.isOemFpsFollow();
             if (sessionStart) {
+                if (follow) {
+                    sessionFollowDriveFps = UnifiedConfigManager.getOemFollowFps();
+                    sessionFollowParkedFps = UnifiedConfigManager.getOemFollowParkedFps();
+                } else {
+                    int parkedFps = cam != null
+                        ? cam.optInt("surveillanceTargetFps", recAxisFps) : recAxisFps;
+                    sessionFollowDriveFps = fixedModeStrideTarget(false, recAxisFps);
+                    sessionFollowParkedFps = fixedModeStrideTarget(true, parkedFps);
+                }
                 sessionProximityIdleThrottle = UnifiedConfigManager.isOemProximityIdleThrottle();
             }
             int axisFollow = surveillanceAxis ? sessionFollowParkedFps : sessionFollowDriveFps;
-            if (axisFollow > 0) fps = followHalFps(fps, recAxisFps, axisFollow);
+            if (axisFollow > 0) fps = fixedHalFps(axisFollow);
 
             int throttle = idleThrottleStride(surveillanceAxis);
             synchronized (recordingStateLock) {
@@ -1413,8 +1417,8 @@ public class OemDashcamPipeline {
                         : com.overdrive.app.surveillance.GpuPipelineConfig.VideoCodec.H264;
                 // Same axis fps the pano encoder scales its tier bitrate by.
                 int panoDriveFps = cam == null ? 15 : cam.optInt("targetFps", 15);
-                int panoFps = surveillanceAxis && cam != null
-                    ? cam.optInt("surveillanceTargetFps", panoDriveFps)
+                int panoFps = surveillanceAxis
+                    ? UnifiedConfigManager.resolveSurveillanceTargetFps(cam)
                     : panoDriveFps;
                 panoBps = q.getBitrateForCodec(c, panoFps);
             } catch (Throwable t) {
@@ -1912,26 +1916,43 @@ public class OemDashcamPipeline {
     // setCameraFps or the (immutable) KEY_FRAME_RATE. Default 1 = every frame
     // (byte-identical to today). Above the clip stride only while idle keep-warm;
     // snapped back to the clip stride on an event so the clip body records at the
-    // session rate (clip stride is 1 unless "follow"). Written from the
+    // session rate (full-rate fixed choices keep stride 1). Written from the
     // control thread, read on the GL thread — volatile is sufficient.
     private volatile int recorderDrawStride = 1;
-    // Session clip stride: round(HAL fps / follow fps) in "follow" mode, else 1.
+    // Session clip stride: round(HAL fps / output target fps); 1 = full rate.
     private volatile int clipDrawStride = 1;
-    // Follow targets per axis, locked at start(); 0 = fixed fps (stride 1, today's path).
+    // Follow targets, or fixed targets below the HAL floor, locked at session start.
     private volatile int sessionFollowDriveFps = 0;
     private volatile int sessionFollowParkedFps = 0;
-    // Follow target of the current/next clip (changes only between clips).
+    // Output target of the current/next clip (changes only between clips).
     private volatile int activeFollowFps = 0;
     // Opt-in Proximity-monitor throttle, locked at start().
     private volatile boolean sessionProximityIdleThrottle = false;
 
-    /** Stride that brings halFps down to followFps; 1 when not following or followFps >= halFps. */
+    /** Clamp a camera request to the HAL's supported 15..60 fps range. */
+    static int clampHalFps(int targetFps) {
+        return Math.max(15, Math.min(60, targetFps));
+    }
+
+    /** Fixed mode only strides low-rate driving output; parked Sentry stays at the HAL floor. */
+    static int fixedModeStrideTarget(boolean parkedAxis, int targetFps) {
+        return !parkedAxis && targetFps < 15 ? targetFps : 0;
+    }
+
+    /** Smallest HAL rate (15..60) whose integer frame stride produces a fixed low rate. */
+    public static int fixedHalFps(int targetFps) {
+        int target = Math.max(1, Math.min(60, targetFps));
+        if (target >= 15) return target;
+        return ((15 + target - 1) / target) * target;
+    }
+
+    /** Stride that brings halFps down to targetFps; 1 when target is full rate. */
     public static int followDrawStride(int halFps, int followFps) {
         if (followFps <= 0 || followFps >= halFps) return 1;
         return Math.max(1, Math.round((float) halFps / followFps));
     }
 
-    /** Encoded rate for a camera rate and follow target. */
+    /** Encoded rate for a camera rate and output target. */
     public static int followEncodeFps(int halFps, int followFps) {
         return Math.max(1, Math.round((float) halFps / followDrawStride(halFps, followFps)));
     }
@@ -1958,7 +1979,7 @@ public class OemDashcamPipeline {
 
     /**
      * GL thread: whether this frame feeds the encoder. Above the clip stride
-     * (parked-idle throttle) a counter keeps every Nth frame. At the follow clip
+     * (parked-idle throttle) a counter keeps every Nth frame. At a reduced clip
      * stride frames are admitted by capture time, so coalesced frames under GL load
      * are not halved again. Otherwise every frame.
      */
