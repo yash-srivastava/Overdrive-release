@@ -184,7 +184,7 @@ public class CameraDaemon {
     //     arm-then-disarm flap).
     // Reset at gate entry and on ACC-ON cleanup.
     private static volatile boolean sawValidLockReading = false;
-    /** Last definite reading of this park: TRUE locked, FALSE unlocked, null none or no longer readable. */
+    /** Last definite reading of this park: TRUE locked, FALSE unlocked, null none, or unlocked but no longer readable. */
     private static volatile Boolean lastLockReading = null;
     /** ACC OFF generation the door-lock gate was set up for, 0 when it is not. */
     private static volatile long doorLockGateGeneration = 0L;
@@ -5505,6 +5505,7 @@ public class CameraDaemon {
                         lease, source + " AVC keep-alive")) {
                     return false;
                 }
+                if (!pipeline.isSurveillanceMode()) return true;  // refused for now, the pipeline logged why
                 try { com.overdrive.app.server.timeline.TimelineJournal.surveillanceOn(); } catch (Throwable ignored) { }
                 log("Surveillance mode activated successfully (AVC keep-alive on)");
                 return true;
@@ -5831,10 +5832,14 @@ public class CameraDaemon {
                     return;
                 }
                 // FALLBACK GUARD: only force-arm when lock state was never readable.
-                // If a source delivered a definite reading, it wasn't LOCKED (else
-                // doorLockListenerArmed would be true and we'd have exited above), so
-                // it was UNLOCKED — and lock mode honors that. Staying disarmed here
-                // is what prevents the arm-then-disarm flap against the unlock poll.
+                // A definite LOCKED is left to the lock readings and the periodic checker,
+                // which try a refused start again. A definite UNLOCKED is honored by lock mode:
+                // staying disarmed here is what prevents the arm-then-disarm flap against
+                // the unlock poll.
+                if (Boolean.TRUE.equals(lastLockReading)) {
+                    log("LOCK GATE TIMEOUT: car is locked — no force-arm, the lock readings and the periodic checker take it from here");
+                    return;
+                }
                 if (sawValidLockReading) {
                     log("LOCK GATE TIMEOUT: lock state was readable and not locked "
                         + "(owner left it unlocked) — lock mode stays disarmed; "
@@ -6021,22 +6026,30 @@ public class CameraDaemon {
                             com.overdrive.app.parking.ParkingHooks.onLockWhileParked();
                         }
                         // Turned on by request: the next unlock still turns it off.
-                        doorLockListenerArmed = surveillanceEnabled
-                            && requestedOutsideHoursGeneration == transitionGeneration;
+                        doorLockListenerArmed = requestedOutsideHoursGeneration == transitionGeneration
+                            && isAccTransitionCurrent(transitionGeneration, true)
+                            && isSentryRunning();
                         return;
                     }
-                    log("LOCK GATE [" + source + "]: LOCKED — arming surveillance");
-                    // Parking Intelligence: a re-lock withdraws a pending
-                    // unlock-return (nobody got in). Non-blocking, null when off.
-                    com.overdrive.app.parking.ParkingHooks.onLockWhileParked();
+                    // Not at every reading: until Sentry runs, each one tries again.
+                    if (lockEdge) {
+                        log("LOCK GATE [" + source + "]: LOCKED — arming surveillance");
+                        // Parking Intelligence: a re-lock withdraws a pending
+                        // unlock-return (nobody got in). Non-blocking, null when off.
+                        com.overdrive.app.parking.ParkingHooks.onLockWhileParked();
+                    }
                     boolean enabled = enableSurveillanceForAccGeneration(
                         transitionGeneration, "door-lock event/" + source);
-                    doorLockListenerArmed = enabled;
+                    doorLockListenerArmed = enabled
+                        && isAccTransitionCurrent(transitionGeneration, true)
+                        && isSentryRunning();
                     if (!enabled) {
                         requestAccTransitionReconciliation(false);
                     }
                 } else {
-                    if (!doorLockListenerArmed) return;
+                    // Started by someone else after the lock: the owner is back all the same.
+                    boolean watchingLockedCar = Boolean.TRUE.equals(previousReading) && isSentryRunning();
+                    if (!doorLockListenerArmed && !watchingLockedCar) return;
                     // Changed to power mode while parked: the gate still listens, but must not disarm.
                     if ("power".equals(com.overdrive.app.config.UnifiedConfigManager
                             .getSurveillanceArmMode())) return;
@@ -7027,7 +7040,8 @@ public class CameraDaemon {
                     || !isAccTransitionCurrent(transitionGeneration, true)) {
                 return;
             }
-            lastLockReading = null;  // no longer readable: an old "unlocked" must not hold the checker back
+            // No longer readable: an old "unlocked" must not hold the checker back.
+            if (Boolean.FALSE.equals(lastLockReading)) lastLockReading = null;
             try {
                 com.overdrive.app.surveillance.SurveillanceSchedule schedule =
                     com.overdrive.app.config.UnifiedConfigManager.getSurveillanceSchedule();
@@ -9924,29 +9938,18 @@ public class CameraDaemon {
                         // Gate on doorLockListenerArmed (the authoritative "we armed
                         // this park" truth, set by both power- and lock-arm paths and
                         // reverted on unlock / ACC-ON / declined-enable — but NOT by a
-                        // pipeline teardown). This is deliberately NOT surveillanceEnabled,
+                        // pipeline teardown) or on a car last read as locked, whose start
+                        // may have been refused. This is deliberately NOT surveillanceEnabled,
                         // which is a looser intent flag that can read true even when lock
                         // mode intentionally stayed disarmed on an unlocked car. When a
                         // schedule IS configured, the in-window branch below already
                         // self-heals (it re-enables when currentlyActive is false), so
                         // this only covers the no-schedule case.
                         if (schedule == null || !schedule.isEnabled()) {
-                            boolean intendWatching = doorLockListenerArmed && !safeZoneSuppressed;
-                            boolean actuallyRunning = gpuPipeline != null
-                                && gpuPipeline.isRunning() && gpuPipeline.isSurveillanceMode();
-                            if (intendWatching && !actuallyRunning
-                                    && com.overdrive.app.config.UnifiedConfigManager.isSurveillanceEnabled()) {
-                                if (!isAccTransitionCurrent(transitionGeneration, true)) {
-                                    break;
-                                }
-                                log("SELF-HEAL: surveillance armed but pipeline not in sentry mode "
-                                    + "(pipeline=" + (gpuPipeline != null)
-                                    + ", running=" + (gpuPipeline != null && gpuPipeline.isRunning())
-                                    + ", survMode=" + (gpuPipeline != null && gpuPipeline.isSurveillanceMode())
-                                    + ") — re-enabling");
-                                enableSurveillanceForAccGeneration(
-                                    transitionGeneration, "schedule self-heal");
+                            if (!isAccTransitionCurrent(transitionGeneration, true)) {
+                                break;
                             }
+                            selfHealSentry(transitionGeneration);
                             continue;
                         }
 
@@ -10062,14 +10065,42 @@ public class CameraDaemon {
                 if (!wasHeldUnlocked) log("SCHEDULE: car is unlocked, lock mode stays disarmed");
                 return true;
             }
-            if (enableSurveillanceForAccGeneration(
+            // Assigned, not only set: it can still be true from the window before.
+            doorLockListenerArmed = enableSurveillanceForAccGeneration(
                     transitionGeneration, "schedule window start")
-                    && isAccTransitionCurrent(transitionGeneration, true)) {
-                doorLockListenerArmed = true;
-            }
+                && isAccTransitionCurrent(transitionGeneration, true)
+                && isSentryRunning();
         }
         startAccOnDisarmWatchdog(transitionGeneration);
         return false;
+    }
+
+    /** No schedule: starts Sentry again when it should be watching and is not. */
+    private static void selfHealSentry(long transitionGeneration) {
+        synchronized (CameraDaemon.class) {  // an unlock must not slip in before the start
+            boolean intendWatching = (doorLockListenerArmed || Boolean.TRUE.equals(lastLockReading))
+                && !safeZoneSuppressed;
+            if (!intendWatching || isSentryRunning()
+                    || !com.overdrive.app.config.UnifiedConfigManager.isSurveillanceEnabled()) {
+                return;
+            }
+            log("SELF-HEAL: Sentry should be watching but pipeline not in sentry mode "
+                + "(pipeline=" + (gpuPipeline != null)
+                + ", running=" + (gpuPipeline != null && gpuPipeline.isRunning())
+                + ", survMode=" + (gpuPipeline != null && gpuPipeline.isSurveillanceMode())
+                + ") — re-enabling");
+            if (enableSurveillanceForAccGeneration(transitionGeneration, "schedule self-heal")
+                    && isAccTransitionCurrent(transitionGeneration, true) && isSentryRunning()) {
+                doorLockListenerArmed = true;  // also read when the mode is changed from the phone
+            }
+        }
+    }
+
+    /** Not just asked for: an enable can answer true although the cameras were not up yet. */
+    private static boolean isSentryRunning() {
+        com.overdrive.app.surveillance.GpuSurveillancePipeline pipeline = gpuPipeline;
+        return !safeZoneSuppressed && pipeline != null
+            && pipeline.isRunning() && pipeline.isSurveillanceMode();
     }
 
     /** True when a Sentry schedule is on and the current time is outside it. */

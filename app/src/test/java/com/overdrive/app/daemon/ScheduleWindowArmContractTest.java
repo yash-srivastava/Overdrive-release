@@ -39,8 +39,8 @@ public class ScheduleWindowArmContractTest {
                 "if (lockMode && doorLockGateGeneration != transitionGeneration) {",
                 "registerDoorLockListenerAndArmOnLock(transitionGeneration);", "return false;",
                 "if (lockMode && Boolean.FALSE.equals(lastLockReading)) {", "if (!wasHeldUnlocked) log(", "return true;",
-                "enableSurveillanceForAccGeneration(",
-                "&& isAccTransitionCurrent(transitionGeneration, true)) {", "doorLockListenerArmed = true;",
+                "doorLockListenerArmed = enableSurveillanceForAccGeneration(",
+                "&& isAccTransitionCurrent(transitionGeneration, true)", "&& isSentryRunning();",
                 "startAccOnDisarmWatchdog(transitionGeneration);");
         ordered(body(daemon, "private static void registerDoorLockListenerAndArmOnLock(long transitionGeneration) {"),
                 "lastLockReading = null;", "doorLockGateGeneration = transitionGeneration;");
@@ -72,10 +72,13 @@ public class ScheduleWindowArmContractTest {
         int apply = daemon.indexOf("private static void applyLockEvent(");
         ordered(daemon.substring(apply, daemon.indexOf("private static void attachCloudLockSource(", apply)),
                 "lastLockReading = locked;", "if (doorLockListenerArmed) return;",
-                "if (isOutsideSentryHours()) {", "doorLockListenerArmed = surveillanceEnabled",
-                "&& requestedOutsideHoursGeneration == transitionGeneration;", "return;",
-                "enableSurveillanceForAccGeneration(",
-                "if (!doorLockListenerArmed) return;", "if (\"power\".equals(", "disableSurveillance();");
+                "if (isOutsideSentryHours()) {", "doorLockListenerArmed = requestedOutsideHoursGeneration == transitionGeneration",
+                "&& isAccTransitionCurrent(transitionGeneration, true)", "&& isSentryRunning();", "return;",
+                "if (lockEdge) {", "ParkingHooks.onLockWhileParked();", "}",
+                "boolean enabled = enableSurveillanceForAccGeneration(", "doorLockListenerArmed = enabled",
+                "&& isAccTransitionCurrent(transitionGeneration, true)", "&& isSentryRunning();",
+                "boolean watchingLockedCar = Boolean.TRUE.equals(previousReading) && isSentryRunning();",
+                "if (!doorLockListenerArmed && !watchingLockedCar) return;", "if (\"power\".equals(", "disableSurveillance();");
         assertTrue(body(daemon, "private static boolean isOutsideSentryHours() {")
                 .contains("return schedule != null && schedule.isEnabled() && !schedule.isActiveNow();"));
     }
@@ -83,7 +86,24 @@ public class ScheduleWindowArmContractTest {
     @Test
     public void aLockThatIsNoLongerReadableDoesNotHoldTheCheckerBack() throws Exception {
         ordered(body(daemon(), "private static void armDiLink5UnreadableLockFallback(long transitionGeneration) {"),
-                "lastLockReading = null;", "!schedule.isActiveNow()", "return;");
+                "if (Boolean.FALSE.equals(lastLockReading)) lastLockReading = null;", "!schedule.isActiveNow()", "return;");
+    }
+
+    @Test
+    public void armedMeansRunningAndARefusedStartIsTriedAgain() throws Exception {
+        String daemon = daemon();
+        ordered(body(daemon, "private static boolean isSentryRunning() {"),
+                "!safeZoneSuppressed", "pipeline.isRunning()", "pipeline.isSurveillanceMode()");
+        ordered(body(daemon, "private static void startScheduleChecker(long transitionGeneration) {"),
+                "if (schedule == null || !schedule.isEnabled()) {", "selfHealSentry(transitionGeneration);", "continue;");
+        ordered(body(daemon, "private static void selfHealSentry(long transitionGeneration) {"),
+                "synchronized (CameraDaemon.class) {",
+                "(doorLockListenerArmed || Boolean.TRUE.equals(lastLockReading))", "&& !safeZoneSuppressed;",
+                "if (!intendWatching || isSentryRunning()", "return;",
+                "enableSurveillanceForAccGeneration(", "&& isSentryRunning()", "doorLockListenerArmed = true;");
+        ordered(body(daemon, "private static boolean enableSurveillanceForAccGeneration("),
+                "pipeline.enableSurveillance();", "if (!pipeline.isSurveillanceMode()) return true;",
+                "TimelineJournal.surveillanceOn();");
     }
 
     private static void ordered(String text, String... parts) {
