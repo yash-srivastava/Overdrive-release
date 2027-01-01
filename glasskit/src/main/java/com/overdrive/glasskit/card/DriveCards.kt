@@ -184,17 +184,9 @@ class TripFace(ctx: Context) : CardFace(ctx) {
         // as the word: a hybrid's electric figure alone is not judged once its engine ran, nor while that is unknown
         effJudged = effWh > 0f && tr.engine == NO
         effBounds = GlassEffBands.bounds(tr.usualWhPerKm.takeIf { it > 0 })
-        stripDetails = ""
-        if (details && shape == GlassShape.STRIP) {
-            val both = listOf(foot[4], foot[5]).filter { it.isNotEmpty() }
-            val room = sparkR - sparkL
-            stripDetails = when {
-                both.isEmpty() -> ""
-                footP.measureText(both.joinToString("  ·  ")) <= room -> both.joinToString("  ·  ")
-                footP.measureText(both.first()) <= room -> both.first()
-                else -> ""
-            }
-        }
+        stripDetails = if (details && shape == GlassShape.STRIP) {
+            stripText(foot[4], foot[5]) { footP.measureText(it) <= sparkR - sparkL }
+        } else ""
         layoutFoot()
         buildSpark()
     }
@@ -352,6 +344,16 @@ class TripFace(ctx: Context) : CardFace(ctx) {
 
         /** With Trip details: time, average speed, battery, cost. */
         private val FOOT_ORDER_DETAILS = intArrayOf(0, 4, 5, 2)
+
+        /** Prefer the average on a narrow strip, keeping the battery when only it fits. */
+        internal inline fun stripText(average: String, battery: String, fits: (String) -> Boolean): String {
+            if (average.isNotEmpty() && battery.isNotEmpty()) {
+                val both = "$average  ·  $battery"
+                if (fits(both)) return both
+            }
+            if (average.isNotEmpty() && fits(average)) return average
+            return battery.takeIf { it.isNotEmpty() && fits(it) }.orEmpty()
+        }
 
         /** Where [wh] sits on the efficiency bar, 0 to 1 across [bounds] (the meter's end is its last bound). */
         internal fun effFraction(wh: Float, bounds: FloatArray): Float =
