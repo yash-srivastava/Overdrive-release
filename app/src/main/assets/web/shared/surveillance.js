@@ -6310,6 +6310,7 @@ window.BydCloud = {
             const resp = await fetch('/api/bydcloud/status');
             const data = await resp.json();
             if (data.success && data.status) {
+                this.lastStatus = data.status;
                 this.isConfigured = data.status.configured;
                 const mergeReadIsCurrent = this._mergeWritesPending === 0
                     && mergeWriteVersion === this._mergeWriteVersion;
