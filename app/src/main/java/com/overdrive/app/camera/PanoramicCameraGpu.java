@@ -7909,21 +7909,20 @@ public class PanoramicCameraGpu {
                     }
                     int currentId = cameraIdOverride >= 0 ? cameraIdOverride : PHYSICAL_CAMERA_ID;
                     boolean isDilink5 = com.overdrive.app.camera.dilink5.DiLink5Platform.isEnabled();
-                    boolean isPanoramic = isDilink5 || (width >= 5000);
-                    logger.info("Camera ID " + currentId + " probe: " + 
+                    // The auto-probe callback can save this ID before the frame-50 check (#2857).
+                    int observedWidth = getObservedProducerWidth();
+                    int observedHeight = getObservedProducerHeight();
+                    boolean isPanoramic = isDilink5 || (width >= 5000
+                        && !PanoCameraFallbackOrder.notAStrip(width, observedWidth, observedHeight));
+                    logger.info("Camera ID " + currentId + " probe: " +
                         (hasData ? "HAS DATA" : "BLACK") +
                         " | resolution=" + width + "x" + height +
-                        " | type=" + (isPanoramic ? "PANORAMIC" : "SINGLE") +
+                        " | observed=" + observedWidth + "x" + observedHeight +
+                        " | type=" + (isPanoramic ? "PANORAMIC" : "NON_STRIP") +
                         " | surfaceMode=" + cameraSurfaceMode);
-                    
+
                     if (hasData && isPanoramic) {
-                        // Track this camera as having real data (for fallback if strip check fails)
                         lastDataCameraId = currentId;
-                        
-                        // During auto-probe: accept the first camera with non-black panoramic data.
-                        // The 5120x960 resolution IS the panoramic strip identifier on BYD — no other
-                        // camera output uses this resolution with real image data. The luma-based
-                        // strip check was producing false negatives in low-light/uniform scenes.
                         if (autoProbeCameras) {
                             logger.info("Auto-probe: SELECTED camera ID " + currentId + 
                                 " (panoramic data confirmed, surfaceMode=" + cameraSurfaceMode + ")");
