@@ -362,6 +362,7 @@ public class BydVehicleData {
     public final int[] passengerDetection;
 
     // ==================== EXTENDED AIR QUALITY ====================
+    public static final int PM25_MAX = Pm25Refresh.VALUE_MAX;
     public final int pm25Inside;
     public final int pm25Outside;
 

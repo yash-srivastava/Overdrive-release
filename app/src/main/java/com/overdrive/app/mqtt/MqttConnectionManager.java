@@ -726,6 +726,10 @@ public class MqttConnectionManager {
             BydVehicleData vd = chargingSnapshot != null
                     ? chargingSnapshot.getVehicleData()
                     : collector.isInitialized() ? collector.getData() : null;
+            putPm25(payload, lastCachedTelemetry, "pm25_inside",
+                    vd == null ? BydVehicleData.UNAVAILABLE : vd.pm25Inside);
+            putPm25(payload, lastCachedTelemetry, "pm25_outside",
+                    vd == null ? BydVehicleData.UNAVAILABLE : vd.pm25Outside);
             ChargingStateData chargingState;
             if (chargingSnapshot != null) {
                 chargingState = chargingSnapshot.getChargingState();
@@ -1427,12 +1431,6 @@ public class MqttConnectionManager {
                 if (vd.childPresenceDetection >= 1 && vd.childPresenceDetection <= 3)
                     payload.put("child_presence_detection", vd.childPresenceDetection != 2 ? 1 : 0);
 
-                // Air quality (negative readings are sensor errors)
-                if (vd.pm25Inside != BydVehicleData.UNAVAILABLE && vd.pm25Inside >= 0 && vd.pm25Inside <= 1000)
-                    payload.put("pm25_inside", vd.pm25Inside);
-                if (vd.pm25Outside != BydVehicleData.UNAVAILABLE && vd.pm25Outside >= 0 && vd.pm25Outside <= 1000)
-                    payload.put("pm25_outside", vd.pm25Outside);
-
                 // Key proximity
                 if (vd.keyStartState != BydVehicleData.UNAVAILABLE) payload.put("key_start_state", vd.keyStartState);
                 if (vd.keyMissingInd != BydVehicleData.UNAVAILABLE) payload.put("key_missing", vd.keyMissingInd);
@@ -1477,6 +1475,16 @@ public class MqttConnectionManager {
         lastCachedCabinExpiresAtMs = cabinExpiresAtMs;
 
         return new CollectedTelemetry(payload, cabinExpiresAtMs);
+    }
+
+    /** Clear a retained reading without advertising a channel the car has never reported. */
+    static void putPm25(JSONObject payload, JSONObject previous, String key, int value)
+            throws org.json.JSONException {
+        if (value >= 0 && value <= BydVehicleData.PM25_MAX) {
+            payload.put(key, value);
+        } else if (previous != null && previous.has(key)) {
+            payload.put(key, JSONObject.NULL);
+        }
     }
 
     /**

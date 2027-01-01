@@ -1,5 +1,7 @@
 package com.overdrive.app.mcp.tools;
 
+import com.overdrive.app.byd.BydVehicleData;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -120,8 +122,8 @@ final class ReadVehicleMap {
         ReadFormat.putNum(out, "odometerKm", round1(ReadFormat.numIn(t, "odometer", 0.1, 3_000_000)));
 
         JSONObject pm = new JSONObject();
-        ReadFormat.put(pm, "insideUgM3", ReadFormat.intIn(t, "pm25_inside", 0, 1000));
-        ReadFormat.put(pm, "outsideUgM3", ReadFormat.intIn(t, "pm25_outside", 0, 1000));
+        ReadFormat.put(pm, "insideUgM3", ReadFormat.intIn(t, "pm25_inside", 0, BydVehicleData.PM25_MAX));
+        ReadFormat.put(pm, "outsideUgM3", ReadFormat.intIn(t, "pm25_outside", 0, BydVehicleData.PM25_MAX));
         ReadFormat.putObj(out, "pm25", pm);
         return out;
     }
