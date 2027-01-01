@@ -20,6 +20,7 @@ BYD.stream = {
     // State
     sotaPlayer: null,      // WebCodecs player (SOTA)
     jmuxer: null,          // JMuxer fallback
+    _muxSession: null,
     broadwayPlayer: null,  // Broadway fallback
     ws: null,
     isFullscreen: false,
@@ -450,6 +451,8 @@ BYD.stream = {
             return this.initBroadway();
         }
 
+        const session = { ready: false, timer: null };
+        this._muxSession = session;
         try {
             this.jmuxer = new JMuxer({
                 node: 'hw_player',
@@ -457,7 +460,15 @@ BYD.stream = {
                 flushingTime: 0,
                 fps: this.activeFps || 10,
                 debug: false,
-                onReady: () => {
+                onReady: (reset) => {
+                    // A reset pauses the node and opens a new MediaSource.
+                    if (this._muxSession !== session || (session.ready && !reset)) return;
+                    session.ready = true;
+                    if (session.timer !== null) {
+                        clearTimeout(session.timer);
+                        session.timer = null;
+                        this.connectWebSocket();
+                    }
                     console.log('[Stream] JMuxer ready (fps=' + (this.activeFps || 10) + ')');
                     video.style.display = 'block';
                     video.play().catch(e => console.log('[Stream] Autoplay blocked:', e.message));
@@ -470,6 +481,7 @@ BYD.stream = {
             
             return true;
         } catch (e) {
+            this._muxSession = null;
             console.error('[Stream] JMuxer init failed:', e);
             return this.initBroadway();
         }
@@ -604,6 +616,7 @@ BYD.stream = {
     async fallbackFromWebCodecs() {
         if (this._webCodecsRetired) return;
         this._webCodecsRetired = true;
+        const generation = this._startGeneration;
         console.warn('[Stream] Retiring WebCodecs, switching to fallback decoder');
 
         if (this.sotaPlayer) {
@@ -625,6 +638,7 @@ BYD.stream = {
             const ready = await ((!this.isIOS && window.MediaSource)
                 ? this.initJMuxer()
                 : this.initBroadway());
+            if (generation !== this._startGeneration) return;
             if (!ready) {
                 console.error('[Stream] Fallback decoder init failed');
                 return;
@@ -653,6 +667,25 @@ BYD.stream = {
             return;
         }
         
+        // JMuxer 2.0.4 tries to create its buffer only once. If headers and
+        // the first IDR beat sourceopen, subsequent frames never reach MSE.
+        // Delay attach so the server supplies fresh headers and an IDR.
+        const session = this._muxSession;
+        if (this.decoderMode === 'jmuxer' && session && !session.ready) {
+            if (session.timer === null) {
+                session.timer = setTimeout(() => {
+                    if (this._muxSession !== session || session.ready) return;
+                    this.stopStream();
+                    this.currentViewMode = -1;
+                    const error = BYD.i18n.t('stream.decoder_failed');
+                    if (this.setStagePhase) this.setStagePhase('error', error);
+                    else if (BYD.utils && BYD.utils.toast) BYD.utils.toast(error, 'error');
+                    if (this.updateConnectionStatus) this.updateConnectionStatus('idle');
+                }, 10000);
+            }
+            return;
+        }
+
         // CONNECTING too: overwriting this.ws mid-handshake orphans that socket
         // beyond stopStream's reach and both then feed the same jmuxer.
         if (this.ws &&
@@ -900,11 +933,20 @@ BYD.stream = {
         }
         
         if (this.ws) {
+            this.ws.onopen = this.ws.onmessage = null;
             this.ws.onclose = null;
             this.ws.close();
             this.ws = null;
         }
         
+        if (this._muxSession) {
+            if (this._muxSession.timer !== null) clearTimeout(this._muxSession.timer);
+            this._muxSession = null;
+            // JMuxer normally revokes this URL in sourceopen, which may never fire.
+            if (this.jmuxer && !this.jmuxer.mseReady && this.jmuxer.url) {
+                URL.revokeObjectURL(this.jmuxer.url);
+            }
+        }
         if (this.jmuxer) {
             try { this.jmuxer.destroy(); } catch (e) {}
             this.jmuxer = null;

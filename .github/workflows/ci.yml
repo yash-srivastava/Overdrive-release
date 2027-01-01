@@ -58,6 +58,8 @@ jobs:
         run: node app/src/test/js/network_clipboard_harness.js
       - name: Network status and hotspot confirmation
         run: node app/src/test/js/network_status_description_harness.js
+      - name: Live camera JMuxer startup and cancellation
+        run: node app/src/test/js/live_jmuxer_open_harness.js
       - name: Vehicle canvas lifecycle
         run: node tools/test-vehicle-canvas-lifecycle.js
       - name: Vehicle immersive lifecycle
