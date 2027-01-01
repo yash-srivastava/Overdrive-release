@@ -139,10 +139,8 @@ class SimpleHomeStateTest {
         assertEquals(Action.KEEP_RUNNING, home.action)
         assertEquals(Tone.WARN, home.sentry.tone)
         // The car itself would still keep Sentry from watching: one tap here is not enough.
-        for (car in listOf("cameraMode" to "dilink5", "byd100fParkedSentrySupported" to true)) {
-            val both = SimpleHomeState.of(Input(status(), JSONObject(stop.toString()).put(car.first, car.second)))
-            assertEquals(listOf(Action.SENTRY, R.string.home_block_stop), listOf(both.action, both.sub!!.id))
-        }
+        val both = SimpleHomeState.of(Input(status(), JSONObject(stop.toString()).put("cameraMode", "dilink5")))
+        assertEquals(listOf(Action.SENTRY, R.string.home_block_stop), listOf(both.action, both.sub!!.id))
         val off = JSONObject(stop.toString()).put("enabled", false)
         assertEquals("off by choice is not a problem", R.string.home_sentry_off, SimpleHomeState.of(Input(status(), off)).sentry.text.id)
         assertNull(SimpleHomeState.of(Input(status(), off, history)).action)
@@ -151,19 +149,37 @@ class SimpleHomeStateTest {
         val awake = SimpleHomeState.of(Input(status(), power.put("di5ParkedKeepAlive", true)))
         assertNull(awake.action)
         assertEquals(R.string.home_sentry_lock, awake.sentry.text.id)
-        val cameras = SimpleHomeState.of(Input(status(), JSONObject(sentry.toString()).put("byd100fParkedSentrySupported", true)))
-        assertEquals(listOf(Action.SENTRY, R.string.home_sentry_blocked), listOf(cameras.action, cameras.sentry.text.id))
+        // No button changes this one: the row says it, and the title is left to what can be done.
+        for (mode in listOf("onAndOff", "onOnly")) {
+            val cameras = JSONObject(sentry.toString()).put("byd100fParkedSentrySupported", true).put("operatingMode", mode)
+            assertEquals(Action.PARKING_HISTORY, SimpleHomeState.of(Input(status(), cameras, json("enabled" to false))).action)
+            assertEquals(R.string.home_sentry_blocked, SimpleHomeState.of(Input(status(), cameras)).sentry.text.id)
+        }
     }
 
     @Test fun parkingHistoryIsOfferedOnceAndOnlyWhenKnownOff() {
         val off = json("enabled" to false)
-        assertEquals("no photo nor clip without Sentry", R.string.home_history_sub_off, SimpleHomeState.of(Input(status(), json("enabled" to false), off)).sub!!.id)
         assertEquals(Action.PARKING_HISTORY, SimpleHomeState.of(Input(status(), sentry, off)).action)
         assertEquals(R.string.home_history_sub, SimpleHomeState.of(Input(status(), sentry, off)).sub!!.id)
-        val noPhotos = json("enabled" to false, "config" to json("snapshots" to false))
+        val noPhotos = json("enabled" to false, "snapshots" to false)
         assertEquals(R.string.home_history_sub_off, SimpleHomeState.of(Input(status(), sentry, noPhotos)).sub!!.id)
         assertEquals(R.string.home_your_car, title(Input(status(), sentry, off, inviteDismissed = true)))
         assertEquals(R.string.home_your_car, title(Input(status(), sentry, null)))
+    }
+
+    @Test fun aTapIsJudgedOnItsOwnSettingOnly() {
+        val stop = JSONObject(sentry.toString()).put("operatingMode", "onOnly")
+        val off = json("enabled" to false)
+        // Sentry's problem has the title, but the history that was tapped is still off.
+        assertTrue(SimpleHomeState.applies(Action.PARKING_HISTORY, stop, off))
+        assertTrue(SimpleHomeState.applies(Action.KEEP_RUNNING, stop, off))
+        assertFalse("Sentry turned off meanwhile", SimpleHomeState.applies(Action.KEEP_RUNNING, JSONObject(stop.toString()).put("enabled", false), off))
+        assertFalse("one tap is not enough on this car", SimpleHomeState.applies(Action.KEEP_RUNNING, JSONObject(stop.toString()).put("cameraMode", "dilink5"), off))
+        assertFalse("not read", SimpleHomeState.applies(Action.PARKING_HISTORY, stop, null))
+        assertFalse(SimpleHomeState.isDone(Action.KEEP_RUNNING, stop, history))
+        assertTrue(SimpleHomeState.isDone(Action.KEEP_RUNNING, JSONObject(stop.toString()).put("operatingMode", "onAndOff"), null))
+        assertTrue(SimpleHomeState.isDone(Action.PARKING_HISTORY, null, history))
+        assertFalse(SimpleHomeState.isDone(Action.PARKING_HISTORY, null, off))
     }
 
     @Test fun whereTheCarIsStaysOffTheScreen() {

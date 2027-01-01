@@ -51,7 +51,7 @@ class SimpleHomeFragment : Fragment(R.layout.fragment_simple_home) {
 
     private class Car(val model: String?, val paint: String?, val interior: String?)
 
-    private class Reading(val home: SimpleHomeState.Home, val vehicle: DashboardVehicleSnapshot?, val answered: Boolean, val driving: Boolean)
+    private class Reading(val home: SimpleHomeState.Home, val vehicle: DashboardVehicleSnapshot?, val answered: Boolean, val closeQuestion: Boolean)
 
     private val main = Handler(Looper.getMainLooper())
     private val refresh = Runnable { read(full = ++passes % FULL_EVERY == 0) }
@@ -61,6 +61,7 @@ class SimpleHomeFragment : Fragment(R.layout.fragment_simple_home) {
     private var passes = 0
     private var openedAt = 0L
     private var saidDown = false
+    private var saving = false
     private var shownCar: String? = null
     private var toast: AppToast? = null
     private var question: AlertDialog? = null
@@ -76,6 +77,7 @@ class SimpleHomeFragment : Fragment(R.layout.fragment_simple_home) {
         super.onViewCreated(view, savedInstanceState)
         generation++
         shownCar = null
+        saving = false
         toast = AppToast(view)
         ViewCompat.setAccessibilityHeading(view.findViewById(R.id.homeTitle), true)
         bindRow(R.id.homeDashcam, R.drawable.ic_recording, R.string.home_dashcam, R.id.recordingSettingsWebFragment)
@@ -152,6 +154,7 @@ class SimpleHomeFragment : Fragment(R.layout.fragment_simple_home) {
             main.post {
                 if (view == null || now != generation) return@post
                 if (reading != null) render(reading)
+                enableButtons()
                 if (isResumed) main.postDelayed(refresh, if (waiting && reading?.answered != true) RETRY_MS else REFRESH_MS)
             }
         }
@@ -183,19 +186,27 @@ class SimpleHomeFragment : Fragment(R.layout.fragment_simple_home) {
         val home = SimpleHomeState.of(input)
         if (!SimpleHomeState.isFault(input)) faultSince = 0 else if (faultSince == 0L) faultSince = SystemClock.elapsedRealtime()
         val vehicle = body?.let { DashboardStatusParser.parse(it, get("/api/trips/range")) } as? DashboardStatusResult.Available
-        return Reading(home, vehicle?.snapshot, status != null, status != null && SimpleHomeState.isDriving(status))
+        // What the open question was about has changed. A reading that failed says nothing about that.
+        val settled = status != null && (SimpleHomeState.isDriving(status) || (sentry != null && !SimpleHomeState.applies(Action.KEEP_RUNNING, sentry, parking)))
+        return Reading(home, vehicle?.snapshot, status != null, settled)
+    }
+
+    private fun readSetting(action: Action) {
+        if (action == Action.KEEP_RUNNING) sentry = json("/api/surveillance/config")?.optJSONObject("config")
+        // An error reply is not "off".
+        else parking = json("/api/parking/config")?.takeIf { it.optBoolean("success") }?.optJSONObject("config")
     }
 
     private fun readRest() {
-        sentry = json("/api/surveillance/config")?.optJSONObject("config")
+        readSetting(Action.KEEP_RUNNING)
+        // Only needed for the offer.
+        if (!PreferencesManager.isHomeInviteDismissed()) readSetting(Action.PARKING_HISTORY)
         json("/api/models/selected")?.let { m ->
             fun text(key: String) = m.optString(key).takeIf { it.isNotBlank() && it != "null" }
             // modelId is the renderer's own default until the owner has chosen.
             val chosen = if (m.has("selectedModelId")) text("selectedModelId") else text("modelId").takeIf { m.optString("modelSource") != "unset" }
             car = Car(chosen, text("color"), text("interior"))
         }
-        // An error reply is not "off".
-        parking = json("/api/parking/status")?.takeIf { it.optBoolean("success") }
     }
 
     private fun json(path: String) = get(path)?.let { runCatching { JSONObject(it) }.getOrNull() }
@@ -237,7 +248,7 @@ class SimpleHomeFragment : Fragment(R.layout.fragment_simple_home) {
             }
         }
         view.findViewById<View>(R.id.homeLater).isVisible = home.action == Action.PARKING_HISTORY
-        if (r.driving) question?.dismiss()
+        if (r.closeQuestion) question?.dismiss()
         drawRow(R.id.homeDashcam, home.dashcam)
         drawRow(R.id.homeSentry, home.sentry)
         drawBattery(r.vehicle)
@@ -320,10 +331,10 @@ class SimpleHomeFragment : Fragment(R.layout.fragment_simple_home) {
             Action.KEEP_RUNNING -> {
                 question?.dismiss()
                 question = MaterialAlertDialogBuilder(requireContext(), R.style.Theme_Overdrive_M3_Dialog)
-                    .setTitle(R.string.home_watch_parked_title)
-                    .setMessage(R.string.home_watch_parked_body)
+                    .setTitle(R.string.home_keep_running_title)
+                    .setMessage(R.string.home_keep_running_body)
                     .setNegativeButton(android.R.string.cancel, null)
-                    .setPositiveButton(R.string.home_watch_parked_yes) { _, _ ->
+                    .setPositiveButton(action.label) { _, _ ->
                         save(action, "/api/surveillance/config", JSONObject().put("operatingMode", "onAndOff"))
                     }
                     .show()
@@ -331,25 +342,43 @@ class SimpleHomeFragment : Fragment(R.layout.fragment_simple_home) {
         }
     }
 
+    private fun enableButtons() {
+        for (id in listOf(R.id.homeAction, R.id.homeLater)) view?.findViewById<View>(id)?.isEnabled = !saving
+    }
+
     private fun save(action: Action, path: String, body: JSONObject) {
-        val buttons = view?.let { v -> listOf<View>(v.findViewById(R.id.homeAction), v.findViewById(R.id.homeLater)) } ?: return
         val now = generation
-        buttons.forEach { it.isEnabled = false }
+        saving = true
+        enableButtons()
         io.execute {
-            // Read again first: the car may be driving by now, or the setting changed elsewhere. Then nothing is sent.
-            val fresh = runCatching { readAll(full = true, waiting = false, serviceDown = false) }.getOrNull()
-            val setting = if (action == Action.PARKING_HISTORY) parking else sentry
-            val failed = fresh?.answered != true || setting == null || (fresh.home.action == action && !post(path, body))
+            val (said, kind) = runCatching { send(action, path, body) }.getOrDefault(R.string.home_save_failed to AppToast.Kind.WARNING)
             main.post {
                 if (view == null || now != generation) return@post
-                buttons.forEach { it.isEnabled = true }
-                if (failed) getString(R.string.home_save_failed).let {
-                    toast?.show(it, AppToast.Kind.WARNING)
-                    view?.announceForAccessibility(it)
-                }
+                saving = false
+                val words = getString(said)
+                toast?.show(words, kind)
+                view?.announceForAccessibility(words)
+                // The buttons come back with what it finds.
                 read(full = true)
             }
         }
+    }
+
+    /** Reads the setting, then the car, again: the offer may be out of date by now. Returns what to say. */
+    private fun send(action: Action, path: String, body: JSONObject): Pair<Int, AppToast.Kind> {
+        fun done() = SimpleHomeState.isDone(action, sentry, parking)
+        val saved = (if (action == Action.KEEP_RUNNING) R.string.home_saved_running else R.string.home_saved_history) to AppToast.Kind.SUCCESS
+        val failed = R.string.home_save_failed to AppToast.Kind.WARNING
+        readSetting(action)
+        if (done()) return saved
+        if ((if (action == Action.KEEP_RUNNING) sentry else parking) == null) return failed
+        if (!SimpleHomeState.applies(action, sentry, parking)) return R.string.home_save_changed to AppToast.Kind.INFO
+        val status = json("/status") ?: return failed
+        if (SimpleHomeState.isDriving(status)) return R.string.home_save_driving to AppToast.Kind.INFO
+        val accepted = post(path, body)
+        // Read back: Home must not offer it again, and no answer is not a refusal.
+        readSetting(action)
+        return if (accepted || done()) saved else failed
     }
 
     private companion object {

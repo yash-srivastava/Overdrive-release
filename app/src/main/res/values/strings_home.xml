@@ -26,20 +26,21 @@
     <string name="home_car_on">Your car is on.</string>
     <string name="home_your_car">Your car</string>
     <string name="home_sentry_cant">Sentry can’t watch when you park.</string>
-    <string name="home_block_stop">OverDrive is set to shut down when you turn the car off.</string>
+    <string name="home_block_stop">OverDrive is set to stop when the car is off.</string>
     <string name="home_block_power">This car cuts the power soon after you park.</string>
-    <string name="home_block_cameras">Sentry leaves this car’s cameras off while parked, because they can freeze.</string>
-    <string name="home_watch_parked">Watch while parked</string>
+    <string name="home_keep_running">Keep it running</string>
     <string name="home_open_sentry">Open Sentry</string>
-    <string name="home_watch_parked_title">Watch while parked?</string>
-    <string name="home_watch_parked_body">OverDrive stays on when the car is off. This uses some battery.</string>
-    <string name="home_watch_parked_yes">Turn on</string>
+    <string name="home_keep_running_title">Keep OverDrive running while parked?</string>
+    <string name="home_keep_running_body">This uses some battery. If you use Proximity, your car locks and unlocks by itself again. It can lock with people or pets inside.</string>
+    <string name="home_saved_running">OverDrive keeps running while parked.</string>
     <string name="home_history_title">Keep a history of each time you park.</string>
-    <string name="home_history_sub">Where, when, photos around the car and your Sentry clips.</string>
+    <string name="home_history_sub">Where and when, with photos and clips while Sentry is watching.</string>
     <string name="home_history_sub_off">Where and when you parked.</string>
     <string name="home_history_on">Turn on parking history</string>
-    <string name="home_not_now">Not now</string>
+    <string name="home_saved_history">Parking history is on.</string>
     <string name="home_save_failed">That did not work. Try again.</string>
+    <string name="home_save_changed">Something else changed. Nothing was saved.</string>
+    <string name="home_save_driving">Nothing was saved. Try again when you are parked.</string>
 
     <!-- Dashcam and Sentry rows -->
     <string name="home_checking_row">Checking…</string>

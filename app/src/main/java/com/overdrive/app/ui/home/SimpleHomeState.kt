@@ -21,7 +21,7 @@ object SimpleHomeState {
     enum class Action(@StringRes val label: Int) {
         SERVICES(R.string.home_see_why),
         DASHCAM(R.string.home_open_dashcam),
-        KEEP_RUNNING(R.string.home_watch_parked),
+        KEEP_RUNNING(R.string.home_keep_running),
         SENTRY(R.string.home_open_sentry),
         PARKING_HISTORY(R.string.home_history_on),
     }
@@ -58,19 +58,32 @@ object SimpleHomeState {
         }
         if (driving) return home(if (dashcam.tone == Tone.ON) R.string.home_recording else R.string.home_car_on)
         if (i.serviceDown) return home(R.string.home_service, Say(R.string.home_service_sub), Action.SERVICES)
-        when (block(i.sentry)) {
+        val block = block(i.sentry)
+        // Cameras kept off: whatever is changed on the simple Sentry page, it would not watch. Only the row says it.
+        if (block != null && carBlock(i.sentry!!) != Block.CAMERAS) {
+            val why = if (block == Block.STOP) R.string.home_block_stop else R.string.home_block_power
             // The one-tap button only when it is enough.
-            Block.STOP -> return home(R.string.home_sentry_cant, Say(R.string.home_block_stop), if (carBlock(i.sentry!!) == null) Action.KEEP_RUNNING else Action.SENTRY)
-            Block.POWER -> return home(R.string.home_sentry_cant, Say(R.string.home_block_power), Action.SENTRY)
-            Block.CAMERAS -> return home(R.string.home_sentry_cant, Say(R.string.home_block_cameras), Action.SENTRY)
-            null -> Unit
+            return home(R.string.home_sentry_cant, Say(why), if (applies(Action.KEEP_RUNNING, i.sentry, null)) Action.KEEP_RUNNING else Action.SENTRY)
         }
-        if (i.parking != null && !i.parking.optBoolean("enabled") && !i.inviteDismissed) {
-            val photos = i.sentry?.optBoolean("enabled") == true && i.parking.optJSONObject("config")?.optBoolean("snapshots", true) != false
-            val sub = if (photos) R.string.home_history_sub else R.string.home_history_sub_off
+        if (applies(Action.PARKING_HISTORY, null, i.parking) && !i.inviteDismissed) {
+            val sub = if (i.parking!!.optBoolean("snapshots", true)) R.string.home_history_sub else R.string.home_history_sub_off
             return home(R.string.home_history_title, Say(sub), Action.PARKING_HISTORY)
         }
         return home(if (dashcam.tone == Tone.ON) R.string.home_recording else R.string.home_your_car)
+    }
+
+    /** Whether the setting behind a button still needs it, whatever else Home has to say by now. */
+    fun applies(action: Action, sentry: JSONObject?, parking: JSONObject?) = when (action) {
+        Action.KEEP_RUNNING -> block(sentry) == Block.STOP && carBlock(sentry!!) == null
+        Action.PARKING_HISTORY -> parking != null && !parking.optBoolean("enabled")
+        else -> false
+    }
+
+    /** Whether the car already has the setting [action] saves. */
+    fun isDone(action: Action, sentry: JSONObject?, parking: JSONObject?) = when (action) {
+        Action.KEEP_RUNNING -> sentry?.optString("operatingMode") == "onAndOff"
+        Action.PARKING_HISTORY -> parking?.optBoolean("enabled") == true
+        else -> false
     }
 
     /**

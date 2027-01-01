@@ -99,7 +99,7 @@
                                 android:minHeight="68dp"
                                 android:maxWidth="480dp"
                                 android:layout_marginStart="@dimen/od_space_12"
-                                android:text="@string/home_not_now"
+                                android:text="@string/launcher_optin_not_now"
                                 android:textSize="18sp"
                                 android:visibility="gone" />
                         </LinearLayout>
