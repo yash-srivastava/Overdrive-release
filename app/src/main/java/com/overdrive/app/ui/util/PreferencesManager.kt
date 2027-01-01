@@ -31,6 +31,8 @@ object PreferencesManager {
         "key_mapping", "integrations", "road_sense", "map", "network", "diagnostics",
     )
 
+    private const val KEY_SIMPLE_HOME = "simple_home"
+
     private var prefs: SharedPreferences? = null
     // Held so theme-mode changes can poke the floating overlay service —
     // a Service doesn't see AppCompatDelegate.setDefaultNightMode() the way
@@ -119,6 +121,13 @@ object PreferencesManager {
             }
         }
         com.overdrive.app.overlay.GlassWidgetsOverlayService.refreshThemeIfRunning()
+    }
+
+    /** Last known interface, so Home opens on the right screen before the shared config is read. */
+    fun isSimpleHome(): Boolean = requirePrefs().getBoolean(KEY_SIMPLE_HOME, false)
+
+    fun setSimpleHome(simple: Boolean) {
+        if (isSimpleHome() != simple) requirePrefs().edit().putBoolean(KEY_SIMPLE_HOME, simple).apply()
     }
 
     // Enabled Daemons

@@ -6,7 +6,7 @@
     android:background="?android:attr/colorBackground"
     android:orientation="vertical">
 
-    <!-- Only over the remote access screen. -->
+    <!-- Only over the remote access screen of the simple Home. -->
     <LinearLayout
         android:id="@+id/homeRemoteBar"
         android:layout_width="match_parent"

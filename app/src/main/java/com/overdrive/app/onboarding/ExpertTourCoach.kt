@@ -117,13 +117,14 @@ class ExpertTourCoach(
 
     private fun chapterVehicle() {
         navigateThen(R.id.dashboardFragment) { root ->
-            val tile = root?.findViewById<View>(R.id.metricVehicle)
+            val simple = root?.findViewById<View>(R.id.homeCar)
+            val tile = root?.findViewById<View>(R.id.metricVehicle) ?: simple?.takeIf { it.isShown }
             spotlightOrCenter(tile)
             overlay.consumeCutoutTouch = false
             card(
                 Chapter.VEHICLE,
                 R.string.onboarding_expert_vehicle_title,
-                R.string.onboarding_expert_vehicle_body,
+                if (simple != null) R.string.home_tour_vehicle else R.string.onboarding_expert_vehicle_body,
             )
         }
     }

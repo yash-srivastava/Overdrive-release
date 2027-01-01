@@ -9,8 +9,9 @@ import androidx.navigation.fragment.findNavController
 import com.overdrive.app.R
 import com.overdrive.app.ui.fragment.DashboardFragment
 import com.overdrive.app.ui.util.NavOptionsExt
+import com.overdrive.app.ui.util.PreferencesManager
 
-/** The Home destination. It holds the dashboard, and can show its remote access card alone. */
+/** The Home destination: the simple screen in the new interface, the dashboard in classic and with advanced options. */
 class HomeFragment : Fragment(R.layout.fragment_home) {
 
     /** The dashboard on screen, if any: the guided tours point at its views. */
@@ -29,7 +30,7 @@ class HomeFragment : Fragment(R.layout.fragment_home) {
             findNavController().navigate(R.id.daemonsFragment, null, NavOptionsExt.m3FadeThrough())
         }
         showBack()
-        showDashboard()
+        showMode(PreferencesManager.isSimpleHome())
     }
 
     private fun showBack() {
@@ -38,7 +39,7 @@ class HomeFragment : Fragment(R.layout.fragment_home) {
             (0 until fm.backStackEntryCount).any { fm.getBackStackEntryAt(it).name == DashboardFragment.ONLY_REMOTE }
     }
 
-    /** Back to Home, from the menu or the button. */
+    /** Back to the simple screen, from the menu or the button. */
     fun closeTop() {
         if (isAdded && !childFragmentManager.isStateSaved) childFragmentManager.popBackStack()
     }
@@ -48,15 +49,22 @@ class HomeFragment : Fragment(R.layout.fragment_home) {
         view?.findViewById<View>(R.id.homeRemoteOn)?.isVisible = off
     }
 
-    private fun showDashboard() {
+    /** Also called when the interface changes while Home is on screen. */
+    fun showMode(simple: Boolean) {
         val fm = childFragmentManager
-        if (fm.isStateSaved) return
+        if (view == null || fm.isStateSaved) return
         // One-shot, so that a rotation does not open it again.
         val remote = arguments?.getBoolean(DashboardFragment.ARG_EXPAND_REMOTE, false) == true
         arguments?.remove(DashboardFragment.ARG_EXPAND_REMOTE)
-        if (fm.findFragmentByTag(BASE) != null) return
-        val dashboard = DashboardFragment().apply { if (remote) arguments = bundleOf(DashboardFragment.ARG_EXPAND_REMOTE to true) }
-        fm.beginTransaction().replace(R.id.homeContent, dashboard, BASE).commitNow()
+        val base = fm.findFragmentByTag(BASE)
+        if (base == null || (base is SimpleHomeFragment) != simple) {
+            fm.popBackStackImmediate(null, androidx.fragment.app.FragmentManager.POP_BACK_STACK_INCLUSIVE)
+            val next = if (simple) SimpleHomeFragment() else DashboardFragment().apply {
+                if (remote) arguments = bundleOf(DashboardFragment.ARG_EXPAND_REMOTE to true)
+            }
+            fm.beginTransaction().replace(R.id.homeContent, next, BASE).commitNow()
+        }
+        if (simple && remote) openRemote()
     }
 
     /** QR code, link and access token: the dashboard's own card, alone on the screen. */

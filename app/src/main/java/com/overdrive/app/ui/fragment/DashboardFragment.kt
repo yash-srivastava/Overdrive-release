@@ -369,7 +369,7 @@ class DashboardFragment : Fragment() {
     /** Called once the vehicle dialog opened with [ONLY_VEHICLE] is closed. */
     var onVehicleClosed: (() -> Unit)? = null
 
-    /** Home can borrow one part of this screen: everything else is hidden and not read. */
+    /** The simple Home borrows one part of this screen: everything else is hidden and not read. */
     private fun showOnly(restored: Boolean) {
         val root = requireView()
         if (only == ONLY_VEHICLE) {
@@ -2498,10 +2498,16 @@ class DashboardFragment : Fragment() {
     companion object {
         /** Boolean argument: open with the remote access card expanded and scrolled into view. */
         const val ARG_EXPAND_REMOTE = "od_expand_remote"
-        /** String argument: show one part only. */
+        /** String argument: show one part only, for the simple Home. */
         const val ARG_ONLY = "od_only"
         const val ONLY_REMOTE = "remote"
         const val ONLY_VEHICLE = "vehicle"
+
+        /** The services OverDrive can't do without that were last found stopped. */
+        internal fun stoppedCoreServices(states: Map<DaemonType, DaemonState>?): List<DaemonState> =
+            states.orEmpty().values.filter {
+                it.type in CORE_DAEMONS && (it.status == DaemonStatus.STOPPED || it.status == DaemonStatus.ERROR)
+            }
 
         private const val REMOTE_REALIGN_WINDOW_MS = 6_000L
         private val CORE_DAEMONS = setOf(
