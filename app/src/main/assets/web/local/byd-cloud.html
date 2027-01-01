@@ -28,6 +28,85 @@
     <script src="../shared/app-tabs.js?v=6"></script>
     <link rel="stylesheet" href="../shared/styles.css?v=39">
     <link rel="stylesheet" href="../shared/revamp.css?v=4">
+    <link rel="stylesheet" href="../shared/one-page.css?v=2">
+    <style>
+        /* ===== New interface (#1944): shared/one-page.css, byd-cloud-simple.js ===== */
+        #bcSimple > .card:not(.rec-fix), .bc-details { padding: 0; overflow: hidden; }
+        [data-od-advanced-slot] > .od-adv-tile { margin-bottom: 12px; }
+        html[data-od-ui] .od-adv-tile > span:not(.toggle-switch) { padding: 8px 0; }
+        #bcSimple h2 { outline: none; }
+        .bc-title { margin: 0; padding: 16px 24px 4px; font-size: 22px; font-weight: 700; line-height: 1.25; }
+        .bc-title.is-small { font-size: 18px; padding-bottom: 2px; }
+        .bc-sub { margin: 0; padding: 0 24px 12px; font-size: var(--fs-body); line-height: 1.45; color: var(--on-surface-variant); }
+        .bc-tiles { display: flex; padding: 0 20px 20px; }
+        .bc-tile { flex: 1 1 0; min-width: 0; display: flex; align-items: center; box-sizing: border-box; min-height: 128px; padding: 16px 18px; border: 0; border-radius: 16px; background: var(--well); color: var(--on-surface); font: inherit; text-align: start; cursor: pointer; }
+        .bc-tile + .bc-tile { margin-left: 12px; }
+        .bc-tile > svg { flex: none; width: 28px; height: 28px; margin-right: 16px; color: var(--primary); }
+        .bc-tile > .rec-row-chev { width: 20px; height: 20px; margin: 0 0 0 10px; color: var(--on-surface-variant); }
+        .bc-tile > span { flex: 1 1 0; min-width: 0; }
+        .bc-tile b { display: block; font-size: 18px; line-height: 1.3; }
+        .bc-tile em { display: inline-block; margin-bottom: 6px; padding: 2px 10px; border-radius: 99px; background: var(--primary-soft); color: var(--primary); font-style: normal; font-size: 13px; font-weight: 700; }
+        .bc-gains { display: flex; flex-wrap: wrap; padding: 4px 16px 12px; }
+        .bc-gains > div { box-sizing: border-box; flex: 0 0 50%; display: flex; align-items: center; min-height: 52px; padding: 4px 8px; font-size: var(--fs-body); line-height: 1.35; }
+        .bc-gains svg { flex: none; width: 22px; height: 22px; margin-right: 14px; color: var(--primary); }
+        .bc-steps { margin: 0; padding: 4px 24px 18px; -webkit-padding-start: 46px; padding-inline-start: 46px; font-size: var(--fs-body); line-height: 1.7; }
+        .bc-top { display: flex; align-items: center; padding: 16px 24px; }
+        .bc-top > div { flex: 1 1 0; min-width: 0; }
+        .bc-top h2 { margin: 0; font-size: 22px; font-weight: 700; line-height: 1.25; }
+        .bc-top p { margin: 4px 0 0; font-size: var(--fs-body); line-height: 1.4; color: var(--on-surface-variant); overflow-wrap: anywhere; word-break: break-word; }
+        .bc-top p:empty, .md-supporting:empty, .bc-foot b:empty { display: none; }
+        .bc-chip { flex: none; display: flex; align-items: center; justify-content: center; width: 56px; height: 56px; margin-right: 18px; border-radius: 16px; background: var(--warning-soft); color: var(--warning); }
+        .bc-chip.is-ok { background: var(--primary); color: var(--on-primary); }
+        .bc-chip.is-form { background: var(--well-2); color: var(--on-surface-variant); }
+        .bc-chip svg { width: 28px; height: 28px; }
+        #bcSimple .btn { flex: none; min-height: 56px; margin-left: 16px; font-size: 17px; }
+        #bcSimple .bc-foot .btn { min-width: 180px; margin-left: 10px; }
+        #bcAct, #bcFlash { min-width: 170px; }
+        #bcLights { min-height: 76px; }
+        .bc-form { display: flex; flex-wrap: wrap; padding: 0 16px 4px; }
+        .bc-form.is-busy { opacity: 0.5; }
+        .bc-form > .md-field { box-sizing: border-box; flex: 0 0 50%; min-width: 0; margin: 0 0 8px; padding: 0 8px; }
+        .bc-form .md-supporting { margin-top: 4px; font-size: var(--fs-label); }
+        .bc-foot { display: flex; align-items: center; padding: 12px 24px; box-shadow: inset 0 1px 0 var(--hairline); }
+        .bc-foot p { flex: 1 1 0; min-width: 0; margin: 0 10px 0 0; font-size: var(--fs-label); line-height: 1.45; color: var(--on-surface-variant); }
+        .bc-foot b { display: block; color: var(--on-surface); }
+        .bc-note { display: flex; align-items: center; margin: 0 24px 12px; padding: 12px 16px; border-radius: 14px; background: var(--danger-soft); font-size: var(--fs-body); line-height: 1.4; }
+        .bc-note > svg { flex: none; width: 24px; height: 24px; margin-right: 14px; color: var(--danger); }
+        .bc-note > span { flex: 1 1 0; min-width: 0; overflow-wrap: break-word; }
+        .bc-note.is-ok { background: var(--primary-soft); } .bc-note.is-ok > svg { color: var(--primary); }
+        .bc-note.is-wait, #bcLightsNote.is-warn { background: var(--warning-soft); } .bc-note.is-wait > svg, #bcLightsNote.is-warn > svg { color: var(--warning); }
+        .bc-btn { width: 100%; border: 0; background: none; font: inherit; text-align: start; cursor: pointer; }
+        .bc-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+        /* Chrome 58 has no :focus-visible, so the ring is on :focus; newer engines drop it after a tap. */
+        .bc-btn:focus, .bc-tile:focus { outline: 2px solid var(--primary); outline-offset: -2px; }
+        @supports selector(:focus-visible) {
+            .bc-btn:focus:not(:focus-visible), .bc-tile:focus:not(:focus-visible) { outline: none; }
+        }
+        #bcRows > .bc-btn { box-shadow: inset 0 1px 0 var(--hairline); }
+        .bc-red { color: var(--danger); }
+        #bcAge { white-space: nowrap; }
+        [dir="rtl"] .bc-tile + .bc-tile { margin-left: 0; margin-right: 12px; }
+        [dir="rtl"] .bc-tile > svg, [dir="rtl"] .bc-gains svg, [dir="rtl"] .bc-chip, [dir="rtl"] .bc-note > svg { margin-right: 0; margin-left: 16px; }
+        [dir="rtl"] .bc-tile > .rec-row-chev { margin: 0 10px 0 0; transform: scaleX(-1); }
+        [dir="rtl"] #bcSimple .btn { margin-left: 0; margin-right: 12px; }
+        [dir="rtl"] .bc-foot p { margin: 0 0 0 10px; }
+        @media (max-width: 768px) {
+            .bc-tiles { display: block; padding: 0 16px 16px; }
+            .bc-tile { width: 100%; min-height: 112px; }
+            .bc-tile + .bc-tile, [dir="rtl"] .bc-tile + .bc-tile { margin: 10px 0 0; }
+            .bc-gains > div, .bc-form > .md-field { flex-basis: 100%; }
+            .bc-top { flex-wrap: wrap; padding: 18px 16px; }
+            .bc-title { padding-left: 16px; padding-right: 16px; }
+            .bc-sub { padding-left: 16px; padding-right: 16px; }
+            .bc-steps { padding-right: 16px; -webkit-padding-start: 38px; padding-inline-start: 38px; }
+            #bcSimple #bcAct { width: 100%; margin: 16px 0 0; }
+            #bcSimple #bcFlash { min-width: 96px; }
+            .bc-note { margin-left: 16px; margin-right: 16px; }
+            .bc-foot { flex-wrap: wrap; align-items: stretch; padding: 14px 11px 16px; }
+            .bc-foot p, [dir="rtl"] .bc-foot p { flex: 0 0 100%; box-sizing: border-box; margin: 0; padding: 0 5px; }
+            #bcSimple .bc-foot .btn { flex: 1 1 0; min-width: 0; margin: 12px 5px 0; padding-left: 8px; padding-right: 8px; }
+        }
+    </style>
 </head>
 <body class="r-settings">
     <div class="app-layout">
@@ -45,14 +124,64 @@
 
             <header class="page-header">
                 <h1 class="page-title" data-i18n="byd_cloud.page_title">BYD Cloud</h1>
-                <div class="header-actions">
+                <div class="header-actions rec-classic">
                     <span class="status-badge inactive" id="bydCloudBadge" data-i18n="surveillance.byd_badge_not_set">NOT SET</span>
                 </div>
             </header>
 
-            <div class="page-body">
+            <div class="page-body" data-ot-flat-simple="always">
+                <!-- New interface (#1944), byd-cloud-simple.js draw(). -->
+                <div class="rec-new" id="bcSimple">
+                    <p class="ts-empty" id="bcWait" data-i18n="common.loading">Loading...</p>
+                    <div class="card rec-fix ts-off" id="bcFail" role="status"><span data-i18n="byd_cloud.simple.unread">Can't read the BYD account from the car.</span><button type="button" class="btn btn-primary" id="bcReload" data-i18n="common.retry">Retry</button></div>
+                    <div class="card ts-off" id="bcChoice">
+                        <h2 class="bc-title" id="bcChoiceTitle" tabindex="-1" data-i18n="byd_cloud.simple.which">Which BYD account will OverDrive use?</h2><p class="bc-sub" data-i18n="byd_cloud.simple.which_sub">BYD lets one device at a time use an account.</p>
+                        <div class="bc-tiles">
+                            <button type="button" class="bc-tile" id="bcPickSecond"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0M19 8v6M16 11h6"/></svg><span><em data-i18n="byd_cloud.simple.recommended">Recommended</em><b data-i18n="byd_cloud.simple.second">A second account</b><small class="ts-hint" data-i18n="byd_cloud.simple.second_desc">The BYD app on your phone stays signed in. We show you how to create it.</small></span><svg class="rec-row-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
+                            <button type="button" class="bc-tile" id="bcPickOwn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg><span><b data-i18n="byd_cloud.simple.own">My own account</b><small class="ts-hint" data-i18n="byd_cloud.simple.own_desc">Quicker, but the BYD app on your phone will be signed out.</small></span><svg class="rec-row-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
+                        </div>
+                    </div>
+                    <div class="card ts-off" id="bcGains">
+                        <h2 class="bc-title is-small" data-i18n="byd_cloud.simple.gains">Optional: what it adds, if your car supports it</h2>
+                        <div class="bc-gains"><div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg><span data-i18n="byd_cloud.simple.gain_charge">Schedule charging, or start it right away</span></div><div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span data-i18n="byd_cloud.simple.gain_climate">Plan heating or cooling before you leave</span></div><div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 13h18v6H3zM5 13l2-6h10l2 6"/></svg><span data-i18n="byd_cloud.simple.gain_trunk">Open the trunk while the car is locked</span></div><div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 10h-1.3A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg><span id="bcGain4"></span></div></div>
+                    </div>
+                    <div class="card ts-off" id="bcHow">
+                        <h2 class="bc-title" id="bcHowTitle" tabindex="-1" data-i18n="byd_cloud.simple.how_title">Create a second account</h2><p class="bc-sub" data-i18n="byd_cloud.simple.how_sub">Once, on your phone. A few minutes.</p>
+                        <ol class="bc-steps"><li data-i18n="byd_cloud.simple.how_1">In the BYD app on your phone, open Vehicle Authorization, then New Authorization.</li><li data-i18n="byd_cloud.simple.how_2">Enter a second email address or phone number, not the one of your own account. Choose how long it can use the car.</li><li data-i18n="byd_cloud.simple.how_3">Sign out of the BYD app. Sign up with that second email or number: BYD sends you a code, then you choose a password.</li><li data-i18n="byd_cloud.simple.how_4">Tap Lock or Unlock: the app asks you to choose a control PIN.</li><li data-i18n="byd_cloud.simple.how_5">Sign back in to your own account in the BYD app. Then come back here with the second email or number, its password and its PIN.</li></ol>
+                        <div class="bc-foot"><p></p><button type="button" class="btn btn-secondary" id="bcHowBack" data-i18n="common.back">Back</button><button type="button" class="btn btn-primary" id="bcHowDone" data-i18n="byd_cloud.simple.how_done">Done, continue</button></div>
+                    </div>
+                    <div class="card ts-off" id="bcMain">
+                        <div class="bc-top"><span class="bc-chip" id="bcIcon"></span><div role="status"><h2 id="bcTitle" tabindex="-1"></h2><p id="bcSub"></p><p><bdi id="bcAccount" data-screenshot-private></bdi></p></div><button type="button" class="btn btn-primary ts-off" id="bcAct"></button></div>
+                        <div class="bc-note ts-off" id="bcNote" role="alert"></div>
+                        <div class="bc-form ts-off" id="bcForm">
+                            <div class="md-field"><div class="md-field-box"><select class="md-input" id="bcCountry" aria-describedby="bcCountryHint"></select><label class="md-label" for="bcCountry" data-i18n="byd_cloud.country">Country</label></div><span class="md-supporting" id="bcCountryHint" data-i18n="byd_cloud.simple.country_hint">Where you created your BYD account</span></div>
+                            <div class="md-field"><div class="md-field-box"><input type="email" class="md-input" id="bcEmail" placeholder=" " aria-describedby="bcEmailHint" autocomplete="username" autocapitalize="off" data-screenshot-private><label class="md-label" for="bcEmail" id="bcEmailLabel"></label></div><span class="md-supporting" id="bcEmailHint"></span></div>
+                            <div class="md-field md-field-trailing"><div class="md-field-box"><input type="password" class="md-input" id="bcPassword" placeholder=" " aria-describedby="bcPasswordHint" autocomplete="current-password" data-screenshot-private><label class="md-label" for="bcPassword" data-i18n="byd_cloud.simple.password">Password</label><button type="button" class="md-trailing-btn" id="bcEye" data-i18n-attr="title:surveillance.byd_password_toggle_title;aria-label:surveillance.byd_password_toggle_title" title="Show / hide password" aria-label="Show / hide password"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></button></div><span class="md-supporting" id="bcPasswordHint"></span></div>
+                            <div class="md-field"><div class="md-field-box"><input type="password" class="md-input" id="bcPin" placeholder=" " aria-describedby="bcPinHint" maxlength="6" inputmode="numeric" autocomplete="off"><label class="md-label" for="bcPin" data-i18n="byd_cloud.simple.pin">Control PIN</label></div><span class="md-supporting" id="bcPinHint"></span></div>
+                        </div>
+                        <div class="bc-foot ts-off" id="bcFoot"><p><b id="bcPhone"></b><span data-i18n="byd_cloud.simple.privacy">Your sign-in is kept on this car, and in the OverDrive backups you make. It is used only with BYD, to read the car and send your commands.</span></p><button type="button" class="btn btn-secondary" id="bcBack" data-i18n="common.back">Back</button><button type="button" class="btn btn-primary" id="bcGo" disabled></button></div>
+                    </div>
+                    <div class="card ts-off" id="bcSecond"><button type="button" class="rec-row bc-btn" id="bcSecondRow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7c.8.7 1.3 1.6 1.5 2.6h5c.2-1 .7-1.9 1.5-2.6A7 7 0 0 0 12 2z"/></svg><span class="rec-row-text"><span data-i18n="byd_cloud.simple.keep_phone">Keep the BYD app signed in on your phone</span><small class="ts-hint" data-i18n="byd_cloud.simple.keep_phone_desc">Give OverDrive a second BYD account. How to create one</small></span><svg class="rec-row-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button></div>
+                    <div class="card ts-off" id="bcRows">
+                        <div class="rec-row" id="bcLights"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5 19 19M19 5l-1.5 1.5M6.5 17.5 5 19"/></svg><span class="rec-row-text"><span data-i18n="byd_cloud.simple.lights">Check it with the lights</span><small class="ts-hint" data-i18n="byd_cloud.simple.lights_desc">Flashes the car's lights through BYD.</small></span><button type="button" class="btn btn-secondary" id="bcFlash"></button></div>
+                        <div class="bc-note ts-off" id="bcLightsNote" role="status"></div>
+                        <button type="button" class="rec-row bc-btn" id="bcRetry"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5"/></svg><span class="rec-row-text"><span data-i18n="byd_cloud.simple.retry_same">Try again with the same details</span><small class="ts-hint" data-i18n="byd_cloud.simple.phone_out_if">The BYD app on your phone will be signed out if it uses this account.</small></span><svg class="rec-row-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
+                        <button type="button" class="rec-row bc-btn" id="bcChange"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><span class="rec-row-text"><span data-i18n="byd_cloud.simple.change">Change the account, password or PIN</span></span><svg class="rec-row-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
+                        <button type="button" class="rec-row bc-btn" id="bcOff"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg><span class="rec-row-text"><span class="bc-red" id="bcOffText"></span></span><svg class="rec-row-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
+                    </div>
+                </div>
+                <div data-od-advanced-slot></div>
+                <div class="rec-new" data-advanced>
+                    <div class="card bc-details ts-off" id="bcDetails">
+                        <label class="rec-row" id="bcMergeRow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 10h-1.3A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg><span class="rec-row-text"><span data-i18n="byd_cloud.simple.merge">Fill in missing car data from BYD</span><small class="ts-hint" data-i18n="byd_cloud.simple.merge_desc">Battery, charging, range and temperature, when the car does not report them.</small></span><span class="toggle-switch"><input type="checkbox" id="bcMerge" disabled><span class="toggle-slider"></span></span></label>
+                        <div class="rec-row"><span class="rec-row-text"><span data-i18n="byd_cloud.simple.server">BYD server</span></span><span class="rec-row-value" id="bcServer"></span></div>
+                        <div class="rec-row" id="bcVinRow"><span class="rec-row-text"><span data-i18n="byd_cloud.simple.vin">Vehicle number (VIN)</span></span><span class="rec-row-value"><bdi id="bcVin" data-screenshot-private></bdi></span></div>
+                        <div class="rec-row" id="bcNewsRow"><span class="rec-row-text"><span data-i18n="byd_cloud.simple.news">Last news from BYD</span><small class="ts-hint" id="bcNews"></small></span><span class="rec-row-value" id="bcAge"></span></div>
+                    </div>
+                </div>
+
                 <!-- #1600: BYD allows one login per account; the BYD app took the session. -->
-                <div class="info-box-note" id="bydSignedOutBanner" role="alert" style="display:none;margin-bottom:12px;">
+                <div class="info-box-note rec-classic" id="bydSignedOutBanner" role="alert" style="display:none;margin-bottom:12px;">
                     <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
                     <div class="info-note">
                         <div data-i18n="byd_cloud.signed_out_elsewhere">Signed out: the BYD app signed in with this account. BYD allows one login at a time, so OverDrive has stopped using the cloud. Signing in again here signs the BYD app on your phone out.</div>
@@ -60,7 +189,7 @@
                     </div>
                 </div>
                 <!-- ===== ACCOUNT TAB ===== -->
-                <div class="card" data-tab="account">
+                <div class="card rec-classic" data-tab="account">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg>
@@ -193,7 +322,7 @@
                 </div>
 
                 <!-- ===== STATUS TAB ===== -->
-                <div class="card" data-tab="status" id="bydAccountInfoCard">
+                <div class="card rec-classic" data-tab="status" id="bydAccountInfoCard">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
@@ -212,7 +341,7 @@
                 </div>
 
                 <!-- Cloud Push Status -->
-                <div class="card" data-tab="status" id="bydCloudPushCard" style="display:none;">
+                <div class="card rec-classic" data-tab="status" id="bydCloudPushCard" style="display:none;">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
@@ -233,7 +362,7 @@
                 </div>
 
                 <!-- Vehicle Data Source -->
-                <div class="card" data-tab="status" id="bydCloudMergeCard" style="display:none;">
+                <div class="card rec-classic" data-tab="status" id="bydCloudMergeCard" style="display:none;">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h7l3-9 3 18 3-9h2"/></svg>
@@ -259,7 +388,7 @@
                 </div>
 
                 <!-- ===== ADVANCED TAB ===== -->
-                <div class="card" data-tab="advanced" id="bydClearCard" style="display:none;">
+                <div class="card rec-classic" data-tab="advanced" id="bydClearCard" style="display:none;">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
@@ -278,7 +407,7 @@
                 </div>
 
                 <!-- Empty-state for Advanced tab when nothing's configured -->
-                <div class="card" data-tab="advanced" id="bydAdvancedEmpty">
+                <div class="card rec-classic" data-tab="advanced" id="bydAdvancedEmpty">
                     <div class="card-body">
                         <div class="empty-state" style="text-align:center; padding:24px 16px; color:var(--text-muted); font-size:13px;" data-i18n="byd_cloud.empty_advanced">No advanced actions available until credentials are saved on the Account tab.</div>
                     </div>
@@ -297,7 +426,8 @@
     <script src="../shared/update-flow.js?v=8"></script>
     <!-- BydCloud module + SurvSettings stubs live in surveillance.js. -->
     <script src="../shared/oem-dashcam-settings.js?v=3"></script>
-    <script src="../shared/surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1-assistdrive1-byd100fsentry1-custom3-flat1-recapply1-sentryname1-sentrycap1-criticaldwell1-carpower1-sentryacc1-screenfilter2-parkedslw2-parkedassist2-plainassist1-simplepage1-di5assist2-clipmeta1-wifirejoin1"></script>
+    <script src="../shared/surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1-assistdrive1-byd100fsentry1-custom3-flat1-recapply1-sentryname1-sentrycap1-criticaldwell1-carpower1-sentryacc1-screenfilter2-parkedslw2-parkedassist2-plainassist1-simplepage1-di5assist2-clipmeta1-wifirejoin1-bydsetup1-bydsimple1"></script>
+    <script src="../shared/byd-cloud-simple.js?v=2"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');
@@ -361,6 +491,10 @@
                 if (window.BydCloud && BydCloud.loadStatus) {
                     return BydCloud.loadStatus();
                 }
+            }).then(function (read) {
+                BydCloudSimple.start(read);
+            }, function () {
+                BydCloudSimple.start(false);
             }).then(unlockSettings, unlockSettings);
         });
     </script>

@@ -744,9 +744,8 @@ public class PerformanceApiHandler {
                         case "bydCloud": {
                             com.overdrive.app.byd.routing.VehicleCommandRouter.getInstance()
                                     .clearRemoteClimateSession();
-                            com.overdrive.app.byd.cloud.BydCloudConfig.clearCredentials();
+                            r.put("success", com.overdrive.app.byd.cloud.BydCloudConfig.clearCredentials());
                             com.overdrive.app.byd.cloud.BydCloudDataProvider.getInstance().reset();
-                            r.put("success", true);
                             break;
                         }
                         case "mediaRecordings": {

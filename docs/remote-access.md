@@ -26,11 +26,108 @@ at least one selected zone. The handler revalidates the selected geometry and
 settings before a command; changing settings can invalidate an existing
 decision. Keep an independent way to access the vehicle during acceptance.
 
+## Phone access while powered on in Park
+
+On an explicitly selected DiLink 5 Sealion 7, **Allow phone locking while powered
+on in Park** allows walk-away locking after a witnessed driver exit. Only the
+driver's seat is checked. Passengers or pets can remain in the car with climate
+running. Return unlock has a separate switch that defaults off. Enabling it
+allows a trusted phone's Bluetooth signal to unlock a running car that OverDrive
+locked during this parking session. A relayed Bluetooth signal could unlock
+the car while the trusted phone is away. Turning off Automatic lock, Automatic
+unlock, or powered Park locking clears return-unlock consent. After turning the
+prerequisite back on, enable return unlock again if you want to use it.
+
+If you unlock a car that OverDrive locked during this visit, either with the
+phone or with the physical key, the relock delay applies while all doors and
+lids stay closed. Opening the boot or a door cancels that timer. Once everything
+is closed, a fresh phone departure can relock the car. If OverDrive misses a
+door reading during the return, it also waits for a fresh departure.
+
+The feature requires a driver-seat location and fresh reads of on-change gear
+and driver occupancy properties. If Android omits the standard driver location
+or gear property, OverDrive can use the car's explicit steering-wheel position
+or the Sealion 7 gear-status property, respectively. If the car cannot report
+driver vacancy, powered locking stays inactive.
+
+### Check the cabin signals in Learning mode
+
+Keep the physical key with you. In Proximity, enable **Learning mode**, select
+an enabled paired phone, turn on monitoring and **Keep Bluetooth on while parked**,
+then enable **Allow phone locking while powered on in Park** and save. Leave
+Learning mode on throughout this check. It disables vehicle commands.
+
+1. With the vehicle stationary and powered in Park, sit in the driver seat
+   with the belt buckled. Unbuckle while staying seated. Pause for a few phone
+   samples at each step.
+2. Open and close the driver door while still seated. Then exit and close the
+   door. Have a passenger enter the front passenger seat with the driver seat
+   empty. Finally, have the driver sit down again.
+3. With the driver seated and in control, record a normal shift out of Park
+   and back to Park. The gear's native event timestamp should stay fixed while
+   Park is held and advance when the gear changes.
+
+In the app logs, filter for `PoweredParkedCabin`. Compare the changes to that
+sequence. The rows use offsets from the start of the local collector session.
+`0x1540010a` is the Android driver location. `0x15400bb0` is driver-seat
+occupancy when the bracketed area matches the physical driver seat (1 left,
+4 right). Android reports 1 for vacant and 2 for occupied. `0x11400400` and
+`0x21406406` are Android and OEM gear respectively. The OEM Park code is 1.
+`not_listed` means the app could not see that property in the vehicle service.
+
+Check that `configuredDoorArea` matches the physical driver seat and the
+vehicle's configured drive side. The first two entries of `doorsByArea` are
+the driver and passenger doors. A value of 1 means open and 0 means closed.
+`driverBeltRaw` and `passengerSeatRaw` read distinct SDK sensors.
+`omsDriverRaw` is a diagnostic reading only when the ADAS SDK exposes and
+advertises its driver-detection feature. Its values need physical verification.
+An unchanged zero, a missing sensor or an unbuckled belt cannot establish an
+empty driver seat.
+
+Once the physical signals are verified, supervised return testing should cover
+both a return without opening any door and a return to open and close the boot
+before walking away again. Keep the physical key with the tester.
+
 ## Climate preconditioning presets
 
-Automatic proximity actions still require confirmed vehicle power-off. A dashboard
-climate preset can otherwise issue a full local power-on, making proximity unlock
-ineligible even while the car is locked. On supported legacy platforms, when
+On an explicitly selected DiLink 5 Sealion 7, remote preconditioning can open an
+additional arrival window for a trusted phone. BYD app starts, OverDrive presets,
+automations and MQTT can all initiate a cloud climate session. The car must report an active
+remote-start session, Park, zero speed, a released brake, a locked door and closed doors
+and lids. The READY indicators can stay low during climate operation or rise together
+with heating. A brake event, an observed unlock or a cabin door opening during the
+session closes the window. A driver belt reminder, when available, also blocks unlock.
+The buckle can report fastened while remote heating runs in an empty car.
+OverDrive must already be observing the locked car and closed cabin doors when
+the remote session starts. If the collector restarts during heating or loses
+that observation, a new remote session is required for preconditioning unlock.
+With this option enabled, a trusted phone must show sustained weak connected Away readings
+before reaching Near. The minimum Away time is the configured Near dwell with a
+two-second floor. The approach can begin before heating starts. Ending heating while
+the phone stays beside the car does not create another arrival, and a short Bluetooth
+dropout on its own does not establish Away. With this option enabled, a pending Bluetooth
+reconnect is checked at the connected sampling interval during preconditioning or when
+the vehicle reading is unavailable. This does not shorten the retry interval, count a
+request as a connection or authorize an unlock with an expired reading.
+OverDrive records the used session before dispatch so restarting it cannot grant
+another unlock for the same session. Pairing, safe zones and Learning mode still apply.
+
+Local preconditioning unlock requires the OEM door-control permissions granted to
+the installed app, verified write polarity for this firmware and an unarmed alarm.
+Cloud unlock during preconditioning has a separate opt-in that defaults off, including
+for owners with an existing cloud fallback preference. It requires vehicle confirmation,
+enabled cloud fallback, and an authenticated account whose VIN matches the physical car.
+OverDrive reads the OEM session and its transition timestamp from a fresh car-service
+snapshot. During remote heating it also requires fresh adapter readings for Park,
+zero speed and a released brake. A heating-only session is eligible when it reports
+the same remote-start state. The setting starts off and only extends phone unlock. During the signed-build
+test, record the OEM vehicle state for a BYD app start, a local cabin start, and
+locking with climate already running. State changes appear in the proximity log.
+
+On other models, a router-confirmed remote climate session can also allow local
+proximity unlock while parked with the doors closed and no driver detected.
+A dashboard climate preset can issue a full local power-on, making proximity
+unlock ineligible even while the car is locked. On supported legacy platforms, when
 monitoring and automatic unlock are enabled outside Learning mode, a locked,
 confirmed-off vehicle prefers timed BYD cloud preconditioning if the cloud route
 is available and its existing safety checks pass. Local-only policies and normal
@@ -39,9 +136,8 @@ request is refused (including a rate limit), or the cloud attempt fails before
 OPENAIR could have been dispatched, the normal wake/routing path is restored.
 It may still power the vehicle on and proximity unlock may remain unavailable.
 A possibly dispatched OPENAIR is never followed by a local wake; cancellation
-also stops the fallback. Remote preconditioning must itself leave the vehicle reporting
-off for proximity to work; this varies by firmware. Optional local airflow, fan
-and seat settings may not be available during a remote session. Keep an independent
+also stops the fallback. Locks and ordinary cloud fallback still require confirmed
+power-off. Optional local airflow, fan and seat settings may not be available during a remote session. Keep an independent
 means of access and check the live power state and command route during acceptance.
 
 ## Calls, media and wireless phone projection while parked

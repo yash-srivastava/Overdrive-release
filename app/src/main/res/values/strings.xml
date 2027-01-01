@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name">OverDrive</string>
+    <!-- Speak Text ${greeting} token, by head-unit clock. No trailing period so a name can follow. -->
+    <string name="speak_greeting_morning">Good morning</string>
+    <string name="speak_greeting_afternoon">Good afternoon</string>
+    <string name="speak_greeting_evening">Good evening</string>
     <string name="glass_seats_geometry_read_only">Seat movement unavailable</string>
 
     <!-- Accessibility Service -->
@@ -1279,6 +1283,8 @@
     <string name="settings_overlay_trip_subtitle">Show the TRIP badge while trip detection is running.</string>
     <string name="settings_overlay_replay_title">Instant replay indicator</string>
     <string name="settings_overlay_replay_subtitle">Show the CLIP badge: green while a replay records, blue for 5s once saved, red when it fails. Appears only when a replay binding or automation exists.</string>
+    <string name="settings_overlay_wireless_title">Wireless charging pad indicator</string>
+    <string name="settings_overlay_wireless_subtitle">Show left/right wireless charging pad state in the launcher top bar. Off by default.</string>
     <string name="settings_overlay_roadsense_title">RoadSense overlay</string>
     <string name="settings_overlay_roadsense_subtitle">Show the floating RoadSense pill and hazard card while RoadSense is enabled.</string>
     <string name="settings_overlay_chip_opacity">Indicator transparency</string>

@@ -203,24 +203,23 @@ public final class BydCloudConfig {
         return USER_AGENT;
     }
 
-    /**
-     * Save credentials to UnifiedConfigManager.
-     */
-    public static void saveCredentials(String username, String loginKey,
-                                       String signPassword, String commandPwd,
-                                       String rawPassword,
-                                       String vin, String countryCode, String language,
-                                       String region) {
-        saveCredentials(username, loginKey, signPassword, commandPwd, rawPassword,
-                vin, countryCode, language, region, "", false);
+    /** An account to check before it is saved; nothing is read from or written to the config. */
+    public static BydCloudConfig forSetup(String username, String loginKey, String signPassword,
+                                          String commandPwd, String rawPassword,
+                                          String countryCode, String language, String region) {
+        return new BydCloudConfig(true, username, loginKey, signPassword, commandPwd, rawPassword,
+                "", countryCode, language, region, false, "");
     }
 
-    public static void saveCredentials(String username, String loginKey,
-                                       String signPassword, String commandPwd,
-                                       String rawPassword,
-                                       String vin, String countryCode, String language,
-                                       String region, String energyType,
-                                       boolean cloudDataMerge) {
+    /**
+     * Save credentials to UnifiedConfigManager.
+     * @return false when nothing was saved
+     */
+    public static boolean saveCredentials(String username, String loginKey,
+                                          String signPassword, String commandPwd,
+                                          String rawPassword,
+                                          String vin, String countryCode, String language,
+                                          String region, String energyType) {
         JSONObject bydCloud = new JSONObject();
         try {
             bydCloud.put("enabled", true);
@@ -232,12 +231,12 @@ public final class BydCloudConfig {
             // Never persist a non-empty password in cleartext (encrypt() is
             // fail-open on a JCE error). An empty password legitimately stays
             // "" (encrypt passes empties through), so only abort when a real
-            // secret failed to encrypt. Void method → skip the write entirely
+            // secret failed to encrypt. Skip the write entirely
             // (losing the save beats writing a bare password to the 0666 store).
             if (rawPassword != null && !rawPassword.isEmpty()
                     && !CredentialCipher.isEncrypted(encPw)) {
                 logger.warn("Credential encryption failed; aborting BYD-cloud save (not persisting plaintext)");
-                return;
+                return false;
             }
             bydCloud.put("rawPassword", encPw);
             bydCloud.put("vin", vin);
@@ -251,20 +250,28 @@ public final class BydCloudConfig {
                     ? language.trim()
                     : BydCloudRegionCatalog.languageForCountryCode(normalizedCountryCode));
             bydCloud.put("region", normalizedRegion);
-            bydCloud.put("cloudDataMerge", cloudDataMerge);
             if (energyType != null && !energyType.isEmpty()) {
                 bydCloud.put("energyType", energyType);
             }
         } catch (Exception e) {
             throw new RuntimeException("Failed to build config JSON", e);
         }
-        UnifiedConfigManager.updateSection("bydCloud", bydCloud);
+        return UnifiedConfigManager.updateSection("bydCloud", bydCloud);
+    }
+
+    private static int clears;
+
+    /** Grows at each removal of the account: a sign-in that started before one must not save after it. */
+    public static synchronized int clearCount() {
+        return clears;
     }
 
     /**
      * Clear stored credentials.
+     * @return false when they could not be removed.
      */
-    public static void clearCredentials() {
+    public static synchronized boolean clearCredentials() {
+        clears++;
         JSONObject bydCloud = new JSONObject();
         try {
             bydCloud.put("enabled", false);
@@ -275,6 +282,6 @@ public final class BydCloudConfig {
             bydCloud.put("rawPassword", "");
             bydCloud.put("vin", "");
         } catch (Exception ignored) {}
-        UnifiedConfigManager.updateSection("bydCloud", bydCloud);
+        return UnifiedConfigManager.updateSection("bydCloud", bydCloud);
     }
 }

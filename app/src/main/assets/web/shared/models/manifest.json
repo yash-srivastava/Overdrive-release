@@ -1,5 +1,5 @@
 {
-  "version": 22,
+  "version": 23,
   "default": "seal",
   "baseUrl": "https://github.com/yash-srivastava/Overdrive-release/releases/download/models-v1/",
   "batteryChemistryDefinitions": {
@@ -275,6 +275,50 @@
         "verifiedOn": "2026-09-04"
       },
       "nominalKwh": 45.1
+    },
+    {
+      "id": "atto2-dmi-7-8",
+      "forwardAxis": "+Z",
+      "name": "BYD ATTO 2 DM-i Active (7.8 kWh)",
+      "file": "atto2.glb",
+      "sizeBytes": 1244776,
+      "sha256": "17840d59fda3870dc17c3b2a2c86ac940ce3211d4e17d6e31c72bc2ff0300afb",
+      "bundled": false,
+      "paintMeshHint": "mk_body",
+      "batteryChemistry": "lfp",
+      "batteryChemistryEvidence": {
+        "authority": "BYD",
+        "technology": "blade",
+        "nominalKwh": 7.8,
+        "configuration": "European ATTO 2 DM-i Active 7.8 kWh Blade Battery",
+        "sourceUrl": "https://www.byd.com/material/byd-site/eu/pdfs/atto2-dmi/ATTO%202%20DM-i-1125-BPS-EN-V1.pdf",
+        "verifiedOn": "2026-12-23"
+      },
+      "nominalKwh": 7.8,
+      "trim": "Active",
+      "phev": true
+    },
+    {
+      "id": "atto2-dmi-18",
+      "forwardAxis": "+Z",
+      "name": "BYD ATTO 2 DM-i Boost (18.0 kWh)",
+      "file": "atto2.glb",
+      "sizeBytes": 1244776,
+      "sha256": "17840d59fda3870dc17c3b2a2c86ac940ce3211d4e17d6e31c72bc2ff0300afb",
+      "bundled": false,
+      "paintMeshHint": "mk_body",
+      "batteryChemistry": "lfp",
+      "batteryChemistryEvidence": {
+        "authority": "BYD",
+        "technology": "blade",
+        "nominalKwh": 18.0,
+        "configuration": "European ATTO 2 DM-i Boost 18.0 kWh Blade Battery",
+        "sourceUrl": "https://www.byd.com/material/byd-site/eu/pdfs/atto2-dmi/ATTO%202%20DM-i-1125-BPS-EN-V1.pdf",
+        "verifiedOn": "2026-12-23"
+      },
+      "nominalKwh": 18.0,
+      "trim": "Boost",
+      "phev": true
     },
     {
       "id": "han",

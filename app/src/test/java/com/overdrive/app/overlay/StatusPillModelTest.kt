@@ -344,6 +344,32 @@ class StatusPillModelTest {
     }
 
     @Test
+    fun wirelessPadChipIsOffByDefaultAndNeedsKnownState() {
+        val hidden = StatusPillModel.home(input { wirelessLeftKnown = true; wirelessLeftOn = true }).homeStatus(labels)
+        for (i in 0 until hidden.size()) assertTrue(hidden.kind(i) != HomeStatus.KIND_PAD)
+        val unknown = StatusPillModel.home(input { wirelessVisible = true }).homeStatus(labels)
+        for (i in 0 until unknown.size()) assertTrue(unknown.kind(i) != HomeStatus.KIND_PAD)
+        val off = StatusPillModel.home(input {
+            wirelessVisible = true; wirelessLeftKnown = true; wirelessLeftOn = false
+            wirelessRightKnown = true; wirelessRightOn = false
+        }).homeStatus(labels)
+        for (i in 0 until off.size()) assertTrue(off.kind(i) != HomeStatus.KIND_PAD)
+        val both = StatusPillModel.home(input {
+            wirelessVisible = true; wirelessLeftKnown = true; wirelessLeftOn = true
+            wirelessRightKnown = true; wirelessRightOn = true
+        }).homeStatus(labels)
+        assertEquals(HomeStatus.PAD_LEFT or HomeStatus.PAD_RIGHT, both.padStateOf(HomeStatus.KIND_PAD))
+        val leftOnly = StatusPillModel.home(input {
+            wirelessVisible = true; wirelessLeftKnown = true; wirelessLeftOn = true
+            wirelessRightKnown = true; wirelessRightOn = false
+        }).homeStatus(labels)
+        assertEquals(HomeStatus.PAD_LEFT, leftOnly.padStateOf(HomeStatus.KIND_PAD))
+        assertEquals(Tone.LIVE, StatusPillModel.home(input {
+            wirelessVisible = true; wirelessLeftKnown = true; wirelessLeftOn = true
+        }).padTone)
+    }
+
+    @Test
     fun aCopyKeepsTheTalkState() {
         val a = input { voiceTalk = com.overdrive.rails.bar.VoiceTalk.SPEAKING }
         assertEquals(com.overdrive.rails.bar.VoiceTalk.SPEAKING, a.copy().voiceTalk)

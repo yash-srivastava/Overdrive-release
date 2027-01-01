@@ -26,7 +26,7 @@ import java.util.zip.ZipOutputStream;
  *   GET  /api/logs/available            → {available, downloadAvailable, daemons:[key,…], descriptions:{key:{name,component,sendWhen}}}
  *   POST /api/logs/upload?daemon=camera → {code} | {error}
  *   GET  /api/logs/download?daemon=camera → redacted log attachment
- *   GET  /api/logs/download-all          → ZIP of all non-empty redacted daemon logs
+ *   GET  /api/logs/download-all          → ZIP of redacted daemon logs
  *   GET|POST /api/logs/level             → {minLevel, savedLevel} (also /api/settings/logging)
  *
  * Public-mode is hard-blocked for /upload, /download and /download-all (mirrors /api/update/install):
@@ -166,6 +166,7 @@ public class LogsApiHandler {
         String date = new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
                 .format(new java.util.Date());
         // One log in memory at a time: each is read, redacted and compressed before the next.
+        // Local downloads stay log-only; settings snapshots are reserved for the support uploader.
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         int entries = 0;
         try (ZipOutputStream zip = new ZipOutputStream(bytes)) {

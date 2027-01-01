@@ -9,6 +9,7 @@ import java.util.Locale;
 final class WindshieldHudSession {
     static final long CONNECT_WAIT_MS = 3_000L, START_GAP_MS = 220L;
     static final long RESEND_MS = 2_000L, IDLE_CLEAR_MS = 200_000L, CONNECT_RETRY_MS = 60_000L;
+    static final long MAP_SETTLE_MS = 2_000L, REOPEN_PAUSE_MS = 1_000L, REOPEN_GAP_MS = 30_000L;
 
     interface Hud {
         void connect() throws Exception;
@@ -17,6 +18,8 @@ final class WindshieldHudSession {
         void distance(String text) throws Exception;
         void road(String name) throws Exception;
         void turn(int icon, long metres) throws Exception;
+        /** 0 when no map is on the cluster. */
+        int mapFocus();
     }
 
     interface Scheduler {
@@ -36,9 +39,10 @@ final class WindshieldHudSession {
     private final Memory memory;
     private boolean connected, opening, open, hasTurn;
     private long connectedAt, failedAt = Long.MIN_VALUE / 2, metres;
-    private int icon;
+    private long reopenedAt = Long.MIN_VALUE / 2;
+    private int icon, mapFocus;
     private String road = "";
-    private Runnable openTask, updateTask, resendTask, idleTask, stopTask;
+    private Runnable openTask, updateTask, resendTask, idleTask, stopTask, reopenTask;
 
     WindshieldHudSession(Hud hud, Scheduler scheduler, Memory memory) {
         this.hud = hud;
@@ -119,6 +123,8 @@ final class WindshieldHudSession {
             reset();
             return;
         }
+        // A map already up does not drop a HUD opened after it.
+        mapFocus = hud.mapFocus();
         cancel(updateTask);
         updateTask = () -> { updateTask = null; opening = false; if (hasTurn) update(); };
         scheduler.later(updateTask, START_GAP_MS);
@@ -138,7 +144,32 @@ final class WindshieldHudSession {
         cancel(resendTask);
         resendTask = () -> { resendTask = null; if (open && hasTurn) update(); };
         scheduler.later(resendTask, RESEND_MS);
+        watchMap();
         return true;
+    }
+
+    /** The car drops the HUD arrow when the cluster map comes up, so open the HUD again. */
+    private void watchMap() {
+        int focus = hud.mapFocus();
+        if (focus != 0 && focus != mapFocus) {
+            cancel(reopenTask);
+            reopenTask = () -> { reopenTask = null; reopen(); };
+            scheduler.later(reopenTask, Math.max(MAP_SETTLE_MS,
+                    reopenedAt + REOPEN_GAP_MS - scheduler.now()));
+        }
+        mapFocus = focus;
+    }
+
+    /** Stop and start the HUD: the only way the car brings the arrow back. */
+    private void reopen() {
+        if (!open || !hasTurn) return;
+        reopenedAt = scheduler.now();
+        cancel(resendTask); resendTask = null;
+        open = false;
+        opening = true;
+        sendStop();
+        openTask = () -> { openTask = null; start(); };
+        scheduler.later(openTask, REOPEN_PAUSE_MS);
     }
 
     private void scheduleIdleClear() {
@@ -165,6 +196,7 @@ final class WindshieldHudSession {
         opening = open = false;
         cancel(resendTask); resendTask = null;
         cancel(updateTask); updateTask = null;
+        cancel(reopenTask); reopenTask = null;
         if (hasTurn) scheduleIdleClear();
     }
 
@@ -174,6 +206,7 @@ final class WindshieldHudSession {
         cancel(resendTask); resendTask = null;
         cancel(idleTask); idleTask = null;
         cancel(stopTask); stopTask = null;
+        cancel(reopenTask); reopenTask = null;
     }
 
     private void cancel(Runnable task) {

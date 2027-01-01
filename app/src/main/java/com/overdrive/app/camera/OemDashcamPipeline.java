@@ -1063,6 +1063,12 @@ public class OemDashcamPipeline {
         reconcileTelemetryHold();
     }
 
+    /** See {@link HardwareEventRecorderGpu#abortIfRecordingOn}. */
+    public void abortIfRecordingOn(String root) {
+        HardwareEventRecorderGpu enc = encoder;
+        if (enc != null) enc.abortIfRecordingOn(root);
+    }
+
     /**
      * Disk-writer abort callback. Fires from the encoder's writer thread when
      * consecutive write failures cross the abort threshold (SD unmount, full

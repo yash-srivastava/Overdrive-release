@@ -128,7 +128,7 @@ public class Di3BootAnimationSafetyContractTest {
                 "AvcProbeResult beforeLaunch = probeAvcProcess();",
                 "beforeLaunch.state != AvcProbeState.RUNNING",
                 "launched = launchAvc();",
-                "Thread.sleep(HAL_WARMUP_DELAY_MS)",
+                "Thread.sleep(settleMs)",
                 "AvcProbeResult postWarmup = probeAvcProcess()");
 
         String watchdog = method(
@@ -316,7 +316,7 @@ public class Di3BootAnimationSafetyContractTest {
                 "CameraDaemon.isCameraStartEpochCurrent(",
                 "&& accIsOn",
                 "&& currentMode == mode",
-                "avcWarmup.warmupAndWait(stillRequired)");
+                "avcWarmup.warmupAndWait(stillRequired, mode == Mode.DRIVE_MODE)");
 
         String cameraCommand = method(
                 daemon,

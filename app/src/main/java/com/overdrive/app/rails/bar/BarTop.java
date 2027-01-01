@@ -79,8 +79,10 @@ final class BarTop {
     static final String OVERLAY_PREFIX = "com.byd.vrassistant";
     /** An open from the band failed both ways: the band stays aside this long, BYD's own bar right there to swipe. */
     static final long PULL_FAILED_ASIDE_MS = 60_000L;
-    /** Opens from the band failed this many times in a row: the band is off until core restarts. */
+    /** Opens from the band failed this many times in a row, with no late landing after the earlier failure: the band is off until core restarts. */
     static final int PULL_FAILURES_OFF = 2;
+    /** An open seen this long after a failure still counts as the open landing late, not a swipe on BYD's bar. */
+    static final long PULL_LATE_MS = 5_000L;
 
     /** Android, as the band needs it. Every call on the bar's state thread. */
     interface Platform {
@@ -217,8 +219,10 @@ final class BarTop {
     private boolean pullCycle;
     private int openingBy = OPENING_NONE;
     private long openingUntil;
-    /** Opens from the band that failed both ways in a row (an open that worked starts it again). */
+    /** Opens from the band that failed both ways in a row (an open that worked, or a late landing, starts it again). */
     private int pullFailures;
+    /** When the last open failed (-1: none yet): a panel seen soon after still counts as the open landing late. */
+    private long pullFailedAt = -1L;
     /** After a failed open: aside until then (uptime ms), BYD's own bar shown under the band. */
     private long pullAsideUntil = -1L;
     private boolean overlay;
@@ -857,9 +861,20 @@ final class BarTop {
         boolean cycleWas = pullCycle;
         pullCycle = pull == TopDumps.PULL_OPEN || TopDecision.stillClosing(pullCycle, pull);
         if (pull == TopDumps.PULL_OPEN && openingBy == OPENING_SYSTEM) openingBy = OPENING_NONE;
+        boolean lateLanding = pull == TopDumps.PULL_OPEN && pullFailures > 0 && openingBy != OPENING_OURS
+                && !supportFailed() && pullFailedAt >= 0L && p.now() - pullFailedAt <= PULL_LATE_MS;
         if (pull != was || pullCycle != cycleWas) {
             p.log("Bar top: " + w + " " + (pull == TopDumps.PULL_OPEN ? "open"
                     : pull == TopDumps.PULL_HEADS_UP ? (pullCycle ? "closing" : "heads-up") : "closed"));
+        }
+        if (lateLanding) {
+            // Our open landed late, past PullDown's verify: it worked, so the count starts again
+            // and the failed aside ends with the panel, as after an open that worked.
+            pullFailures = 0;
+            pullAsideUntil = -1L;
+            p.cancel(failedAsideOver);
+            p.log("Bar top: " + w + " landed late (" + (p.now() - pullFailedAt) + " ms after a failure); "
+                    + "failed opens from the band count from 0 again");
         }
         if (pull == TopDumps.PULL_CLOSED && fullscreenRecheck) {
             fullscreenRecheck = false;
@@ -1067,6 +1082,7 @@ final class BarTop {
         public void failed() {
             openingBy = OPENING_NONE;
             replayHold = false;
+            pullFailedAt = p.now();
             pullFailures++;
             if (pullFailures >= PULL_FAILURES_OFF) {
                 fail(BarContract.TOP_PULLDOWN_FAILED, "BYD's pull-down didn't open from the band " + pullFailures
@@ -1074,7 +1090,7 @@ final class BarTop {
                 evaluate("pull-down failed");
                 return;
             }
-            // Once: aside a while, so BYD's own bar is there to swipe; the next failure in a row turns the band off.
+            // Once: aside a while, so BYD's own bar is there to swipe; the next failure in a row, no late landing between, turns the band off.
             pullAsideUntil = p.now() + PULL_FAILED_ASIDE_MS;
             p.cancel(failedAsideOver);
             p.post(failedAsideOver, PULL_FAILED_ASIDE_MS);

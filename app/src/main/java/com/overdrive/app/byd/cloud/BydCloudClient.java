@@ -36,6 +36,10 @@ public final class BydCloudClient {
     private BydCloudTransport transport;
     private BydCloudSession session;
     private boolean commandsVerified = false;
+    /** The user asked for this sign-in, so the "signed out elsewhere" pause (#1600) does not stop it. */
+    private boolean userSignIn = false;
+    /** Checks an account before it is saved; the pause belongs to the saved account. */
+    private final boolean setupCheck;
 
     private static final long CAPABILITY_CACHE_TTL_MS = 30L * 60L * 1000L;
     private volatile CloudCapabilities cloudCapabilities;
@@ -70,13 +74,29 @@ public final class BydCloudClient {
     static final String VERIFY_CONTROL_PASSWORD = "/vehicle/vehicleswitch/verifyControlPassword";
 
     public BydCloudClient(BydCloudConfig config) {
+        this(config, false);
+    }
+
+    /** The short-lived client of a setup: the "signed out elsewhere" pause does not stop it. */
+    public static BydCloudClient forSetup(BydCloudConfig config) {
+        return new BydCloudClient(config, true);
+    }
+
+    private BydCloudClient(BydCloudConfig config, boolean setupCheck) {
         this.config = config;
+        this.setupCheck = setupCheck;
         // Region selects the transport codec: WBSK for China, Bangcle otherwise.
         this.codec = EnvelopeCodecFactory.createCodec(config.isChinaRegion());
     }
 
     BydCloudClient(BydCloudConfig config, EnvelopeCodec codec, BydCloudTransport transport) {
+        this(config, codec, transport, false);
+    }
+
+    BydCloudClient(BydCloudConfig config, EnvelopeCodec codec, BydCloudTransport transport,
+                   boolean setupCheck) {
         this.config = config;
+        this.setupCheck = setupCheck;
         this.codec = codec;
         this.transport = transport;
     }
@@ -109,7 +129,7 @@ public final class BydCloudClient {
         if (!isReady()) throw new IllegalStateException("Client not initialized");
         // #1600: never sign in on our own after another device took the session; that would log
         // the phone app out and the two would keep kicking each other off.
-        if (CloudSignOutState.isSignedOutElsewhere()) {
+        if (pauseApplies()) {
             session = null;
             throw new SignedOutElsewhereException();
         }
@@ -179,13 +199,22 @@ public final class BydCloudClient {
     }
 
     /**
-     * The user chose to sign in again after another device took the session (#1600). Clears the
-     * signed-out state, then logs in (which logs the other device out).
+     * The user chose to sign in again after another device took the session (#1600). Logs in (which
+     * logs the other device out), then clears the signed-out state; a failed login leaves it set.
      */
     public synchronized void signInAgainByUser() throws IOException {
-        CloudSignOutState.clear();
         session = null;
-        login();
+        userSignIn = true;
+        try {
+            login();
+        } finally {
+            userSignIn = false;
+        }
+        CloudSignOutState.clear();
+    }
+
+    private boolean pauseApplies() {
+        return !userSignIn && !setupCheck && CloudSignOutState.isSignedOutElsewhere();
     }
 
     /** The BYD account is signed in on another device; OverDrive won't sign in until the user does. */
@@ -231,7 +260,7 @@ public final class BydCloudClient {
      */
     public synchronized BydCloudSession ensureSession() throws IOException {
         throwIfInterrupted();
-        if (CloudSignOutState.isSignedOutElsewhere()) {
+        if (pauseApplies()) {
             session = null;
             throw new SignedOutElsewhereException();
         }

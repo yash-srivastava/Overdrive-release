@@ -835,6 +835,99 @@ public class TripDatabase {
         return 0;
     }
 
+    /** Read-only gate used before copying a telemetry file to another volume. */
+    public synchronized boolean canRepointTelemetryFilePath(String sourcePath, String destinationPath) {
+        if (sourcePath == null || sourcePath.isEmpty()
+                || destinationPath == null || destinationPath.isEmpty()
+                || recoveryInProgress.get() || !ensureConnection()) return false;
+
+        try {
+            boolean foundSource = false;
+            try (PreparedStatement select = connection.prepareStatement(
+                    "SELECT end_time, telemetry_file_path FROM trips WHERE telemetry_file_path=?")) {
+                select.setString(1, sourcePath);
+                try (ResultSet rows = select.executeQuery()) {
+                    while (rows.next()) {
+                        foundSource = true;
+                        if (rows.getLong("end_time") <= 0L
+                                || isImportedPath(rows.getString("telemetry_file_path"))) return false;
+                    }
+                }
+            }
+            if (foundSource) return true;
+
+            try (PreparedStatement select = connection.prepareStatement(
+                    "SELECT end_time, telemetry_file_path FROM trips WHERE telemetry_file_path=?")) {
+                select.setString(1, destinationPath);
+                try (ResultSet rows = select.executeQuery()) {
+                    return rows.next() && rows.getLong("end_time") > 0L
+                            && !isImportedPath(rows.getString("telemetry_file_path"));
+                }
+            }
+        } catch (Exception e) {
+            logger.error("Failed to check trip telemetry " + sourcePath + " -> " + destinationPath, e);
+            return false;
+        }
+    }
+
+    /**
+     * Repoint a finalized trip row after its telemetry file has been copied
+     * and verified on another volume. The caller keeps the source until this
+     * succeeds, then removes it. A missing row is left in place for disk
+     * recovery; an open or imported row is not safe to rewrite.
+     */
+    public synchronized boolean repointTelemetryFilePath(String sourcePath, String destinationPath) {
+        if (sourcePath == null || sourcePath.isEmpty()
+                || destinationPath == null || destinationPath.isEmpty()
+                || recoveryInProgress.get() || !ensureConnection()) return false;
+
+        try {
+            // The filename is not an identity: recovery can assign a fresh row id
+            // while retaining the original telemetry filename. Match the stored
+            // path first so a reused numeric id can never redirect another trip.
+
+            try (PreparedStatement select = connection.prepareStatement(
+                    "SELECT end_time, telemetry_file_path FROM trips WHERE telemetry_file_path=?")) {
+                select.setString(1, sourcePath);
+                try (ResultSet rows = select.executeQuery()) {
+                    while (rows.next()) {
+                        if (rows.getLong("end_time") <= 0L
+                                || isImportedPath(rows.getString("telemetry_file_path"))) return false;
+                    }
+                }
+            }
+            try (PreparedStatement update = connection.prepareStatement(
+                    "UPDATE trips SET telemetry_file_path=? WHERE telemetry_file_path=? AND end_time>0")) {
+                update.setString(1, destinationPath);
+                update.setString(2, sourcePath);
+                int changed = update.executeUpdate();
+                if (changed > 0) {
+                    tripsWriteGen++;
+                    logger.info("Repointed trip telemetry path to " + destinationPath
+                            + " (" + changed + " row(s))");
+                    return true;
+                }
+            }
+            // A previous pass may have updated a non-ID-named legacy row
+            // before the process stopped prior to deleting the internal copy.
+            try (PreparedStatement select = connection.prepareStatement(
+                    "SELECT end_time, telemetry_file_path FROM trips WHERE telemetry_file_path=?")) {
+                select.setString(1, destinationPath);
+                try (ResultSet rows = select.executeQuery()) {
+                    if (rows.next()) {
+                        return rows.getLong("end_time") > 0L
+                                && !isImportedPath(rows.getString("telemetry_file_path"));
+                    }
+                }
+            }
+            return false;
+        } catch (Exception e) {
+            logger.error("Failed to repoint trip telemetry " + sourcePath + " -> " + destinationPath, e);
+            reconnect();
+            return false;
+        }
+    }
+
     /**
      * Reconcile DB rows against disk: delete any trip row whose
      * {@code telemetry_file_path} no longer exists on disk. Returns the number
@@ -1204,19 +1297,31 @@ public class TripDatabase {
             int oldCount = existing.tripCount;
             int newCount = oldCount + 1;
 
+            boolean standardStats = TripDetector.isLongEnough(trip.durationSeconds * 1000L,
+                    trip.distanceKm, false);
             try (PreparedStatement pstmt = prepareRollupUpdate(table, periodColumn)) {
                 pstmt.setInt(1, newCount);
                 pstmt.setDouble(2, existing.totalDistanceKm + trip.distanceKm);
                 pstmt.setInt(3, existing.totalDurationSeconds + trip.durationSeconds);
-                pstmt.setDouble(4, runningAvg(existing.avgEfficiency, oldCount, trip.efficiencySocPerKm));
                 pstmt.setDouble(5, existing.totalEnergyKwh + trip.getResolvedEnergyKwh());
                 pstmt.setDouble(6, existing.totalCost + trip.tripCost);
-                pstmt.setDouble(7, runningAvg(existing.avgEnergyPerKm, oldCount, trip.energyPerKm));
-                pstmt.setInt(8, (int) Math.round(runningAvg(existing.avgAnticipation, oldCount, trip.anticipationScore)));
-                pstmt.setInt(9, (int) Math.round(runningAvg(existing.avgSmoothness, oldCount, trip.smoothnessScore)));
-                pstmt.setInt(10, (int) Math.round(runningAvg(existing.avgSpeedDiscipline, oldCount, trip.speedDisciplineScore)));
-                pstmt.setInt(11, (int) Math.round(runningAvg(existing.avgEfficiencyScore, oldCount, trip.efficiencyScore)));
-                pstmt.setInt(12, (int) Math.round(runningAvg(existing.avgConsistency, oldCount, trip.consistencyScore)));
+                if (standardStats) {
+                    pstmt.setDouble(4, runningAvg(existing.avgEfficiency, oldCount, trip.efficiencySocPerKm));
+                    pstmt.setDouble(7, runningAvg(existing.avgEnergyPerKm, oldCount, trip.energyPerKm));
+                    pstmt.setInt(8, (int) Math.round(runningAvg(existing.avgAnticipation, oldCount, trip.anticipationScore)));
+                    pstmt.setInt(9, (int) Math.round(runningAvg(existing.avgSmoothness, oldCount, trip.smoothnessScore)));
+                    pstmt.setInt(10, (int) Math.round(runningAvg(existing.avgSpeedDiscipline, oldCount, trip.speedDisciplineScore)));
+                    pstmt.setInt(11, (int) Math.round(runningAvg(existing.avgEfficiencyScore, oldCount, trip.efficiencyScore)));
+                    pstmt.setInt(12, (int) Math.round(runningAvg(existing.avgConsistency, oldCount, trip.consistencyScore)));
+                } else {
+                    pstmt.setDouble(4, existing.avgEfficiency);
+                    pstmt.setDouble(7, existing.avgEnergyPerKm);
+                    pstmt.setInt(8, existing.avgAnticipation);
+                    pstmt.setInt(9, existing.avgSmoothness);
+                    pstmt.setInt(10, existing.avgSpeedDiscipline);
+                    pstmt.setInt(11, existing.avgEfficiencyScore);
+                    pstmt.setInt(12, existing.avgConsistency);
+                }
                 pstmt.setInt(13, year);
                 pstmt.setInt(14, period);
                 pstmt.executeUpdate();
@@ -1402,13 +1507,35 @@ public class TripDatabase {
      *  instead of treating it as an orphan whose file was deleted. */
     public static final String IMPORTED_PATH = "imported://no-telemetry";
 
-    // Minimum-trip thresholds, mirroring TripDetector.MIN_TRIP_DURATION_MS /
-    // MIN_TRIP_DISTANCE_KM. Recovery applies the SAME floor the live path uses so
-    // a tiny/idle telemetry file (e.g. a flushed but later-discarded short trip
-    // whose delete was skipped on a dropped volume) doesn't resurrect as a
-    // phantom trip in history + rollups + routes.
-    private static final long MIN_TRIP_DURATION_MS = 60_000L;
-    private static final double MIN_TRIP_DISTANCE_KM = 0.2;
+    /**
+     * Distance (km) the car's own speed added up to in a journal; a GPS speed does not count.
+     * Same 2 s dt cap as the live integration.
+     */
+    static double journalVehicleKm(java.util.List<TelemetrySample> samples) {
+        double km = 0;
+        long prevMs = -1;
+        for (TelemetrySample s : samples) {
+            if (!s.hasVehicleSpeed()) continue;
+            if (prevMs >= 0) {
+                long dtMs = Math.min(2000L, s.timestampMs - prevMs);
+                if (dtMs > 0) km += s.speedKmh * (dtMs / 3_600_000.0);
+            }
+            prevMs = s.timestampMs;
+        }
+        return km;
+    }
+
+    /**
+     * Recovery applies the live path's short-move rule and floors (TripDetector.isLongEnough) so
+     * an idle/jitter journal does not resurrect as a phantom trip; the car-speed distance is its
+     * only move evidence, as a journal has no end odometer.
+     */
+    static boolean recoveredTripLongEnough(long durationMs, double distanceKm,
+                                           java.util.List<TelemetrySample> samples) {
+        return TripDetector.isLongEnough(durationMs, distanceKm,
+                journalVehicleKm(samples) >= TripDetector.MIN_SENSED_TRIP_DISTANCE_KM);
+    }
+
     // Elevation reconstruction uses the SAME ElevationEstimator as the live
     // scoring path (TripScoreEngine) — one implementation, one set of noise/
     // accuracy constants, instead of a hand-synced duplicate deadband here.
@@ -1490,6 +1617,11 @@ public class TripDatabase {
 
     private final java.util.concurrent.atomic.AtomicBoolean recoveryInProgress =
             new java.util.concurrent.atomic.AtomicBoolean(false);
+
+    /** True while disk recovery owns the trip-file set. */
+    public boolean isRecoveryInProgress() {
+        return recoveryInProgress.get();
+    }
 
     private RecoveryResult recoverTripsFromDiskLocked(java.util.List<java.io.File> tripsDirs) {
 
@@ -1662,8 +1794,8 @@ public class TripDatabase {
                 // marker before acting. The below-floor branch is DESTRUCTIVE
                 // (deletes row + file) and must never touch a live trip.
                 if (isActiveTripFileNow(absPath)) { skipped++; continue; }
-                if (recon.durationSeconds * 1000L < MIN_TRIP_DURATION_MS
-                        || recon.distanceKm < MIN_TRIP_DISTANCE_KM) {
+                if (!recoveredTripLongEnough(recon.durationSeconds * 1000L, recon.distanceKm,
+                        reconstruction.samples)) {
                     // Mirror the live discard path: a below-threshold trip
                     // leaves no history — drop the half-open row AND its file.
                     // Under the monitor, RE-READ the row first: if the live
@@ -1754,10 +1886,10 @@ public class TripDatabase {
             if (isActiveTripFileNow(absPath)) { skipped++; continue; }
 
             // Same minimum-trip thresholds the live path enforces (TripDetector
-            // MIN_TRIP_DURATION_MS / MIN_TRIP_DISTANCE_KM), so a tiny/idle junk
-            // file can't become a phantom trip polluting history + rollups.
-            if (t.durationSeconds * 1000L < MIN_TRIP_DURATION_MS
-                    || t.distanceKm < MIN_TRIP_DISTANCE_KM) { skipped++; continue; }
+            // isLongEnough), so a tiny/idle junk file can't become a phantom trip
+            // polluting history + rollups.
+            if (!recoveredTripLongEnough(t.durationSeconds * 1000L, t.distanceKm,
+                    freshRecon.samples)) { skipped++; continue; }
 
             // Start-time key catches the import-then-recover dup (imported row
             // shares this trip's start_time but no path/basename/distance match).

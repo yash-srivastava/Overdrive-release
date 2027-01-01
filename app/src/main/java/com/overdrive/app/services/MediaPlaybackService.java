@@ -204,7 +204,7 @@ public final class MediaPlaybackService extends Service {
         long generation = beginPlaybackSession();
         releasePlayer();
         stopTts();
-        speak(request.text, ch, startId, generation);
+        speak(SpokenGreeting.apply(getApplicationContext(), request.text), ch, startId, generation);
         if (!queuedStarts.isEmpty()) armQueueHold();
     }
 
@@ -587,8 +587,7 @@ public final class MediaPlaybackService extends Service {
                 finishSession(startId, generation);
                 return;
             }
-            Log.i(TAG, "speak (" + channel + "): "
-                + (toSpeak.length() > 40 ? toSpeak.substring(0, 40) + "…" : toSpeak));
+            Log.i(TAG, "speak (" + channel + "): " + toSpeak.length() + " chars");
         } catch (Throwable t) {
             Log.w(TAG, "speak failed: " + t.getMessage());
             finishSession(startId, generation);

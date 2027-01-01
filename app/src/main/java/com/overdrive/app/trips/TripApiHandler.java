@@ -1089,6 +1089,8 @@ public class TripApiHandler {
                 }
                 if (currency != null) {
                     config.setCurrency(currency);
+                } else if (config.getCurrency().isEmpty() && (electricityRate > 0 || fuelPrice > 0)) {
+                    config.setCurrency("$");   // what the pages show, and price places in, until one is picked
                 }
                 if (hasTankCapacity) {
                     config.setTankCapacityL(tankCapacity);

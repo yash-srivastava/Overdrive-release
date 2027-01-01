@@ -9,9 +9,11 @@
     <script src="../shared/app-shell.js?v=43"></script>
     <link rel="stylesheet" href="../shared/styles.css?v=39">
     <link rel="stylesheet" href="../shared/revamp.css?v=4">
+    <link rel="stylesheet" href="../shared/one-page.css?v=2">
     <style>
         .sm-page [hidden] { display: none !important; }
         .sm-path { word-break: break-all; }
+        #svVisitTitle:focus { outline: none; }
         .sm-note { padding: 12px 0 4px; }
         .sm-hero .r-hero-sub:empty { display: none; }
         #smActiveDetails .setting-row:first-child { padding-top: 4px; }
@@ -54,6 +56,76 @@
             [dir="rtl"] .sm-page .footer-bar { right: 0; }
             html.has-bottom-nav body.sm-page .toast-container { bottom: 164px; }
         }
+
+        /* ===== Simple interface (#1944): shared/one-page.css, service-mode-simple.js ===== */
+        #smSimple > .card:not(.rec-fix) { padding: 0; overflow: hidden; }
+        [data-od-advanced-slot] > .od-adv-tile { margin-bottom: 12px; }
+        html[data-od-ui] .od-adv-tile > span:not(.toggle-switch) { padding: 8px 0; }
+        #svAppsValue { white-space: nowrap; }
+        .sv-top { display: flex; align-items: center; padding: 14px 20px 10px; }
+        .sv-top > div { flex: 1 1 0; min-width: 0; }
+        .sv-top h2 { margin: 0; font-size: 22px; font-weight: 700; line-height: 1.25; }
+        .sv-top p { margin: 4px 0 0; color: var(--on-surface-variant); font-size: var(--fs-body); line-height: 1.4; }
+        .sv-chip { flex: none; display: flex; align-items: center; justify-content: center; width: 56px; height: 56px; margin-right: 18px; border-radius: 16px; background: var(--primary); color: var(--on-primary); }
+        .sv-chip.is-off { background: var(--well-2); color: var(--on-surface-variant); }
+        .sv-chip svg { width: 28px; height: 28px; }
+        #smSimple .btn { flex: none; min-height: 56px; }
+        #svEnd, #svKeysChange, .sv-foot .btn { margin-left: 16px; }
+        #svStart, #svEnd { min-width: 210px; font-size: 17px; }
+        .sv-pick { display: flex; align-items: center; justify-content: space-between; margin-top: 12px; font-size: var(--fs-body); font-weight: 600; }
+        .sv-pick input { width: auto; min-width: 200px; min-height: 56px; margin-left: 16px; }
+        .sv-go { display: flex; align-items: center; padding: 12px 20px; box-shadow: inset 0 1px 0 var(--hairline); }
+        .sv-go p { flex: 1 1 0; margin: 0 20px 0 0; font-size: var(--fs-body); line-height: 1.4; }
+        .sv-day { font-weight: 700; }
+        .sv-btn { width: 100%; border: 0; background: none; font: inherit; text-align: start; cursor: pointer; }
+        .sv-btn:focus { outline: none; }
+        .sv-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+        .sv-btn[aria-expanded="true"] > .rec-row-chev, [dir="rtl"] .sv-btn[aria-expanded="true"] > .rec-row-chev { transform: rotate(90deg); }
+        #svOptionsBody, #svDetailsBody, #svAppsList { box-shadow: inset 0 1px 0 var(--hairline); }
+        #svOptionsBody > div + label, #svOptionsBody > div + .rec-row { box-shadow: inset 0 1px 0 var(--hairline); }
+        .sv-app { padding-left: 64px; background: var(--well); }
+        .sv-app .rec-row-text { font-weight: 400; }
+        .sv-in { padding: 12px 20px; font-size: var(--fs-body); }
+        .sv-in + .sv-in, #svFacts > .sv-in, #svFacts + .sv-in, #svFinds { box-shadow: inset 0 1px 0 var(--hairline); }
+        .sv-in ul { margin: 6px 0 0; padding-inline-start: 20px; color: var(--on-surface-variant); font-size: var(--fs-label); line-height: 1.7; }
+        .sv-foot { display: flex; align-items: center; justify-content: space-between; }
+        #svEditor > #smComboEditor { padding: 4px 20px 12px; }
+        .sv-line { display: flex; align-items: center; min-height: 52px; box-sizing: border-box; padding: 6px 24px; font-size: var(--fs-body); line-height: 1.35; }
+        .sv-line > svg { flex: none; width: 22px; height: 22px; margin-right: 16px; color: var(--on-surface-variant); }
+        .sv-line.is-ok > svg { color: var(--success); }
+        .sv-line.is-wait > svg { color: var(--warning); }
+        .sv-line .ts-hint { overflow-wrap: anywhere; word-break: break-word; }
+        /* A raw system error can fill the screen: Advanced has all of it. */
+        .sv-line .ts-hint > bdi { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+        #svRows:not(:empty) { padding: 6px 0; box-shadow: inset 0 1px 0 var(--hairline); }
+        [dir="rtl"] .sv-chip { margin-right: 0; margin-left: 18px; }
+        [dir="rtl"] .sv-line > svg { margin-right: 0; margin-left: 16px; }
+        [dir="rtl"] #svEnd, [dir="rtl"] #svKeysChange, [dir="rtl"] .sv-foot .btn, [dir="rtl"] .sv-pick input { margin-left: 0; margin-right: 16px; }
+        [dir="rtl"] .sv-go p { margin: 0 0 0 20px; }
+        [dir="rtl"] .sv-app { padding-left: 20px; padding-right: 64px; }
+        /* Simple has no bar to leave room for. */
+        html[data-od-ui="simple"] .sm-page .page-body { padding-bottom: 24px; }
+        :root[data-od-ui="simple"][data-android-embed="1"] .sm-page .page-body { padding-bottom: 12px !important; }
+        html[data-od-ui="simple"] .sm-page .toast-container { bottom: 24px; }
+        :root[data-od-ui="simple"][data-android-embed="1"] .sm-page .toast-container { bottom: 24px !important; }
+        @media (max-width: 768px) {
+            .sm-page .sv-top { flex-wrap: wrap; padding: 18px 16px 14px; }
+            .sm-page #svEnd { width: 100%; margin: 16px 0 0; }
+            .sm-page .sv-when { padding: 0 16px 16px; }
+            .sm-page .rec-when-list { display: flex; flex-wrap: wrap; margin: -4px; }
+            .sm-page .rec-when-list > label, .sm-page .rec-when-list > label + label, [dir="rtl"] .sm-page .rec-when-list > label + label { flex: 1 0 calc(50% - 8px); margin: 4px; }
+            .sm-page .rec-when-list span { justify-content: center; text-align: center; }
+            .sm-page .sv-go { display: block; padding: 14px 16px 16px; }
+            .sm-page .sv-go p { margin: 0 0 12px; }
+            .sm-page #svStart { width: 100%; }
+            .sm-page .sv-pick { display: block; }
+            .sm-page .sv-pick input { display: block; box-sizing: border-box; width: 100%; margin: 8px 0 0; }
+            .sm-page #svKeysRow { flex-wrap: wrap; padding-bottom: 12px; }
+            .sm-page #svKeysRow > .rec-row-text { flex: 1 1 0; }
+            .sm-page #svKeysChange { width: 100%; margin: 4px 0 0; }
+            html[data-od-ui="simple"] .sm-page .page-body { padding-bottom: 96px; }
+            html[data-od-ui="simple"].has-bottom-nav body.sm-page .toast-container { bottom: 92px; }
+        }
     </style>
 </head>
 <body class="r-settings sm-page">
@@ -71,7 +143,7 @@
                 <h1 class="page-title" data-i18n="service_mode.page_title">Service Mode</h1>
             </header>
 
-            <div class="r-hero sm-hero is-off" id="smHero" aria-live="polite">
+            <div class="r-hero sm-hero is-off" id="smHero" aria-live="polite" data-advanced>
                 <div class="r-hero-text">
                     <div class="r-hero-title card-title"><span id="smStatusTitle"><span data-i18n="service_mode.checking">Checking Service Mode…</span></span></div>
                     <div class="r-hero-sub" id="smStatusMeta"><span data-i18n="service_mode.reading">Reading the current device state.</span></div>
@@ -93,7 +165,55 @@
             </div>
 
             <div class="page-body">
-                <div class="card" id="smActiveCard" hidden>
+                <!-- Simple interface (#1944), service-mode-simple.js draw(). -->
+                <div class="rec-new ts-simple" id="smSimple">
+                    <p class="ts-empty" id="svWait" data-i18n="service_mode.checking">Checking Service Mode…</p>
+                    <div class="card rec-fix" id="svFail" role="status" hidden><span data-i18n="service_mode.simple.unread">Can't read Service Mode from the car.</span><button type="button" class="btn btn-primary" id="svRetry" data-i18n="common.retry">Retry</button></div>
+                    <div class="card" id="svMain" hidden>
+                        <div class="sv-top"><span class="sv-chip is-off"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9z"/></svg></span><div><h2 data-i18n="service_mode.simple.title">Going to the garage?</h2><p id="svWhat"></p></div></div>
+                        <div class="rec-when sv-when" role="radiogroup" aria-labelledby="svWhen">
+                            <p class="rec-when-title" id="svWhen" data-i18n="service_mode.simple.until">Until the end of</p>
+                            <div class="rec-when-list"><label><input type="radio" name="svDay" id="svDay_today"><span data-i18n="service_mode.simple.today">Today</span></label><label><input type="radio" name="svDay" id="svDay_tomorrow" checked><span data-i18n="service_mode.simple.tomorrow">Tomorrow</span></label><label><input type="radio" name="svDay" id="svDay_week"><span data-i18n="service_mode.simple.week">In 7 days</span></label><label><input type="radio" name="svDay" id="svDay_pick"><span data-i18n="service_mode.simple.pick">Pick a date</span></label></div>
+                            <label class="sv-pick" id="svDateRow" hidden><span data-i18n="service_mode.simple.last_day">Last day of the visit</span><input class="text-input" id="svDate" type="date"></label>
+                        </div>
+                        <div class="rec-fix" id="svAppsFail" role="status" hidden><span id="svAppsFailText"></span><button type="button" class="btn btn-secondary" id="svAppsFailBtn" data-i18n="common.retry">Retry</button></div>
+                        <div class="sv-go"><p id="svBack"></p><button type="button" class="btn btn-primary" id="svStart" disabled></button></div>
+                    </div>
+                    <div class="card" id="svSentry" hidden><div class="sv-line is-shield"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg><span id="svSentryText"></span></div></div>
+                    <div class="card" id="svOptions" hidden>
+                        <button type="button" class="rec-row sv-btn" id="svOptionsBtn" aria-expanded="false" aria-controls="svOptionsBody"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg><span class="rec-row-text"><span data-i18n="service_mode.simple.options">Options</span><small class="ts-hint" id="svSummary"></small></span><svg class="rec-row-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
+                        <div id="svOptionsBody" hidden>
+                            <label class="rec-row"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m22 8-6 4 6 4V8Z"/><rect width="14" height="12" x="2" y="6" rx="2"/></svg><span class="rec-row-text"><span data-i18n="service_mode.simple.keep_dashcam">Keep the dashcam</span><small class="ts-hint" data-i18n="service_mode.simple.keep_dashcam_desc">It stays as you have set it.</small></span><span class="toggle-switch"><input type="checkbox" id="svDashcam"><span class="toggle-slider"></span></span></label>
+                            <label class="rec-row" id="svAlertsRow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a2 2 0 0 0 3.4 0"/></svg><span class="rec-row-text"><span data-i18n="service_mode.simple.keep_messages">Messages to my phone</span><small class="ts-hint" data-i18n="service_mode.simple.keep_messages_desc">At the start, at the end, and when the car is switched on or driven. Notifications or Telegram.</small></span><span class="toggle-switch"><input type="checkbox" id="svAlerts"><span class="toggle-slider"></span></span></label>
+                            <label class="rec-row" id="svSoundRow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3"/></svg><span class="rec-row-text"><span data-i18n="service_mode.simple.keep_sound">Keep the sound</span><small class="ts-hint" data-i18n="service_mode.simple.keep_sound_desc">Clip sound and listening from your phone stay as you have set them.</small></span><span class="toggle-switch"><input type="checkbox" id="svSound"><span class="toggle-slider"></span></span></label>
+                            <button type="button" class="rec-row sv-btn" id="svAppsBtn" aria-expanded="false" aria-controls="svAppsBody"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg><span class="rec-row-text"><span data-i18n="service_mode.simple.apps_title">Hide apps from the garage</span></span><span class="rec-row-value" id="svAppsValue"></span><svg class="rec-row-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
+                            <div id="svAppsBody" hidden>
+                                <div id="svAppsList"></div>
+                                <div class="sv-in sv-foot"><span class="ts-hint" id="svAppsNote" aria-live="polite"></span><button type="button" class="btn btn-secondary" id="svAppsRetry" data-i18n="common.retry" hidden>Retry</button></div>
+                            </div>
+                            <label class="rec-row"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M10 15V9M14 15V9"/></svg><span class="rec-row-text"><span data-i18n="service_mode.simple.leave">Leave OverDrive on the screen</span><small class="ts-hint" data-i18n="service_mode.simple.leave_desc">The text at the top says what pauses. The blind-spot view still works.</small></span><span class="toggle-switch"><input type="checkbox" id="svLeave"><span class="toggle-slider"></span></span></label>
+                            <div class="rec-row" id="svKeysRow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="3"/><path d="M12 15v7M9 12H2M15 12h7"/></svg><span class="rec-row-text"><span data-i18n="service_mode.simple.keys_title">Bring it back from the steering wheel</span><small class="ts-hint" id="svKeysNote"></small><span class="sm-combo" id="svKeys"></span></span><button type="button" class="btn btn-secondary" id="svKeysChange" data-i18n="service_mode.hide_combo_change">Change</button></div>
+                            <div id="svEditor"></div>
+                            <div class="sv-in" id="svFinds"><b data-i18n="service_mode.simple.finds_title">What the garage can still find</b><ul><li data-i18n="service_mode.simple.finds_settings">OverDrive in the car's Android settings</li><li data-i18n="service_mode.simple.finds_recordings">The Overdrive recordings folder in the car's storage</li><li data-i18n="service_mode.simple.finds_messages">OverDrive notifications, by swiping down from the top of the screen</li></ul></div>
+                        </div>
+                    </div>
+                    <div class="card" id="svVisit" hidden>
+                        <div class="sv-top"><span class="sv-chip" id="svVisitIcon"></span><div role="status"><h2 id="svVisitTitle" tabindex="-1"></h2><p id="svVisitSub"></p></div><button type="button" class="btn btn-primary" id="svEnd"></button></div>
+                        <div id="svRows"></div>
+                    </div>
+                    <div class="card" id="svDetails" hidden>
+                        <button type="button" class="rec-row sv-btn" id="svDetailsBtn" aria-expanded="false" aria-controls="svDetailsBody"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg><span class="rec-row-text"><span data-i18n="service_mode.simple.details">Details</span></span><svg class="rec-row-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
+                        <div id="svDetailsBody" hidden>
+                            <div class="sv-in" id="svVisitKeysBox"><b data-i18n="service_mode.simple.keys_title">Bring it back from the steering wheel</b><small class="ts-hint" id="svVisitKeysNote"></small><div class="sm-combo" id="svVisitKeys"></div></div>
+                            <div id="svFacts"></div>
+                            <div class="sv-in"><b data-i18n="service_mode.simple.no_uninstall">Do not uninstall OverDrive during the visit</b><small class="ts-hint" data-i18n="service_mode.simple.no_uninstall_desc">Hidden apps may not come back by themselves.</small></div>
+                            <div class="sv-in ts-hint" id="svRescue" hidden></div>
+                        </div>
+                    </div>
+                </div>
+                <div data-od-advanced-slot></div>
+
+                <div class="card" id="smActiveCard" hidden data-advanced>
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="8" height="4" x="8" y="2" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4M12 16h4M8 11h.01M8 16h.01"/></svg>
@@ -123,7 +243,7 @@
                     </div>
                 </div>
 
-                <div id="smSetup">
+                <div id="smSetup" data-advanced>
                     <div class="card" id="smHideCard">
                         <div class="card-header">
                             <div class="card-title">
@@ -465,7 +585,7 @@
             </div>
         </main>
 
-        <div class="footer-bar" id="smStartBar" hidden>
+        <div class="footer-bar" id="smStartBar" hidden data-advanced>
             <button class="btn btn-primary" id="smStartButton" type="button">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:18px;height:18px;" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
                 <span data-i18n="service_mode.start">Start Service Mode</span>
@@ -479,7 +599,8 @@
     <script src="../shared/auth.js?v=20"></script>
     <script src="../shared/core.js?v=34"></script>
     <script src="../shared/update-flow.js?v=8"></script>
-    <script src="../shared/service-mode.js?v=11"></script>
+    <script src="../shared/service-mode.js?v=13"></script>
+    <script src="../shared/service-mode-simple.js?v=2"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');

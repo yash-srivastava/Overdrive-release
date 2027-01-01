@@ -46,6 +46,28 @@ public final class BluetoothAccessMonitor {
     /** Parked phones are linked without hands-free, so calls and music stay on them. */
     private final boolean plainLink;
     private volatile boolean running = true;
+    private PoweredParkedCabin poweredCabin;
+
+    static JSONObject poweredCabinSample() {
+        return poweredCabinSample(false);
+    }
+
+    private static JSONObject poweredCabinSample(boolean learning) {
+        BluetoothAccessMonitor monitor = instance;
+        if (monitor == null || !monitor.running || !monitor.config.optBoolean(RemoteAccessSettings.POWERED_PARKED)
+                || !DiLink5Platform.isSelected() || !UnifiedConfigManager.cachedUserSelectedVehicleModelIs("sealion7"))
+            return null;
+        synchronized (monitor) {
+            if (!monitor.running) return null;
+            String problem = PoweredParkedCabin.accessProblem(monitor.context);
+            if (problem != null && !learning) {
+                try { return new JSONObject().put("unavailable", problem); }
+                catch (org.json.JSONException invalid) { return null; }
+            }
+            if (monitor.poweredCabin == null) monitor.poweredCabin = new PoweredParkedCabin();
+            return monitor.poweredCabin.read(monitor.context, problem, learning);
+        }
+    }
 
     private BluetoothAccessMonitor(Context context, JSONObject config, PhoneBeaconScan beacons) {
         this.config = config;
@@ -188,6 +210,9 @@ public final class BluetoothAccessMonitor {
         BluetoothAccessMonitor current = instance;
         if (current == null) return;
         current.running = false;
+        synchronized (current) {
+            if (current.poweredCabin != null) current.poweredCabin.close();
+        }
         current.beacons.close();
         current.reconnect.stop();
         restoreParkedPhoneAudio(current.context);
@@ -290,13 +315,14 @@ public final class BluetoothAccessMonitor {
             if (!persisted.optBoolean("keepBluetoothOn")) return "shared_bluetooth_off";
             if (UnifiedConfigManager.isVehicleOnOnlyMode()) return "vehicle_on_only";
             int power = VehiclePowerReader.readNow(context);
-            // Remote preconditioning only: keep sampling so an arrival can
-            // unlock. This runs in the app process, so the remote session is
-            // read from the daemon over the loopback channel (cached, see
-            // AcParkedProximity). A departure sampled here still cannot lock:
-            // dispatch keeps the strict power gate for locks.
+            if (power == 0) {
+                AcParkedProximity.observePoweredOffFromAppProcess();
+                return null;
+            }
+            if (persisted.optBoolean(Sealion7Preheat.SETTING) && Sealion7Preheat.selected()
+                    && DiLink5DaemonPowerReader.preheatReconnectAllowed()) return null;
             if (power > 0 && AcParkedProximity.allowsUnlockFromAppProcess(power)) return null;
-            return power == 0 ? null : power > 0 ? "vehicle_on" : "power_unknown";
+            return power > 0 ? "vehicle_on" : "power_unknown";
         } catch (Throwable unavailable) { return "settings_unavailable"; }
     }
 
@@ -337,6 +363,7 @@ public final class BluetoothAccessMonitor {
         private String lastDiagnostic;
         // This worker's latest camera-daemon safe-zone directive; never shared with another phone's worker.
         private boolean safeZoneBluetoothDisable;
+        private boolean fastObservation;
         private long safeZoneBluetoothDirectiveAtElapsedMs = -1L;
 
         private final DepartureScan departureScan;
@@ -451,7 +478,7 @@ public final class BluetoothAccessMonitor {
                 if (!running || Thread.currentThread().isInterrupted()) break;
                 submitParkedPhoneAudio(persisted, radioPower, connected, connectionProof);
                 reportDiagnostic(reason);
-                boolean directiveReceived = publish(raw, connected, reason, observedAtElapsedMs, connectionProof);
+                boolean directiveReceived = publish(raw, connected, reason, observedAtElapsedMs, connectionProof, radioPower);
                 // A successful authenticated relay response refreshes the camera-daemon
                 // decision. Watchdog reconciles carry no decision and cannot overwrite it.
                 // Only a live directive or suppression lease needs this second reconcile,
@@ -472,8 +499,9 @@ public final class BluetoothAccessMonitor {
                 }
                 // Include native checks and reporting in both sample budgets.
                 // Connected phones need fresh samples for approach confirmation;
-                // disconnected recovery retains its shared three-second spacing.
-                long intervalMs = connected || connectionProof.unprovenLink ? CONNECTED_INTERVAL_MS
+                // watch powered visits, pending preheat connections, and unproven links at the connected cadence.
+                // reconnect.tick independently enforces the shared three-second retry spacing.
+                long intervalMs = connected || connectionProof.unprovenLink || fastObservation ? CONNECTED_INTERVAL_MS
                         : BluetoothPhoneReconnectController.RETRY_INTERVAL_MS;
                 long sleepMs = Math.max(100, intervalMs
                         - (SystemClock.elapsedRealtime() - cycleStartedMs));
@@ -505,6 +533,9 @@ public final class BluetoothAccessMonitor {
             if (departureScan != null) departureScan.stop();
             if (activeWorkers.decrementAndGet() == 0) {
                 running = false;
+                synchronized (BluetoothAccessMonitor.this) {
+                    if (poweredCabin != null) poweredCabin.close();
+                }
                 beacons.close();
                 reconnect.stop();
                 restoreParkedPhoneAudio(context);
@@ -572,8 +603,9 @@ public final class BluetoothAccessMonitor {
     }
 
     private boolean publish(Integer raw, boolean connected, String reason, long observedAtElapsedMs,
-            BluetoothConnectionStateReader.Snapshot connectionProof) {
+            BluetoothConnectionStateReader.Snapshot connectionProof, Integer power) {
         HttpURLConnection connection = null;
+        fastObservation = false;
         try {
             JSONObject radio = SharedBluetoothKeepAliveController.runtime(context);
             JSONObject observation = new JSONObject().put("command", "remoteAccessObservation")
@@ -595,6 +627,8 @@ public final class BluetoothAccessMonitor {
                             .put("radioOwned", radio.optBoolean("radioOwned"))
                             .put("bluetoothKeepAlive", radio.optBoolean("enabled"))
                             .put("bluetoothRuntime", radio));
+            if (config.optBoolean(RemoteAccessSettings.POWERED_PARKED) && (power == null || power > 0))
+                observation.put("poweredCabin", poweredCabinSample(config.optBoolean("dryRun")));
             if (retreatAt >= 0) observation.put("bleRetreatAtElapsedMs", retreatAt);
             if (departureScan != null) observation.put("departureScan", departureScan.summary());
             byte[] bytes = RemoteDevViewBridgeAuth.sign(observation).getBytes(StandardCharsets.UTF_8);
@@ -617,6 +651,7 @@ public final class BluetoothAccessMonitor {
                 response = new JSONObject(new String(bytesOut.toByteArray(), StandardCharsets.UTF_8));
             }
             if (!response.optBoolean("success")) return false;
+            fastObservation = response.optBoolean("poweredVisitActive") || response.optBoolean("watchPreheatConnection");
             safeZoneBluetoothDisable = response.optBoolean("safeZoneBluetoothDisable", false);
             safeZoneBluetoothDirectiveAtElapsedMs = response.optLong("safeZoneBluetoothDirectiveAtElapsedMs", -1L);
             return safeZoneBluetoothDirectiveAtElapsedMs >= 0;

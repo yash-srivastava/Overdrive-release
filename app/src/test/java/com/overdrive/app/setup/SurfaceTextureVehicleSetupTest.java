@@ -13,7 +13,7 @@ public class SurfaceTextureVehicleSetupTest {
 
     @Test
     public void compatibilityTransportIsNeverInferredFromVehicleModel() {
-        for (String model : new String[]{"atto2", "atto2-dmi", "atto3", "seal", "dolphin",
+        for (String model : new String[]{"atto2", "atto2-dmi-7-8", "atto2-dmi-18", "atto3", "seal", "dolphin",
                 "han", "tang", "shark", "sealion7", "atto3-evo", "unknown"}) {
             assertNotEquals(AvmSurfaceTexturePlatform.MODE, VehicleSetupPlan.modelDefaultMode(model));
             VehicleSetupPlan plan = VehicleSetupPlan.build(

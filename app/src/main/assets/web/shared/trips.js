@@ -56,6 +56,8 @@ const TRIPS = {
     isPhev: false,
     // 1 US gallon — used to convert UI-side gallon entry to/from litres.
     LITRES_PER_GAL: 3.785411784,
+    // What each cost field (and the fuel unit) held when last read from, or saved to, the car.
+    _shown: {},
 
     // Canvas paint palette. text / grid / textStrong / dotStroke /
     // arcTrack flip with [data-theme="light"] via _refreshPalette() —
@@ -191,6 +193,10 @@ const TRIPS = {
 
     // trips-simple.js draws the new interface's blocks from the state below.
     _drawSimple() {},
+    simpleDetail() {},
+    simpleMore() {},
+    _simpleUsual() {},
+    _againstUsual() {},
 
     _enqueueWrite(task) {
         const run = () => task();
@@ -523,21 +529,25 @@ const TRIPS = {
         if (!data || !data.config) return;
         // Only a read from the car sets this; the copy, a refused or failed toggle never do.
         if (!copied) this._configLoaded = true;
-        const el = document.getElementById('tripsEnabled');
-        if (el) el.checked = data.config.enabled || false;
-        // Remember it so the Trips-tab empty state can distinguish "feature is
-        // off" from "you haven't driven enough yet" — the switch itself is on
-        // the Storage tab and is otherwise undiscoverable from here.
-        this.tripsEnabled = !!data.config.enabled;
-        this._applyEnabledHint();
+        // A switch just tapped has its own answer coming: this read may be older.
+        if (!this._toggling) {
+            const el = document.getElementById('tripsEnabled');
+            if (el) el.checked = data.config.enabled || false;
+            // Remember it so the Trips-tab empty state can distinguish "feature is
+            // off" from "you haven't driven enough yet" — the switch itself is on
+            // the Storage tab and is otherwise undiscoverable from here.
+            this.tripsEnabled = !!data.config.enabled;
+            this._applyEnabledHint();
+        }
         // Load electricity rate
         this.electricityRate = data.config.electricityRate || 0;
         this.currency = data.config.currency || '$';
         this.nominalKwh = data.config.nominalKwh || 0;
         const rateInput = document.getElementById('rateInput');
         const currSelect = document.getElementById('currencySelect');
-        if (rateInput && this.electricityRate > 0) rateInput.value = this.electricityRate;
+        this._fillSaved('rateInput', this.electricityRate > 0 ? String(this.electricityRate) : '');
         if (currSelect) {
+            const picked = currSelect.value;
             currSelect.value = this.currency;
             // A saved currency the list doesn't offer (e.g. "AUD") would leave the select blank.
             if (currSelect.value !== this.currency) {
@@ -547,6 +557,8 @@ const TRIPS = {
                 currSelect.insertBefore(opt, currSelect.firstChild);
                 currSelect.value = this.currency;
             }
+            currSelect.value = picked;
+            this._fillSaved('currencySelect', this.currency);
         }
         // PHEV — server probe drives row visibility. Tank input is
         // shown in user's chosen unit; we convert L↔gal at the I/O
@@ -554,7 +566,7 @@ const TRIPS = {
         this.isPhev = !!data.config.isPhev;
         this.tankCapacityL = data.config.tankCapacityL || 0;
         this.fuelPricePerL = data.config.fuelPricePerL || 0;
-        this.fuelUnit = data.config.fuelUnit === 'gal' ? 'gal' : 'L';
+        this.fuelUnit = this._shown.fuelUnit = data.config.fuelUnit === 'gal' ? 'gal' : 'L';
         this.applyPhevVisibility();
         this.applyFuelInputs();
         if (this.isPhev) this.loadFuelFills();
@@ -592,7 +604,7 @@ const TRIPS = {
         const previous = !!this.tripsEnabled;
         this.tripsEnabled = checked;
         this._applyEnabledHint();
-        el.disabled = true;
+        el.disabled = this._toggling = true;
         this._drawSimple();   // its button must not send a second change
         try {
             if (await this._postJson('/api/trips/config', { enabled: checked })) {
@@ -606,7 +618,7 @@ const TRIPS = {
             this._toastSaveFailed();
             return false;
         } finally {
-            el.disabled = false;
+            el.disabled = this._toggling = false;
             this._drawSimple();
         }
     },
@@ -635,32 +647,42 @@ const TRIPS = {
         } catch (e) { /* list refresh is best-effort */ }
     },
 
+    /** Show a saved value, but keep what the driver typed and has not applied. */
+    _fillSaved(id, text) {
+        const input = document.getElementById(id);
+        if (!input) return;
+        const was = this._shown[id];
+        if (was === undefined ? text : input.value === was) input.value = text;
+        this._shown[id] = text;
+    },
+
     async saveCostConfig() {
-        const rateInput = document.getElementById('rateInput');
+        // Only what differs from the last read: the rest may have changed since, on Charging or another device.
+        const body = {}, sent = {};
+        const gal = this.fuelUnit === 'gal' ? this.LITRES_PER_GAL : 1;
+        // Tank and price are typed in the chosen unit and stored per litre.
+        [['rateInput', 'electricityRate', (v) => v],
+         ['tankCapacityInput', 'tankCapacityL', (v) => v * gal],
+         ['fuelPriceInput', 'fuelPricePerL', (v) => v / gal]].forEach(([id, key, stored]) => {
+            const input = document.getElementById(id);
+            if (!input) return;
+            // Numbers, not litres: a rounded gallon figure left alone is not an edit. Emptied means 0.
+            const value = parseFloat(input.value) || 0;
+            if (value === (parseFloat(this._shown[id]) || 0)) return;
+            body[key] = stored(value);
+            sent[id] = input.value;
+        });
         const currSelect = document.getElementById('currencySelect');
-        const tankInput = document.getElementById('tankCapacityInput');
-        const fuelPriceInput = document.getElementById('fuelPriceInput');
-        const rate = rateInput ? parseFloat(rateInput.value) || 0 : 0;
-        const currency = currSelect ? currSelect.value : '$';
-
-        // Tank entry is in user's chosen unit; persist as litres so the
-        // backend math stays SI. Gallon entry × 3.78541 = litres.
-        const tankRaw = tankInput ? parseFloat(tankInput.value) || 0 : 0;
-        const fuelPriceRaw = fuelPriceInput ? parseFloat(fuelPriceInput.value) || 0 : 0;
-        const tankCapacityL = this.fuelUnit === 'gal' ? tankRaw * this.LITRES_PER_GAL : tankRaw;
-        const fuelPricePerL = this.fuelUnit === 'gal' ? fuelPriceRaw / this.LITRES_PER_GAL : fuelPriceRaw;
-
-        const body = {
-            electricityRate: rate,
-            currency: currency,
-            tankCapacityL: tankCapacityL,
-            fuelPricePerL: fuelPricePerL,
-            fuelUnit: this.fuelUnit
-        };
+        if (currSelect && currSelect.value !== this._shown.currencySelect) body.currency = sent.currencySelect = currSelect.value;
+        if (this.fuelUnit !== this._shown.fuelUnit) body.fuelUnit = sent.fuelUnit = this.fuelUnit;
+        this._savingCosts = true;
         try {
-            if (!await this._postJson('/api/trips/config', body)) return false;
+            if (Object.keys(body).length && !await this._postJson('/api/trips/config', body)) return false;
             // Only once saved: every cost on the page is worked out from these.
-            Object.assign(this, { electricityRate: rate, currency, tankCapacityL, fuelPricePerL });
+            Object.assign(this, body);
+            Object.assign(this._shown, sent);
+            // Then the car's own state, with what was changed elsewhere.
+            await this.loadConfig();
             // The car fills in missing costs with the new values: the new interface's totals need them read again.
             if (document.documentElement.hasAttribute('data-od-ui')) this._reloadTripsAfterRepricing();
             this.updateCurrencyIcons();
@@ -676,6 +698,8 @@ const TRIPS = {
         } catch (e) {
             console.warn('[Trips] Save cost config failed:', e);
             return false;
+        } finally {
+            this._savingCosts = false;
         }
     },
 
@@ -954,21 +978,12 @@ const TRIPS = {
 
     /** Populate tank/fuel inputs in the user's chosen unit. */
     applyFuelInputs() {
-        const tankInput = document.getElementById('tankCapacityInput');
-        const fuelPriceInput = document.getElementById('fuelPriceInput');
         const fuelUnitL = document.getElementById('fuelUnitL');
         const fuelUnitGal = document.getElementById('fuelUnitGal');
         const priceUnitLbl = document.getElementById('fuelPriceUnitLabel');
-        if (tankInput && this.tankCapacityL > 0) {
-            tankInput.value = this.fuelUnit === 'gal'
-                ? (this.tankCapacityL / this.LITRES_PER_GAL).toFixed(1)
-                : this.tankCapacityL.toFixed(1);
-        }
-        if (fuelPriceInput && this.fuelPricePerL > 0) {
-            fuelPriceInput.value = this.fuelUnit === 'gal'
-                ? (this.fuelPricePerL * this.LITRES_PER_GAL).toFixed(2)
-                : this.fuelPricePerL.toFixed(2);
-        }
+        const gal = this.fuelUnit === 'gal' ? this.LITRES_PER_GAL : 1;
+        this._fillSaved('tankCapacityInput', this.tankCapacityL > 0 ? (this.tankCapacityL / gal).toFixed(1) : '');
+        this._fillSaved('fuelPriceInput', this.fuelPricePerL > 0 ? (this.fuelPricePerL * gal).toFixed(2) : '');
         if (fuelUnitL && fuelUnitGal) {
             if (this.fuelUnit === 'gal') {
                 fuelUnitL.classList.remove('active');
@@ -986,8 +1001,12 @@ const TRIPS = {
     /** Switch tank/price unit between L and gal — preserves stored litres. */
     setFuelUnit(unit) {
         const next = unit === 'gal' ? 'gal' : 'L';
-        if (next === this.fuelUnit || this._configBlocked()) return;
+        // During a save the fields still hold what was sent, in the old unit.
+        if (next === this.fuelUnit || this._savingCosts || this._configBlocked()) return;
         this.fuelUnit = next;
+        // The saved values show in the new unit; a number typed where none is saved stays.
+        delete this._shown.tankCapacityInput;
+        delete this._shown.fuelPriceInput;
         this.applyFuelInputs();
         this.showApplyNeeded();
     },
@@ -3320,6 +3339,8 @@ const TRIPS = {
         // Assigning width resets pixels plus the complete Canvas2D state and is
         // supported by the legacy WebView.
         canvas.width = canvas.width;
+        // Drawn while hidden, it kept a fixed size: the next trip measures its card again.
+        canvas.style.width = canvas.style.height = '';
     },
 
     _clearDetailTimer(name) {
@@ -3413,6 +3434,8 @@ const TRIPS = {
     },
 
     _resetDetailViewState() {
+        this.simpleDetail(null);
+        this.simpleMore(false);
         this._resetDetailTelemetryState();
         this._resetRouteComparisonState();
 
@@ -3530,7 +3553,7 @@ const TRIPS = {
                 : await fetch(tripUrl);
             const tripData = await tripResp.json();
             if (!this._isCurrentDetailRequest(detailRequest)) return;
-            if (!tripData.success || !tripData.trip) return;
+            if (!tripData.success || !tripData.trip) { this.simpleDetail(null, true); return; }
             const trip = tripData.trip;
 
             const recovered = this.isRecoveredTrip(trip);
@@ -3720,6 +3743,7 @@ const TRIPS = {
             // click can never observe trip B's summary with trip A's ID.
             this.currentTripId = trip.id != null ? trip.id : tripId;
             summaryBound = true;
+            this.simpleDetail(trip);
             const deleteBtn = document.getElementById('detailDeleteBtn');
             if (deleteBtn) deleteBtn.disabled = false;
 
@@ -3808,7 +3832,7 @@ const TRIPS = {
         } catch (e) {
             if (!this._isCurrentDetailRequest(detailRequest) || this._isAbortError(e)) return;
             if (summaryBound) this._resetDetailTelemetryState(detailRequest);
-            else this._resetDetailViewState();
+            else { this._resetDetailViewState(); this.simpleDetail(null, true); }
             console.warn('[Trips] Detail load failed:', e);
         }
     },
@@ -4129,6 +4153,7 @@ const TRIPS = {
             card.style.display = 'block';
             const stats = data.stats;
             const similar = data.similar || [];
+            this._simpleUsual(trip, similar);
             const tripEnergy = trip.energyUsedKwh || trip.energy_used_kwh || 0;
             const tripCost = trip.tripCost || trip.trip_cost || 0;
             const avgCost = stats.avgCost || 0;
@@ -4144,6 +4169,9 @@ const TRIPS = {
                 if (e > 0) { sumEnergy += e; energyCount++; }
             });
             var avgEnergy = energyCount > 0 ? sumEnergy / energyCount : 0;
+            // The new interface has one "usual", shared with the line above the map.
+            const usual = this._againstUsual(trip, similar);
+            if (usual !== undefined) avgEnergy = usual ? usual.kwh : 0;
 
             // Route rank
             var rank = 1;
@@ -4173,14 +4201,14 @@ const TRIPS = {
             // Summary banner
             var energyDelta = tripEnergy - avgEnergy;
             var energyPct = avgEnergy > 0 ? Math.abs(energyDelta / avgEnergy * 100).toFixed(0) : 0;
-            var isBetter = energyDelta < 0;
+            var isBetter = usual ? usual.pct < 0 : energyDelta < 0;
 
             if (avgEnergy > 0 && tripEnergy > 0) {
                 html += '<div class="rc-banner' + (isBetter ? ' is-better' : '') + '">'
-                    + ico(isBetter
+                    + (usual && usual.pct === 0 ? '' : ico(isBetter
                         ? '<path d="m22 17-8.5-8.5-5 5L2 7"/><path d="M16 17h6v-6"/>'
-                        : '<path d="m22 7-8.5 8.5-5-5L2 17"/><path d="M16 7h6v6"/>')
-                    + '<div><div class="rc-banner-title">' + esc(isBetter
+                        : '<path d="m22 7-8.5 8.5-5-5L2 17"/><path d="M16 7h6v6"/>'))
+                    + '<div><div class="rc-banner-title">' + esc(usual ? usual.text : isBetter
                         ? tr('trip.route_compare.less_energy', 'Used {pct}% less energy than usual', { pct: energyPct })
                         : tr('trip.route_compare.more_energy', 'Used {pct}% more energy than usual', { pct: energyPct }))
                     + '</div><div class="rc-banner-sub">'
@@ -4236,6 +4264,7 @@ const TRIPS = {
             if (similar.length >= 2) {
                 var energyPoints = similar.slice().reverse().map(function(t) { return t.energyUsedKwh || t.energy_used_kwh || 0; });
                 energyPoints.push(tripEnergy);
+                this._routeEnergyPoints = energyPoints;
                 this._routeSparklineTimer = setTimeout(function() {
                     TRIPS._routeSparklineTimer = null;
                     if (!TRIPS._isCurrentDetailRequest(detailRequest)) return;
@@ -5762,10 +5791,12 @@ const TRIPS = {
 
     async deleteTrip(tripId) {
         if (!confirm(BYD.i18n.t('trip.delete_confirm'))) return;
+        let deleted = false;
         try {
             const resp = await fetch('/api/trips/' + tripId, { method: 'DELETE' });
             const data = await resp.json();
             if (data.success) {
+                deleted = true;
                 this._invalidateListRequests();
                 this.currentCursor = null;
                 const deletedKey = this._tripIdKey({ id: tripId });
@@ -5791,6 +5822,7 @@ const TRIPS = {
                 }
             }
         } catch (e) { console.warn('[Trips] Delete failed:', e); }
+        if (!deleted && BYD.utils && BYD.utils.toast) BYD.utils.toast(BYD.i18n.t('trip.delete_failed'), 'error');
     },
 
     deleteCurrentTrip() {

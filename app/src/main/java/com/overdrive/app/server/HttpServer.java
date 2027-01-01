@@ -3131,6 +3131,22 @@ public class HttpServer {
             // Trip status not available
         }
         
+        // Wireless charging pads (for the home's pad chip): raw per-pad states, absent when unavailable.
+        try {
+            com.overdrive.app.byd.BydVehicleData data =
+                    com.overdrive.app.byd.BydDataCollector.getInstance().getData();
+            if (data != null) {
+                JSONObject wireless = new JSONObject();
+                if (data.wirelessChargingLeftState != com.overdrive.app.byd.BydVehicleData.UNAVAILABLE)
+                    wireless.put("left", data.wirelessChargingLeftState);
+                if (data.wirelessChargingRightState != com.overdrive.app.byd.BydVehicleData.UNAVAILABLE)
+                    wireless.put("right", data.wirelessChargingRightState);
+                if (wireless.length() > 0) status.put("wirelessPads", wireless);
+            }
+        } catch (Exception e) {
+            // Wireless pad state not available
+        }
+
         // Trip Briefing offer, only while one is pending; "soon" while one is being prepared (in-memory reads)
         try {
             com.overdrive.app.briefing.daemon.TripBriefingService briefing =

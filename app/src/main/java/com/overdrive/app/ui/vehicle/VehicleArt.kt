@@ -24,7 +24,7 @@ object VehicleArt {
         "dolphin" -> R.drawable.vehicle_dolphin
         "atto3" -> R.drawable.vehicle_atto3
         "atto3evo" -> R.drawable.vehicle_atto3_evo
-        "atto2" -> R.drawable.vehicle_atto2
+        "atto2", "atto2dmi78", "atto2dmi18" -> R.drawable.vehicle_atto2
         // A Qin has no render or mesh of its own yet and shows the Han, the closest body, as its 3D views do (its
         // manifest entries point at han.glb): the Qin L DM-i (#2428) and the Qin L EV, sold as the Seal 6 EV (#2095).
         "han", "qin", "qinldmi", "seal6ev" -> R.drawable.vehicle_han

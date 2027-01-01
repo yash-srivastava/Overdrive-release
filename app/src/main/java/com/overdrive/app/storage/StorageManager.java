@@ -609,6 +609,9 @@ public class StorageManager {
     private static final long CLIP_REHOME_MAX_WAIT_MS = 3L * 24 * 60 * 60_000L;
     // A recording's location and subtitle files are written after the clip itself.
     private static final long CLIP_REHOME_SETTLE_MS = 2L * 60_000L;
+    private static final long TRIP_REHOME_SETTLE_MS = 2L * 60_000L;
+    private static final long TRIP_REHOME_EXTRA_RESERVE_BYTES = 100L * 1024 * 1024;
+    private static final int OLDER_TRIP_ATTEMPTS_PER_TICK = 4;
     private static final long SURV_REHOME_RETAIN_MS = 30L * 60_000L;
     private static final int SURV_REHOME_MAX_QUEUE = 128;
     // Older clips join a few at a time, so one that is saved meanwhile always finds room in the queue.
@@ -637,6 +640,8 @@ public class StorageManager {
     private final java.util.concurrent.ConcurrentHashMap<String, RetainedSurveillanceSource>
             retainedSurveillanceSources = new java.util.concurrent.ConcurrentHashMap<>();
     private long lastSurveillanceRetainedScanMs;
+    private long lastOlderTripScanMs;
+    private final java.util.Map<String, Long> olderTripsRetryAfterMs = new java.util.HashMap<>();
     private long lastOlderClipScanMs;
     private final Set<String> olderClipsTried = new HashSet<>();
     // Touched only on the single-threaded scheduled worker; rotate after failures.
@@ -1047,6 +1052,7 @@ public class StorageManager {
         // Even with no in-memory queue, a prior daemon may have published SD
         // copies then died before its 30-minute internal retention expired.
         startSurveillanceFallbackWorker();
+        startRemovedVolumeWatch();
 
         // If config says SD/USB but it's not available, try to mount it on a
         // background thread. Even with the per-call timeouts in
@@ -4735,6 +4741,120 @@ public class StorageManager {
         return true;
     }
 
+    private static final long REMOVED_VOLUME_POLL_MS = 500L;
+    private static final long REMOVED_VOLUME_LOOKUP_MS = 5_000L;
+    private static final long REMOVED_VOLUME_RELEASE_MS = 15_000L;
+
+    /**
+     * Watches the block devices of the mounted SD card and USB drive. vold signals whoever has a file open there about
+     * three seconds after one is pulled out, sooner than failed writes or the 15 s watchdog show it.
+     */
+    private void startRemovedVolumeWatch() {
+        Thread t = new Thread(() -> {
+            String[] paths = new String[2];
+            String[] devices = new String[2];
+            long[] lookedAtMs = new long[2];
+            while (true) {
+                try {
+                    Thread.sleep(REMOVED_VOLUME_POLL_MS);
+                    for (int i = 0; i < 2; i++) {
+                        StorageType type = i == 0 ? StorageType.SD_CARD : StorageType.USB;
+                        String path = i == 0 ? sdCardPath : usbPath;
+                        if (path == null) {
+                            devices[i] = null;
+                        } else if (devices[i] == null || !path.equals(paths[i])) {
+                            long now = android.os.SystemClock.elapsedRealtime();
+                            if (path.equals(paths[i]) && now - lookedAtMs[i] < REMOVED_VOLUME_LOOKUP_MS) continue;
+                            lookedAtMs[i] = now;
+                            devices[i] = RemovedVolume.deviceToWatch(RemovedVolume.readMounts(),
+                                    new File(path).getName(), RemovedVolume::deviceExists);
+                        } else if (!RemovedVolume.deviceExists(devices[i])) {
+                            String gone = devices[i];
+                            devices[i] = null;
+                            // A volume mounted again since then has another device.
+                            if (isStillMountedFrom(gone, path)) onVolumeRemoved(type, path, gone);
+                        }
+                        paths[i] = path;
+                    }
+                } catch (InterruptedException e) {
+                    return;
+                } catch (Throwable e) {
+                    logWarn("Removed-volume watch: " + e.getMessage());
+                }
+            }
+        }, "RemovedVolumeWatch");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private static boolean isStillMountedFrom(String device, String path) {
+        return device.equals(RemovedVolume.mountedDevice(RemovedVolume.readMounts(), new File(path).getName()));
+    }
+
+    /**
+     * What is stored on the volume moves to internal storage. No file stays open on it while vold unmounts it, whether
+     * OverDrive stores anything there or not.
+     */
+    private void onVolumeRemoved(StorageType type, String path, String device) throws Exception {
+        long start = android.os.SystemClock.elapsedRealtime();
+        logWarn((type == StorageType.SD_CARD ? "SD card" : "USB drive") + " was removed while mounted (" + path
+            + ", device " + device + ")");
+        if (isStoredOn(type, recordingsStorageType, surveillanceStorageType, tripsStorageType)) {
+            latchRemovedVolume(type, path);
+        }
+        abortRecordingsOn(path);
+        String uuid = new File(path).getName();
+        // vold unmounts it within seconds; until then a file opened meanwhile is let go too.
+        do {
+            for (String file : RemovedVolume.letGoOwnFiles(uuid)) logInfo("Let go of " + file);
+            Thread.sleep(REMOVED_VOLUME_POLL_MS / 2);
+        } while (isStillMountedFrom(device, path)
+                && android.os.SystemClock.elapsedRealtime() - start < REMOVED_VOLUME_RELEASE_MS);
+        logInfo(path + (isStillMountedFrom(device, path) ? " is still mounted " : " was unmounted ")
+            + (android.os.SystemClock.elapsedRealtime() - start) + " ms after its removal was seen");
+    }
+
+    /** Whether any category is set to {@code type}. */
+    static boolean isStoredOn(StorageType type, StorageType... categories) {
+        for (StorageType category : categories) {
+            if (category == type) return true;
+        }
+        return false;
+    }
+
+    /** As a write fault: every category goes to internal, and the (re)mount hook re-tests the volume at once. */
+    private void latchRemovedVolume(StorageType type, String path) {
+        int i = type == StorageType.USB ? 1 : 0;
+        boolean again;
+        WriteFault f;
+        synchronized (writeFaultLock) {
+            if (isWriteFaulted(type)) return;
+            long now = android.os.SystemClock.elapsedRealtime();
+            again = writeFaultClearedAtMs[i] > 0 && now - writeFaultClearedAtMs[i] < WRITE_FAULT_FLAP_WINDOW_MS;
+            File dir = i == 0 ? sdCardRecordingsDir : usbRecordingsDir;
+            f = new WriteFault(path, dir != null ? dir : new File(path), now, WRITE_FAULT_RETEST_MIN_MS, again);
+            f.reason = "storage removed";
+            if (i == 0) sdWriteFault = f; else usbWriteFault = f;
+        }
+        markStorageDirty();
+        if (again) notifyWriteFault(type, f);  // it keeps dropping out: tell the driver
+    }
+
+    private void abortRecordingsOn(String path) {
+        try {
+            com.overdrive.app.surveillance.GpuSurveillancePipeline pipeline =
+                    com.overdrive.app.daemon.CameraDaemon.getGpuPipeline();
+            com.overdrive.app.surveillance.GpuMosaicRecorder rec = pipeline != null ? pipeline.getRecorder() : null;
+            com.overdrive.app.surveillance.HardwareEventRecorderGpu enc = rec != null ? rec.getEncoder() : null;
+            if (enc != null) enc.abortIfRecordingOn(path);
+            com.overdrive.app.camera.OemDashcamPipeline oem =
+                    com.overdrive.app.daemon.CameraDaemon.getOemDashcamPipeline();
+            if (oem != null) oem.abortIfRecordingOn(path);
+        } catch (Throwable t) {
+            logWarn("Could not end the recording on " + path + ": " + t.getMessage());
+        }
+    }
+
     /** True while {@code type}'s volume is latched as refusing writes. */
     public boolean isWriteFaulted(StorageType type) {
         WriteFault f = writeFaultFor(type);
@@ -6983,7 +7103,7 @@ public class StorageManager {
         return hidden.isEmpty() ? null : String.join(", ", hidden) + " cannot be inspected";
     }
 
-    private static boolean isOnVolume(String path, String needle) {
+    static boolean isOnVolume(String path, String needle) {
         return path != null && (path.contains(needle + "/") || path.endsWith(needle));
     }
 
@@ -7524,8 +7644,8 @@ public class StorageManager {
         return isSdFallbackClip(mp4, "surveillance");
     }
 
-    // Only clips finalized in the internal fallback directory are eligible.
-    // Existing files are never discovered by walking an internal directory.
+    // Finalized clip names are category-gated before either queued fallback
+    // recovery or the periodic older-internal scan can rehome them.
     static String rehomeCategoryForClipName(String name) {
         if (name == null || !name.endsWith(".mp4")) return null;
         if (name.startsWith("event_")) return "surveillance";
@@ -7568,10 +7688,33 @@ public class StorageManager {
     }
 
     private String rehomeCategoryForSource(File source) {
-        if (source == null) return null;
+        if (source == null || source.getParentFile() == null) return null;
         String category = rehomeCategoryForClipName(source.getName());
-        return category != null && samePath(internalDirForCategory(category),
-                source.getParentFile()) ? category : null;
+        return category != null && isInternalClipDirectory(category, source.getParentFile())
+                ? category : null;
+    }
+
+    /** All registered category roots, restricted to internal storage. */
+    private List<File> internalClipDirsForCategory(String category) {
+        List<File> candidates;
+        switch (category) {
+            case "recordings":
+                candidates = new ArrayList<>(getAllRecordingsDirs());
+                break;
+            case "surveillance":
+                candidates = new ArrayList<>(getAllSurveillanceDirs());
+                break;
+            case "proximity":
+                candidates = new ArrayList<>(getAllProximityDirs());
+                break;
+            default:
+                return new ArrayList<>();
+        }
+        return internalScopedDirs(candidates);
+    }
+
+    private boolean isInternalClipDirectory(String category, File directory) {
+        return directory != null && containsPath(internalClipDirsForCategory(category), directory);
     }
 
     private File sdCardDirForCategory(String category) {
@@ -7611,10 +7754,9 @@ public class StorageManager {
 
     /** A marker AND matching physical twin are required; name matches alone mean nothing. */
     private boolean isPublishedSdFallbackInternalCopy(File source, String category) {
-        File internal = internalDirForCategory(category);
         File sd = sdCardDirForCategory(category);
-        return source != null && internal != null && sd != null
-                && samePath(internal, source.getParentFile())
+        return source != null && sd != null
+                && isInternalClipDirectory(category, source.getParentFile())
                 && hasPublishedSurveillanceMarker(source)
                 && matchesPublishedSurveillanceCopy(source, new File(sd, source.getName()));
     }
@@ -7731,8 +7873,14 @@ public class StorageManager {
         if (com.overdrive.app.camera.DiLink100Platform.isByd100f()) return;
         if (surveillanceFallbackWorkerStarted.compareAndSet(false, true)) {
             try {
-                surveillanceFallbackWorker.scheduleWithFixedDelay(
-                        this::retrySurveillanceFallbacks, 5L, 20L, TimeUnit.SECONDS);
+                surveillanceFallbackWorker.scheduleWithFixedDelay(() -> {
+                    retrySurveillanceFallbacks();
+                    try {
+                        rehomeOlderInternalTrips(System.currentTimeMillis());
+                    } catch (Throwable t) {
+                        logWarn("SD trip rehome pass failed: " + t.getMessage());
+                    }
+                }, 5L, 20L, TimeUnit.SECONDS);
             } catch (java.util.concurrent.RejectedExecutionException e) {
                 surveillanceFallbackWorkerStarted.set(false);
             }
@@ -7800,10 +7948,12 @@ public class StorageManager {
                 || !hasRoomForOlderClips(getSdCardFreeSpace(), getSdCardTotalSpace())) return;
         for (String category : new String[]{"surveillance", "recordings", "proximity"}) {
             if (storageTypeForCategory(category) != StorageType.SD_CARD) continue;
-            File dir = internalDirForCategory(category);
-            File[] files = dir == null ? null : dir.listFiles((d, name) -> isMigratableClipName(category, name));
-            if (files == null) continue;
-            java.util.Arrays.sort(files, Collections.reverseOrder());
+            List<File> files = new ArrayList<>();
+            for (File dir : internalClipDirsForCategory(category)) {
+                File[] found = dir.listFiles((d, name) -> isMigratableClipName(category, name));
+                if (found != null) Collections.addAll(files, found);
+            }
+            files.sort(Comparator.comparing(File::getName).reversed());
             for (File file : files) {
                 if (pendingSurveillanceFallbacks.size() >= OLDER_CLIPS_AT_ONCE) return;
                 String path = file.getAbsolutePath();
@@ -7828,76 +7978,83 @@ public class StorageManager {
         if (now - lastSurveillanceRetainedScanMs < 60_000L) return;
         lastSurveillanceRetainedScanMs = now;
         for (String category : new String[]{"surveillance", "recordings", "proximity"}) {
-            File dir = internalDirForCategory(category);
             File sd = sdCardDirForCategory(category);
-            if (dir == null || !dir.isDirectory() || !canRecoverRetainedCategory(sd)) continue;
-            File[] markers = dir.listFiles((parent, name) ->
-                    name.startsWith(".surv-retained-") && name.endsWith(".mp4.marker"));
-            if (markers == null) continue;
-            for (File markerFile : markers) {
-                String name = markerFile.getName();
-                File source = new File(dir, name.substring(".surv-retained-".length(),
-                        name.length() - ".marker".length()));
-                String path = source.getAbsolutePath();
-                if (!category.equals(rehomeCategoryForSource(source))) {
-                    markerFile.delete();
-                    retainedSurveillanceSources.remove(path);
-                    continue;
-                }
-                SurveillanceMarker marker = readSurveillanceMarker(source);
-                if (marker == null || !sameSurveillanceSource(source, marker)) {
-                    // An invalid marker, or a new clip reusing the filename, must
-                    // never suppress its index row or authorize its deletion.
-                    markerFile.delete();
-                    retainedSurveillanceSources.remove(path);
-                    continue;
-                }
-                File destination = new File(sd, source.getName());
-                boolean twinPresent = matchesPublishedSurveillanceCopy(source, destination);
-                // A changed storage setting must not discard a publish that already
-                // reached the card; only an un-copied pending request is abandoned.
-                if (shouldDiscardPendingRehomeMarker(
-                        marker.published, twinPresent, storageTypeForCategory(category))) {
-                    markerFile.delete();
-                    pendingSurveillanceFallbacks.remove(path);
-                    continue;
-                }
-                if (!marker.published) {
-                    if (!twinPresent) {
-                        // Durable pending intent: resume only within this category's
-                        // retry window. Never treat an absent SD as a lost clip.
-                        long age = Math.max(0L, now - marker.markedAt);
-                        if (age >= rehomeMaxWaitMs(category)) {
-                            markerFile.delete();
-                            pendingSurveillanceFallbacks.remove(path);
-                        } else if (pendingSurveillanceFallbacks.size() < SURV_REHOME_MAX_QUEUE) {
-                            pendingSurveillanceFallbacks.putIfAbsent(path,
-                                    android.os.SystemClock.elapsedRealtime() - age);
+            if (!canRecoverRetainedCategory(sd)) continue;
+            for (File dir : internalClipDirsForCategory(category)) {
+                if (dir == null || !dir.isDirectory()) continue;
+                File[] markers = dir.listFiles((parent, name) ->
+                        name.startsWith(".surv-retained-") && name.endsWith(".mp4.marker"));
+                if (markers == null) continue;
+                for (File markerFile : markers) {
+                    String name = markerFile.getName();
+                    File source = new File(dir, name.substring(".surv-retained-".length(),
+                            name.length() - ".marker".length()));
+                    String path = source.getAbsolutePath();
+                    String sourceCategory = rehomeCategoryForSource(source);
+                    if (sourceCategory == null) {
+                        markerFile.delete();
+                        retainedSurveillanceSources.remove(path);
+                        continue;
+                    }
+                    // A shared root may be visited for more than one category. Leave
+                    // another category's marker for its own pass.
+                    if (!category.equals(sourceCategory)) continue;
+
+                    SurveillanceMarker marker = readSurveillanceMarker(source);
+                    if (marker == null || !sameSurveillanceSource(source, marker)) {
+                        // An invalid marker, or a new clip reusing the filename, must
+                        // never suppress its index row or authorize its deletion.
+                        markerFile.delete();
+                        retainedSurveillanceSources.remove(path);
+                        continue;
+                    }
+                    File destination = new File(sd, source.getName());
+                    boolean twinPresent = matchesPublishedSurveillanceCopy(source, destination);
+                    // A changed storage setting must not discard a publish that already
+                    // reached the card; only an un-copied pending request is abandoned.
+                    if (shouldDiscardPendingRehomeMarker(
+                            marker.published, twinPresent, storageTypeForCategory(category))) {
+                        markerFile.delete();
+                        pendingSurveillanceFallbacks.remove(path);
+                        continue;
+                    }
+                    if (!marker.published) {
+                        if (!twinPresent) {
+                            // Durable pending intent: resume only within this category's
+                            // retry window. Never treat an absent SD as a lost clip.
+                            long age = Math.max(0L, now - marker.markedAt);
+                            if (age >= rehomeMaxWaitMs(category)) {
+                                markerFile.delete();
+                                pendingSurveillanceFallbacks.remove(path);
+                            } else if (pendingSurveillanceFallbacks.size() < SURV_REHOME_MAX_QUEUE) {
+                                pendingSurveillanceFallbacks.putIfAbsent(path,
+                                        android.os.SystemClock.elapsedRealtime() - age);
+                            }
+                            continue;
                         }
-                        continue;
+                        try {
+                            // A pending intent may be several days old: start the
+                            // retention clock at recovery of the successful publish.
+                            writeSurveillanceMarker(source, true, now);
+                        } catch (java.io.IOException e) {
+                            logWarn("SD rehome: could not finalize marker: " + e.getMessage());
+                            continue;
+                        }
                     }
-                    try {
-                        // A pending intent may be several days old: start the
-                        // *retention* clock at recovery of the successful publish.
-                        writeSurveillanceMarker(source, true, now);
-                    } catch (java.io.IOException e) {
-                        logWarn("SD rehome: could not finalize marker: " + e.getMessage());
-                        continue;
+                    long markedAt = marker.published && marker.markedAt > 0L ? marker.markedAt : now;
+                    retainedSurveillanceSources.putIfAbsent(path, new RetainedSurveillanceSource(
+                            category, destination, clipSidecars(source, category),
+                            markedAt + SURV_REHOME_RETAIN_MS));
+                    // Rebuild the SD index row if a daemon died before its transition.
+                    // The destination may legitimately have been deleted on the card;
+                    // the retention pass will handle that once the mount is verified.
+                    if (twinPresent) try {
+                        com.overdrive.app.server.RecordingsIndex idx =
+                                com.overdrive.app.server.RecordingsIndex.getInstance();
+                        if (idx.upsert(destination)) idx.removeByPath(path);
+                    } catch (Throwable t) {
+                        logWarn("SD rehome: index recovery deferred: " + t.getMessage());
                     }
-                }
-                long markedAt = marker.published && marker.markedAt > 0L ? marker.markedAt : now;
-                retainedSurveillanceSources.putIfAbsent(path, new RetainedSurveillanceSource(
-                        category, destination, clipSidecars(source, category),
-                        markedAt + SURV_REHOME_RETAIN_MS));
-                // Rebuild the SD index row if a daemon died before its transition.
-                // The destination may legitimately have been deleted on the card;
-                // the retention pass will handle that once the mount is verified.
-                if (twinPresent) try {
-                    com.overdrive.app.server.RecordingsIndex idx =
-                            com.overdrive.app.server.RecordingsIndex.getInstance();
-                    if (idx.upsert(destination)) idx.removeByPath(path);
-                } catch (Throwable t) {
-                    logWarn("SD rehome: index recovery deferred: " + t.getMessage());
                 }
             }
         }
@@ -7989,7 +8146,7 @@ public class StorageManager {
 
     private boolean isSdRehomeGraceProtected(File file, String category) {
         if (file == null || category == null
-                || !samePath(internalDirForCategory(category), file.getParentFile())) return false;
+                || !isInternalClipDirectory(category, file.getParentFile())) return false;
         RetainedSurveillanceSource retained = retainedSurveillanceSources.get(file.getAbsolutePath());
         if (retained != null) return System.currentTimeMillis() < retained.eligibleAtMs;
         SurveillanceMarker marker = readSurveillanceMarker(file);
@@ -8354,6 +8511,215 @@ public class StorageManager {
             ResolvedDir r = resolveActive(recordingsStorageType,
                 internalProximityDir, sdCardProximityDir, usbProximityDir, "proximity");
             return r.dir;
+        }
+    }
+
+    static boolean isSettledTripTelemetryFile(String name, long modifiedAt, long now) {
+        return name != null && name.endsWith(".jsonl.gz")
+                && modifiedAt > 0L && now - modifiedAt >= TRIP_REHOME_SETTLE_MS;
+    }
+
+    static void sortTripTelemetryOldestFirst(File[] files) {
+        if (files != null) {
+            java.util.Arrays.sort(files, (left, right) -> Long.compare(
+                    RemovableStorageFs.lastModified(left), RemovableStorageFs.lastModified(right)));
+        }
+    }
+
+    static void preserveTripTelemetryMtime(File destination, long modifiedAt) {
+        if (destination == null || modifiedAt <= 0L) return;
+        try {
+            java.nio.file.Files.setLastModifiedTime(destination.toPath(),
+                    java.nio.file.attribute.FileTime.fromMillis(modifiedAt));
+        } catch (Exception e) {
+            logWarn("SD trip rehome could not preserve mtime for " + destination + ": "
+                    + e.getMessage());
+        }
+    }
+
+    /**
+     * Move settled finalized trip telemetry from the internal fallback to the
+     * configured SD trips directory. The database path is repointed only after
+     * a complete destination copy has been verified; the internal source is
+     * removed only after that DB update succeeds.
+     */
+    private void rehomeOlderInternalTrips(long now) {
+        long tick = android.os.SystemClock.elapsedRealtime();
+        if (tick - lastOlderTripScanMs < 60_000L) return;
+        lastOlderTripScanMs = tick;
+        if (tripsStorageType != StorageType.SD_CARD || !sdCardAvailable || sdCardPath == null
+                || internalTripsDir == null || sdCardTripsDir == null
+                || isWriteFaulted(StorageType.SD_CARD) || activeTripFilePath != null
+                || isAnyClipEncoderWriting()) return;
+
+        File[] files = listTripFilesBounded(internalTripsDir);
+        if (files == null || files.length == 0
+                || !Boolean.TRUE.equals(isMountWritableBounded(StorageType.SD_CARD))) return;
+        com.overdrive.app.trips.TripAnalyticsManager manager =
+                com.overdrive.app.daemon.CameraDaemon.getTripAnalyticsManager();
+        com.overdrive.app.trips.TripDatabase database = manager != null ? manager.getDatabase() : null;
+        if (database == null || database.isRecoveryInProgress()) return;
+
+        sortTripTelemetryOldestFirst(files);
+        int attempts = 0;
+        int moved = 0;
+        for (File source : files) {
+            if (attempts >= OLDER_TRIP_ATTEMPTS_PER_TICK) break;
+            if (!RemovableStorageFs.isFile(source)
+                    || !isSettledTripTelemetryFile(source.getName(),
+                            RemovableStorageFs.lastModified(source), now)
+                    || RemovableStorageFs.length(source) <= 0L
+                    || isSafeKeepProtectedTripSource(source)) continue;
+            Long retryAt = olderTripsRetryAfterMs.get(source.getAbsolutePath());
+            if (retryAt != null && now < retryAt) continue;
+            olderTripsRetryAfterMs.remove(source.getAbsolutePath());
+
+            attempts++;
+            File destination = new File(sdCardTripsDir, source.getName());
+            if (!database.canRepointTelemetryFilePath(
+                    source.getAbsolutePath(), destination.getAbsolutePath())) {
+                olderTripsRetryAfterMs.put(source.getAbsolutePath(), now + 10L * 60_000L);
+                continue;
+            }
+            long sourceLength = RemovableStorageFs.length(source);
+            long sourceModified = RemovableStorageFs.lastModified(source);
+            boolean publishedHere = false;
+            boolean databaseUpdated = false;
+            File temporary = null;
+            try {
+                if (destination.exists()) {
+                    if (!sameTripTelemetryBytes(source, destination)) {
+                        logWarn("SD trip rehome name collision; keeping internal: " + destination);
+                        continue;
+                    }
+                } else {
+                    long reserveBytes = physicalFreeEmergencyFloorBytes(getSdCardTotalSpace())
+                            + TRIP_REHOME_EXTRA_RESERVE_BYTES;
+                    if (getSdCardFreeSpace() < sourceLength + reserveBytes) continue;
+                    if (!RemovableStorageFs.isDirectory(sdCardTripsDir)
+                            && !RemovableStorageFs.mkdirs(sdCardTripsDir)) continue;
+                    // Potentially slow SD I/O is deliberately outside tripsCleanupLock.
+                    temporary = stageTripTelemetryFile(source, sdCardTripsDir);
+                    if (!destination.exists()) {
+                        java.nio.file.Files.move(temporary.toPath(), destination.toPath());
+                        temporary = null;
+                        publishedHere = true;
+                    }
+                    if (!sameTripTelemetryBytes(source, destination)) {
+                        logWarn("SD trip rehome verification failed; keeping " + source);
+                        continue;
+                    }
+                }
+                if (RemovableStorageFs.length(source) != sourceLength
+                        || RemovableStorageFs.lastModified(source) != sourceModified
+                        || !sameTripTelemetryBytes(source, destination)) {
+                    logWarn("SD trip rehome source changed before DB update; keeping " + source);
+                    continue;
+                }
+                preserveTripTelemetryMtime(destination, sourceModified);
+
+                synchronized (tripsCleanupLock) {
+                    if (tripsStorageType != StorageType.SD_CARD || !sdCardAvailable
+                            || isWriteFaulted(StorageType.SD_CARD) || activeTripFilePath != null
+                            || isProtectedTripFile(source) || isSafeKeepProtectedTripSource(source)
+                            || !RemovableStorageFs.isFile(source)
+                            || RemovableStorageFs.length(source) != sourceLength
+                            || !database.repointTelemetryFilePath(
+                                    source.getAbsolutePath(), destination.getAbsolutePath())) continue;
+                    databaseUpdated = true;
+                    if (RemovableStorageFs.delete(source)) {
+                        olderTripsRetryAfterMs.remove(source.getAbsolutePath());
+                        moved++;
+                        markStorageDirty();
+                        logInfo("SD trip rehome moved " + source.getName());
+                    } else {
+                        logWarn("SD trip rehome published but could not remove internal source: " + source);
+                    }
+                }
+            } catch (Throwable t) {
+                logWarn("SD trip rehome failed for " + source.getName()
+                        + "; internal source kept: " + t.getMessage());
+            } finally {
+                if (temporary != null && temporary.exists()) temporary.delete();
+                // A failed attempt must not leave a duplicate that masks later retries.
+                if (publishedHere && !databaseUpdated && RemovableStorageFs.isFile(source)) {
+                    RemovableStorageFs.delete(destination);
+                }
+                if (!databaseUpdated && RemovableStorageFs.isFile(source)) {
+                    olderTripsRetryAfterMs.put(source.getAbsolutePath(), now + 10L * 60_000L);
+                }
+            }
+        }
+        if (moved > 0) logInfo("SD trip rehome moved " + moved + " telemetry files");
+    }
+
+    private boolean isSafeKeepProtectedTripSource(File source) {
+        try {
+            return com.overdrive.app.safekeep.SafeKeep.isTripTelemetryWaitingToUpload(source)
+                    || com.overdrive.app.safekeep.SafeKeep.retainedAmong(
+                            java.util.Collections.singletonList(source), Long.MAX_VALUE)
+                            .contains(source.getAbsolutePath());
+        } catch (Throwable t) {
+            logWarn("SD trip rehome: SafeKeep state unavailable; keeping " + source + ": "
+                    + t.getMessage());
+            return true;
+        }
+    }
+
+    /** Trip staging uses the trips reaper's .jsonl.gz.tmp orphan-sweep suffix. */
+    static File stageTripTelemetryFile(File source, File destinationDir) throws java.io.IOException {
+        if (source == null || destinationDir == null || !source.isFile()
+                || source.length() <= 0L) {
+            throw new java.io.IOException("invalid trip telemetry source");
+        }
+        if (!RemovableStorageFs.isDirectory(destinationDir)
+                && !RemovableStorageFs.mkdirs(destinationDir)) {
+            throw new java.io.IOException("cannot create trips destination: " + destinationDir);
+        }
+        long length = source.length();
+        long modified = source.lastModified();
+        File temporary = java.nio.file.Files.createTempFile(
+                destinationDir.toPath(), ".trip-rehome-", ".jsonl.gz.tmp").toFile();
+        boolean complete = false;
+        try {
+            try (java.io.BufferedInputStream input =
+                         new java.io.BufferedInputStream(new java.io.FileInputStream(source));
+                 java.io.FileOutputStream output = new java.io.FileOutputStream(temporary)) {
+                byte[] buffer = new byte[64 * 1024];
+                int count;
+                while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+                output.getFD().sync();
+            }
+            if (!source.isFile() || source.length() != length
+                    || source.lastModified() != modified || temporary.length() != length
+                    || !sameTripTelemetryBytes(source, temporary)) {
+                throw new java.io.IOException("trip telemetry changed or staged bytes differ: " + source);
+            }
+            complete = true;
+            return temporary;
+        } finally {
+            if (!complete) temporary.delete();
+        }
+    }
+
+    static boolean sameTripTelemetryBytes(File first, File second) {
+        if (first == null || second == null || !first.isFile() || !second.isFile()
+                || first.length() != second.length()) return false;
+        try (java.io.BufferedInputStream left =
+                     new java.io.BufferedInputStream(new java.io.FileInputStream(first));
+             java.io.BufferedInputStream right =
+                     new java.io.BufferedInputStream(new java.io.FileInputStream(second))) {
+            byte[] a = new byte[32 * 1024];
+            byte[] b = new byte[32 * 1024];
+            while (true) {
+                int readA = left.read(a);
+                int readB = right.read(b);
+                if (readA != readB) return false;
+                if (readA < 0) return true;
+                for (int i = 0; i < readA; i++) if (a[i] != b[i]) return false;
+            }
+        } catch (java.io.IOException e) {
+            return false;
         }
     }
 
@@ -9435,6 +9801,13 @@ public class StorageManager {
         return false;
     }
 
+    /** The bare thumbnail prefix is narrowed by its parsed owner stem in shared roots. */
+    private static boolean thumbnailMatchesCategoryPrefix(String name, String namePrefix) {
+        if (namePrefix == null || !name.startsWith("thumb_")) return true;
+        String ownerStem = auxOwnerStem(name, "thumb_");
+        return ownerStem != null && ownerStem.startsWith(namePrefix);
+    }
+
     /**
      * Sum primary + sidecar files across the given dirs, deduplicating by
      * filename (so a clip mirrored on internal + SD-card isn't counted twice).
@@ -9475,7 +9848,8 @@ public class StorageManager {
             for (File f : files) {
                 String name = f.getName();
                 if (namePrefix != null
-                        && !nameMatchesCategoryPrefix(name, namePrefix, auxPrefixes)) continue;
+                        && (!nameMatchesCategoryPrefix(name, namePrefix, auxPrefixes)
+                        || !thumbnailMatchesCategoryPrefix(name, namePrefix))) continue;
 
                 boolean isPrimary = name.endsWith(primaryExt);
                 boolean isSidecar = false;
@@ -11905,7 +12279,8 @@ public class StorageManager {
                 // event_*: timeline JSON, hero JPG, overlay SRT.
                 return new String[]{".json", ".jpg", ".srt"};
             case "proximity":
-                return new String[]{".json"};
+                // Proximity clips share the recording geo/SRT sidecars and hero preview.
+                return new String[]{".json", ".srt", ".jpg"};
             case "trips":
                 return new String[]{};
             default:
@@ -12392,10 +12767,12 @@ public class StorageManager {
                 for (File f : files) {
                     String name = f.getName();
                     // Sidecar candidates may match the primary prefix
-                    // (event_xxx.json) OR an aux prefix (thumb_event_xxx_a17.jpg);
-                    // both must be considered, hence nameMatchesCategoryPrefix.
+                    // (event_xxx.json) OR an aux prefix (thumb_event_xxx_a17.jpg).
+                    // The bare thumb_ prefix is narrowed by its parsed owner stem
+                    // so a shared-root cam_/proximity_ thumbnail is never reaped here.
                     if (namePrefix != null
-                            && !nameMatchesCategoryPrefix(name, namePrefix, auxPrefixes)) continue;
+                            && (!nameMatchesCategoryPrefix(name, namePrefix, auxPrefixes)
+                            || !thumbnailMatchesCategoryPrefix(name, namePrefix))) continue;
 
                     String stem = null;
                     // Aux-prefix sibling first, since a thumb_event_xxx_a*.jpg

@@ -282,6 +282,9 @@ public class HardwareEventRecorderGpu {
     // tempFile -> outputPath, so the user never sees a half-written .mp4 with the
     // final extension. Reset whenever a new disk writer instance starts.
     private volatile boolean writerAbortedCorrupt = false;
+    /** The recording's SD card or USB drive was pulled out: its clip is left alone there, for recovery
+     *  once the volume is back. Set and reset with {@link #writerAbortedCorrupt}. */
+    private volatile boolean outputVolumeRemoved = false;
     /** Latest disk-write error message captured by the disk-writer abort path.
      *  Surfaces to UI status APIs so the user sees something more specific
      *  than a stuck "Recording" badge. Cleared on the next successful start. */
@@ -379,6 +382,21 @@ public class HardwareEventRecorderGpu {
         this.writerAbortListener = listener;
     }
     public boolean isWriterAborted() { return writerAbortedCorrupt; }
+
+    /**
+     * The volume under {@code root} was pulled out. Writes to it can keep succeeding into the page cache, so the
+     * disk writer may never notice: give up the open recording as after repeated write errors. The drainer then
+     * ends it and tells the owner, who starts a new one.
+     */
+    public boolean abortIfRecordingOn(String root) {
+        String path = outputPath;
+        if (!isWritingToFile || writerAbortedCorrupt || path == null || !path.startsWith(root + "/")) return false;
+        writerAbortedErrorMessage = "storage removed";
+        abortGenerationAtLatch = recordingGeneration;
+        outputVolumeRemoved = true;
+        writerAbortedCorrupt = true;
+        return true;
+    }
     // Log throttle for the "encoder hasn't published format" spin path.
     // The drainer's 16 ms cadence would spam this same line ~70 Hz on a
     // wedged encoder; throttle to once per 30 s so the log captures the
@@ -4353,6 +4371,7 @@ public class HardwareEventRecorderGpu {
             // disk-stall before its first sample lands.
             lastDiskWrittenMs = System.currentTimeMillis();
             writerAbortedCorrupt = false;
+            outputVolumeRemoved = false;
             writerAbortedErrorMessage = null;
             // Reset per-recording audio failure counter. Without this, the
             // every-100 log threshold would be a lifetime-of-object counter
@@ -5092,6 +5111,7 @@ public class HardwareEventRecorderGpu {
             // THIS recording's fate — reading the live flag after the restart
             // promoted an aborted recording's half-written tmp to a final .mp4.
             seg.aborted = writerAbortedCorrupt;
+            seg.volumeRemoved = outputVolumeRemoved;
             seg.startGeo = hasStartGeo()
                     ? new com.overdrive.app.geo.GeoSnapshot(
                             startGeoLat, startGeoLng, startGeoAccuracy,
@@ -5220,6 +5240,7 @@ public class HardwareEventRecorderGpu {
         int audioSampleRate;
         int recordedFrames;
         boolean aborted;
+        boolean volumeRemoved;
         SegmentJournal journal;
         // elapsedRealtime (waitForFinalizers' clock) at which closeEventRecording() stops waiting.
         long joinDeadlineMs;
@@ -5509,6 +5530,10 @@ public class HardwareEventRecorderGpu {
         final File tempFile = seg.tempFile;
         final String outputPath = seg.outputPath;
         try { com.overdrive.app.server.timeline.RecordingSpanHints.close(outputPath); } catch (Throwable ignored) { }
+        if (seg.volumeRemoved) {
+            if (seg.journal != null) seg.journal.leaveForRecovery();
+            return;
+        }
         final boolean recordingBroken = !stopOk || seg.aborted;
         if (tempFile != null && outputPath != null && RemovableStorageFs.exists(tempFile)) {
             if (!recordingBroken && seg.recordedFrames > 0 && RemovableStorageFs.length(tempFile) > 1024) {
@@ -6744,6 +6769,7 @@ public class HardwareEventRecorderGpu {
         // close/rotate paths read it to decide whether to keep or quarantine the
         // current tempFile.
         writerAbortedCorrupt = false;
+        outputVolumeRemoved = false;
         writerAbortedErrorMessage = null;
         // SD-unmount detection: if writes start failing repeatedly, the underlying
         // file descriptor is dead (typical when BYD/Android unmounts the SD card
@@ -8541,7 +8567,9 @@ public class HardwareEventRecorderGpu {
                     + "the aborted recording before starting the successor");
             }
             SegmentJournal abandoned = takeJournalLocked();
-            if (abandoned != null) abandoned.abandon();
+            if (abandoned != null) {
+                if (outputVolumeRemoved) abandoned.leaveForRecovery(); else abandoned.abandon();
+            }
             try { com.overdrive.app.server.timeline.RecordingSpanHints.close(outputPath); } catch (Throwable ignored) { }
             if (muxer == null) {
                 return;
@@ -8563,7 +8591,7 @@ public class HardwareEventRecorderGpu {
             muxerStarted = false;
             trackIndex = -1;
             audioTrackIndex = -1;
-            if (tempFile != null && RemovableStorageFs.exists(tempFile)) {
+            if (tempFile != null && !outputVolumeRemoved && RemovableStorageFs.exists(tempFile)) {
                 File broken = new File(outputPath + ".broken");
                 if (RemovableStorageFs.renameTo(tempFile, broken)) {
                     logger.warn("Quarantined writer-aborted segment: "

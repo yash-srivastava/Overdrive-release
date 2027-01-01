@@ -188,6 +188,12 @@ final class SegmentJournal {
         }
     }
 
+    /** Closes the journal and leaves it beside its clip, for {@link SegmentRecovery} once the volume is back. */
+    void leaveForRecovery() {
+        close();
+        ACTIVE.remove(file.getAbsolutePath());
+    }
+
     /** Closes and deletes the journal (segment discarded or journal unusable). */
     void abandon() {
         close();

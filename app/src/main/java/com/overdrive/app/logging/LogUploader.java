@@ -19,9 +19,9 @@ import okhttp3.RequestBody;
 import okhttp3.Response;
 
 /**
- * Reads a daemon log file, redacts secrets, and uploads it to the Cloudflare
- * log-upload Worker (see cloud/log-upload-worker/), returning a short retrieval
- * code the customer reads back to the maintainer.
+ * Reads a daemon log file, redacts it, adds a privacy-filtered settings snapshot,
+ * and uploads it to the Cloudflare log-upload Worker (see cloud/log-upload-worker/),
+ * returning a short retrieval code the customer reads back to the maintainer.
  *
  * Only meaningful in the braveheart build, where {@link BuildConfig#LOG_CAPTURE}
  * is true (DaemonLogger calls survive R8 and write to /data/local/tmp/&lt;tag&gt;.log)
@@ -38,8 +38,7 @@ public final class LogUploader {
 
     private static final String TAG = "LogUploader";
 
-    /** Tail cap: last N bytes of the log. Keeps uploads small + the Worker
-     *  body well under its cap. The tail is where a fresh repro lives. */
+    /** Preserve the full diagnostic tail; the Worker request cap is 8 MB. */
     private static final long MAX_TAIL_BYTES = 1_500_000; // ~1.5 MB
     private static final MediaType TEXT = MediaType.parse("text/plain; charset=utf-8");
 
@@ -66,7 +65,7 @@ public final class LogUploader {
             String l;
             try {
                 l = h.line();
-            } catch (Throwable broken) {
+            } catch (Exception broken) {
                 continue;
             }
             if (l == null) continue;
@@ -120,7 +119,13 @@ public final class LogUploader {
         if (content == null || content.trim().isEmpty()) {
             return Result.failure("empty", "Log is empty or missing");
         }
-        content = withHeader(content);
+        String settingsJson = null;
+        try {
+            settingsJson = readSupportSettingsSnapshot();
+        } catch (Exception unavailable) {
+            // Keep the log upload available if the config snapshot cannot be read.
+        }
+        content = withSupportSettings(withHeader(content), settingsJson);
 
         try {
             return doUpload(content, daemonLabel, appVersion);
@@ -151,7 +156,7 @@ public final class LogUploader {
             try {
                 previous = source.getName().endsWith(".gz")
                         ? readGzipTail(source, room) : readTail(source.getPath(), room);
-            } catch (Throwable unreadable) {
+            } catch (Exception unreadable) {
                 continue;
             }
             if (previous == null || previous.isEmpty()) continue;
@@ -337,7 +342,8 @@ public final class LogUploader {
                     + "|failed to (?:to )?refresh session ))[A-Za-z0-9._-]+(?=\")");
     private static final String COORDINATE = "[+-]?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?";
     private static final Pattern GPS_PAIR_REDACTOR = Pattern.compile(
-            "(?i)(\\bGPS:\\s*)" + COORDINATE + "\\s*,\\s*" + COORDINATE);
+            "(?i)((?:\\bGPS|\\bloaded\\s+GPS\\s+from\\s+[^:\\r\\n]+|\\bGpsMonitor:[^:\\r\\n]*?\\bcached)\\s*:\\s*)"
+                    + COORDINATE + "\\s*,\\s*" + COORDINATE);
     private static final Pattern GPS_FIELD_REDACTOR = Pattern.compile(
             "(?i)(\\b(?:lat(?:itude)?|lon(?:gitude)?|lng)\"?\\s*[:=]\\s*\"?)" + COORDINATE);
 
@@ -426,15 +432,34 @@ public final class LogUploader {
     }
 
     /**
-     * Same tail budget, previous-generation stitch and redaction as
-     * {@link #upload(String, String, String)}, without uploading.
-     *
-     * @return redacted log text, or null when empty/missing
+     * Redacted log-only export for local downloads. Settings are deliberately
+     * excluded because these files are commonly attached to public issue reports.
      */
     public static String readRedactedForSupport(String logFilePath) throws Exception {
         String content = readTailWithPrevious(logFilePath, MAX_TAIL_BYTES);
         if (content == null || content.trim().isEmpty()) return null;
         return withHeader(content);
+    }
+
+    /** The allowlisted, non-restorable settings snapshot used only by the support uploader. */
+    private static String readSupportSettingsSnapshot() throws Exception {
+        String model = android.os.Build.MODEL;
+        return com.overdrive.app.config.ConfigBackupService.buildSupportSettingsSnapshot(
+                BuildConfig.VERSION_NAME,
+                model == null || model.isEmpty() ? "unknown" : model,
+                System.currentTimeMillis()).toString(2);
+    }
+
+    /**
+     * Frame an already-redacted log with the already-allowlisted settings JSON.
+     * Do not run the log redactor over the JSON: it can turn valid booleans into
+     * strings and corrupt the snapshot. The snapshot is safe by construction.
+     */
+    static String withSupportSettings(String content, String settingsJson) {
+        if (content == null) return null;
+        if (settingsJson == null || settingsJson.trim().isEmpty()) return content;
+        return "----- redacted support settings (not a restorable backup) -----\n"
+                + settingsJson + "\n\n----- redacted support log -----\n" + content;
     }
 
     private static Result doUpload(String content, String daemonLabel, String appVersion)

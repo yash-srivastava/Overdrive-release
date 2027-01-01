@@ -337,14 +337,20 @@ public class SocHistoryDatabaseChargingAccountingContractTest {
                             + "energy_source VARCHAR,"
                             + "energy_soc_kwh DOUBLE,"
                             + "energy_incomplete INTEGER,"
-                            + "counter_energy_kwh DOUBLE)");
+                            + "counter_energy_kwh DOUBLE,"
+                            + "stop_source VARCHAR,"
+                            + "last_bms_state_code INTEGER,"
+                            + "last_bms_state_name VARCHAR,"
+                            + "last_pack_voltage_v DOUBLE,"
+                            + "last_pack_current_a DOUBLE,"
+                            + "last_pack_power_kw DOUBLE)");
             statement.execute(
                     "INSERT INTO charging_sessions VALUES ("
                             + "1, " + start + ", " + end + ","
                             + "NULL, NULL, 3.6, NULL, NULL, NULL, 4, NULL,"
                             + "NULL, '$', NULL, NULL, NULL, NULL, NULL,"
                             + "NULL, NULL, NULL, NULL, NULL, NULL,"
-                            + "'none', NULL, 0, NULL)");
+                            + "'none', NULL, 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL)");
             setField(database, "connection", connection);
             setField(database, "isInitialized", true);
 
@@ -369,6 +375,12 @@ public class SocHistoryDatabaseChargingAccountingContractTest {
             assertTrue(session.isNull("startOdometerKm"));
             assertTrue(session.isNull("energySocKwh"));
             assertTrue(session.isNull("energyCounterKwh"));
+            assertTrue(session.isNull("stopSource"));
+            assertTrue(session.isNull("lastBmsStateCode"));
+            assertTrue(session.isNull("lastBmsStateName"));
+            assertTrue(session.isNull("lastPackVoltageV"));
+            assertTrue(session.isNull("lastPackCurrentA"));
+            assertTrue(session.isNull("lastPackPowerKw"));
             assertTrue(session.isNull("isDc"));
             assertTrue(session.getBoolean("energyEstimated"));
         } finally {

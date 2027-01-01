@@ -114,7 +114,7 @@ public class AvcColdOpenWarmupContractTest {
                 "suppressing launcher Activity",
                 "beforeLaunch.state != AvcProbeState.RUNNING",
                 "launchAvc()",
-                "Thread.sleep(HAL_WARMUP_DELAY_MS)",
+                "Thread.sleep(settleMs)",
                 "suppressing recovery relaunch",
                 "AvcProbeResult postWarmup = probeAvcProcess()",
                 "force-restart escalation",

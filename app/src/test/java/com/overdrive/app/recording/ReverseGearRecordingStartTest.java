@@ -5,43 +5,85 @@ import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
-/** #1802: drive recording never starts in R, and a start that is no longer wanted stops early. */
+/**
+ * #1802, #2898: drive recording starts in R only on a camera that is already open, and a start
+ * that is no longer wanted stops early.
+ */
 public class ReverseGearRecordingStartTest {
 
     private static final String RMM =
             "app/src/main/java/com/overdrive/app/recording/RecordingModeManager.java";
 
     @Test
-    public void rStartsNothingButKeepsARunningRecording() {
-        assertTrue(RecordingModeManager.startsDriveRecording(RecordingModeManager.GEAR_D));
-        assertTrue(RecordingModeManager.startsDriveRecording(RecordingModeManager.GEAR_N));
-        assertTrue(RecordingModeManager.startsDriveRecording(RecordingModeManager.GEAR_S));
-        assertTrue(RecordingModeManager.startsDriveRecording(RecordingModeManager.GEAR_M));
-        assertFalse(RecordingModeManager.startsDriveRecording(RecordingModeManager.GEAR_R));
-        assertFalse(RecordingModeManager.startsDriveRecording(RecordingModeManager.GEAR_P));
+    public void rStartsOnlyOnACameraThatIsAlreadyOpen() {
+        int[] drivingGearsButR = {RecordingModeManager.GEAR_D, RecordingModeManager.GEAR_N,
+                RecordingModeManager.GEAR_S, RecordingModeManager.GEAR_M};
+        for (boolean open : new boolean[] {false, true}) {
+            for (int gear : drivingGearsButR) {
+                assertTrue(RecordingModeManager.startsDriveRecording(gear, open));
+            }
+            assertFalse(RecordingModeManager.startsDriveRecording(RecordingModeManager.GEAR_P, open));
+        }
+        assertTrue(RecordingModeManager.startsDriveRecording(RecordingModeManager.GEAR_R, true));
+        // A closed camera in R waits for the next driving gear.
+        assertFalse(RecordingModeManager.startsDriveRecording(RecordingModeManager.GEAR_R, false));
         // A recording already running continues through R.
         assertTrue(RecordingModeManager.isDrivingGear(RecordingModeManager.GEAR_R));
     }
 
     @Test
     public void everyStartPathUsesTheStartGear() throws Exception {
-        String rmm = read(RMM);
+        String rmm = flat(read(RMM));
+        String open = "pipeline.isRunning()";
         // Gear change, setMode, user re-select, periodic retry, boot and the warmup worker.
-        assertTrue(rmm.contains("if (startsDriveRecording(gear) && accIsOn && !modeActive) {"));
-        assertTrue(rmm.contains("shouldActivate = startsDriveRecording(currentGear);"));
-        assertTrue(rmm.contains("shouldActivateReselect = startsDriveRecording(currentGear);"));
         assertTrue(rmm.contains(
-                "(currentMode == Mode.DRIVE_MODE && startsDriveRecording(currentGear))"));
+                "if (startsDriveRecording(gear, " + open + ") && accIsOn && !modeActive) {"));
+        assertTrue(rmm.contains("shouldActivate = startsDriveRecording(currentGear, " + open + ");"));
         assertTrue(rmm.contains(
-                "targetMode == Mode.DRIVE_MODE && startsDriveRecording(gearNow)"));
-        assertTrue(rmm.contains("&& !startsDriveRecording(currentGear))) {"));
-        assertTrue(rmm.contains("|| startsDriveRecording(currentGear));"));
-        assertTrue(rmm.contains("if (mode == Mode.DRIVE_MODE && !startsDriveRecording(gearNow)) {"));
-        // A switch to drive recording in R doesn't keep the camera up for a start that won't come.
-        assertTrue(rmm.contains("case DRIVE_MODE:      return startsDriveRecording(currentGear);"));
+                "shouldActivateReselect = startsDriveRecording(currentGear, " + open + ");"));
+        assertTrue(rmm.contains(
+                "(currentMode == Mode.DRIVE_MODE && startsDriveRecording(currentGear, " + open + "))"));
+        assertTrue(rmm.contains(
+                "targetMode == Mode.DRIVE_MODE && startsDriveRecording(gearNow, " + open + ")"));
+        assertTrue(rmm.contains("&& !startsDriveRecording(currentGear, " + open + "))) {"));
+        assertTrue(rmm.contains("|| startsDriveRecording(currentGear, false));"));
+        assertTrue(rmm.contains("boolean pipelineRunning = " + open + "; if (mode == Mode.DRIVE_MODE"
+                + " && !startsDriveRecording(gearNow, pipelineRunning)) {"));
+        // A switch to drive recording keeps the camera up only for a start that will come.
+        assertTrue(rmm.contains(
+                "case DRIVE_MODE: return startsDriveRecording(currentGear, " + open + ");"));
         // Stopping still uses isDrivingGear, so D -> R keeps a running recording.
         assertTrue(rmm.contains("boolean nowDriving = isDrivingGear(gear);"));
         assertTrue(rmm.contains("} else if (!nowDriving && (wasDriving || modeActive)) {"));
+    }
+
+    @Test
+    public void coldOpenInRNeverReachesTheReverseWaitOrTheWarmup() throws Exception {
+        String worker = between(read(RMM), "private void activateModeWithWarmup(final Mode mode,"
+                + " final String reason, final boolean force) {", "// 8s gives");
+        int cold = worker.indexOf("if (!pipeline.isRunning()) {");
+        int closedCamera = worker.indexOf("|| startsDriveRecording(currentGear, false));", cold);
+        int skip = worker.indexOf("if (!stillRequired.getAsBoolean()) {", closedCamera);
+        int stop = worker.indexOf("return;", skip);
+        int reverseWait = worker.indexOf("ReverseViewCameraGate.awaitLeaveReverse(");
+        int warmup = worker.indexOf("avcWarmup.warmupAndWait(stillRequired");
+        assertTrue(cold > 0 && closedCamera > cold && skip > closedCamera);
+        assertTrue(stop > skip && reverseWait > stop && warmup > reverseWait);
+    }
+
+    @Test
+    public void aDriveStartInRKeepsTheOpenCameraWithoutAnFpsRestart() throws Exception {
+        String rmm = read(RMM);
+        String drive = between(between(rmm, "private void activateModeBody(",
+                "private void deactivateMode("), "case DRIVE_MODE:", "case PROXIMITY_GUARD:");
+        int record = drive.indexOf("pipeline.startRecording();");
+        int mirror = drive.indexOf("OemDashcamMirror.onPanoRecordingStarted();", record);
+        assertTrue(record > 0 && mirror > record);
+        assertTrue(rmm.contains("boolean keepCameraInReverse = mode == Mode.DRIVE_MODE"
+                + " && currentGear == GEAR_R;"));
+        assertTrue(rmm.contains("&& !keepCameraInReverse) {"));
+        assertTrue(rmm.contains(
+                "Camera FPS config stale — keeping pipeline open in R until next start"));
     }
 
     @Test
@@ -52,7 +94,7 @@ public class ReverseGearRecordingStartTest {
         assertTrue(wanted.contains("CameraDaemon.isCameraStartEpochCurrent(cameraStartEpoch)"));
         assertTrue(wanted.contains("&& accIsOn"));
         assertTrue(wanted.contains("&& currentMode == mode"));
-        assertTrue(wanted.contains("startsDriveRecording(currentGear)"));
+        assertTrue(wanted.contains("startsDriveRecording(currentGear, pipelineRunning)"));
 
         String body = between(rmm, "private void activateModeBody(", "private void deactivateMode(");
         assertStartChecked(between(body, "case CONTINUOUS:", "case DRIVE_MODE:"),
@@ -98,9 +140,12 @@ public class ReverseGearRecordingStartTest {
     }
 
     private static void assertStartChecked(String branch, String firstOwnerStep) {
-        int before = branch.indexOf("activationStillWanted(mode, cameraStartEpoch)");
+        // Before the open the camera is closed; after it, only a camera open before this start
+        // lets R through.
+        int before = branch.indexOf("activationStillWanted(mode, cameraStartEpoch, false)");
         int start = branch.indexOf("pipeline.start(false, cameraStartEpoch);");
-        int after = branch.indexOf("activationStillWanted(mode, cameraStartEpoch)", start);
+        int after = branch.indexOf(
+                "activationStillWanted(mode, cameraStartEpoch, !startedPipeline)", start);
         int owner = branch.indexOf(firstOwnerStep);
         int keepAlive = branch.indexOf("CameraDaemon.startAvcKeepAliveIfNeeded();");
         assertTrue(branch, before > 0 && start > before);
@@ -113,6 +158,10 @@ public class ReverseGearRecordingStartTest {
         int b = source.indexOf(end, a + start.length());
         assertTrue("missing " + end, b > a);
         return source.substring(a, b);
+    }
+
+    private static String flat(String source) {
+        return source.replaceAll("\\s+", " ");
     }
 
     private static String read(String path) throws Exception {

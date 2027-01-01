@@ -239,8 +239,9 @@ class DashboardFragment : Fragment() {
         viewGeneration += 1
 
         bindViews(view)
+        if (only != null) showOnly(savedInstanceState != null)
         appToast = AppToast(view)
-        bindSkeletons(view)
+        if (only == null) bindSkeletons(view)
         wireClicks()
         observeViewModels()
 
@@ -249,7 +250,7 @@ class DashboardFragment : Fragment() {
         // placeholders for data this fragment instance already has.
         dashboardState = DashboardStateReducer.remoteExpanded(
             dashboardState,
-            savedInstanceState?.getBoolean(STATE_REMOTE_EXPANDED, false) == true,
+            only == ONLY_REMOTE || savedInstanceState?.getBoolean(STATE_REMOTE_EXPANDED, false) == true,
         )
         // One-shot: removed from the arguments so recreation does not scroll again.
         val expandRemoteRequested = arguments?.getBoolean(ARG_EXPAND_REMOTE, false) == true
@@ -272,7 +273,7 @@ class DashboardFragment : Fragment() {
         tvDeviceId.text = DeviceIdGenerator.generateDeviceId(requireContext())
         loadAuthState()
 
-        if (insightsProvider == null) {
+        if (only == null && insightsProvider == null) {
             val provider = DashboardInsightProvider(requireContext().applicationContext)
             insightsProvider = provider
             firstVisitCount = provider.recordDashboardVisit()
@@ -283,6 +284,11 @@ class DashboardFragment : Fragment() {
         super.onResume()
         dashboardResumed = true
         recordingStatsRetryCount = 0
+        if (only != null) {
+            if (vehicleClosed) closeVehicle()
+            loadAuthState()
+            return
+        }
         // Queue the live cockpit state before filesystem scans and insight
         // generation on the shared worker so SOC/charging paint first.
         refreshVehicleStatus(showLoading = true)
@@ -315,6 +321,12 @@ class DashboardFragment : Fragment() {
         mainHandler.removeCallbacks(vehicleTileRefreshRunnable)
         appToast?.cancel()
         appToast = null
+        if (only != null) {
+            // Its buttons need this screen. Nobody closed it, so nothing is reported as finished.
+            vehicleDialog?.setOnDismissListener(null)
+            vehicleDialog?.dismiss()
+        }
+        vehicleDialog = null
         skeleton?.cancel()
         skeleton = null
         if (::ivQrCode.isInitialized) ivQrCode.setImageDrawable(null)
@@ -350,6 +362,43 @@ class DashboardFragment : Fragment() {
         activityRows.firstOrNull()?.let {
             skeleton.bind(R.id.activityRow1Skeleton, it.icon, it.text)
         }
+    }
+
+    private val only: String? get() = arguments?.getString(ARG_ONLY)
+
+    /** Called once the vehicle dialog opened with [ONLY_VEHICLE] is closed. */
+    var onVehicleClosed: (() -> Unit)? = null
+
+    /** Home can borrow one part of this screen: everything else is hidden and not read. */
+    private fun showOnly(restored: Boolean) {
+        val root = requireView()
+        if (only == ONLY_VEHICLE) {
+            dashScroll?.visibility = View.GONE
+            root.background = null
+            root.post {
+                // The dialog does not survive a rotation.
+                if (restored || !showVehicleCapacityDialog(::closeVehicle)) closeVehicle()
+            }
+            return
+        }
+        var keep: View = metricTunnel
+        while (keep.parent !== dashScroll) {
+            val parent = keep.parent as? ViewGroup ?: return
+            for (i in 0 until parent.childCount) parent.getChildAt(i).let { if (it !== keep) it.visibility = View.GONE }
+            keep = parent
+        }
+    }
+
+    private var vehicleClosed = false
+    private var vehicleDialog: android.app.Dialog? = null
+
+    /** With the app in the background the screen can't change: done at the next resume. */
+    private fun closeVehicle() {
+        vehicleClosed = true
+        if (!isAdded || parentFragmentManager.isStateSaved) return
+        parentFragmentManager.popBackStack()
+        onVehicleClosed?.invoke()
+        onVehicleClosed = null
     }
 
     private fun bindViews(view: View) {
@@ -1369,6 +1418,8 @@ class DashboardFragment : Fragment() {
 
     private fun updateTunnelTile() {
         val display = tunnelDisplay()
+        if (only == ONLY_REMOTE) (parentFragment as? com.overdrive.app.ui.home.HomeFragment)?.offerRemote(
+            display.kind == TunnelDisplayPolicy.Kind.HIDDEN || display.kind == TunnelDisplayPolicy.Kind.FAILED)
 
         when (display.kind) {
             com.overdrive.app.ui.model.TunnelDisplayPolicy.Kind.ONLINE -> {
@@ -2294,6 +2345,7 @@ class DashboardFragment : Fragment() {
                 dialog.dismiss()
             }
         }
+        vehicleDialog = dialog
         dialog.setOnDismissListener {
             // Save/reset wait for both daemon writes. Cancel, back, and
             // outside-tap complete the optional onboarding chapter immediately.
@@ -2421,6 +2473,8 @@ class DashboardFragment : Fragment() {
             "atto3", "atto-3" -> "BYD Atto 3"
             "atto3evo", "atto3-evo", "atto-3-evo" -> "BYD Atto 3 Evo"
             "atto2", "atto-2" -> "BYD Atto 2"
+            "atto2-dmi-7-8" -> "BYD ATTO 2 DM-i Active"
+            "atto2-dmi-18" -> "BYD ATTO 2 DM-i Boost"
             "atto1", "atto-1" -> "BYD Atto 1"
             "han" -> "BYD Han"
             "tang" -> "BYD Tang"
@@ -2444,6 +2498,11 @@ class DashboardFragment : Fragment() {
     companion object {
         /** Boolean argument: open with the remote access card expanded and scrolled into view. */
         const val ARG_EXPAND_REMOTE = "od_expand_remote"
+        /** String argument: show one part only. */
+        const val ARG_ONLY = "od_only"
+        const val ONLY_REMOTE = "remote"
+        const val ONLY_VEHICLE = "vehicle"
+
         private const val REMOTE_REALIGN_WINDOW_MS = 6_000L
         private val CORE_DAEMONS = setOf(
             DaemonType.CAMERA_DAEMON, DaemonType.SENTRY_DAEMON, DaemonType.ACC_SENTRY_DAEMON,

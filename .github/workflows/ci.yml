@@ -82,6 +82,14 @@ jobs:
         run: node app/src/test/js/storage_simple_harness.js
       - name: Simple Trips page
         run: node app/src/test/js/trips_simple_harness.js
+      - name: Simple Charging page
+        run: node app/src/test/js/charging_simple_harness.js
+      - name: Simple Parking page
+        run: node app/src/test/js/parking_simple_harness.js
+      - name: Simple BYD Cloud page
+        run: node app/src/test/js/byd_cloud_simple_harness.js
+      - name: Surveillance localized errors
+        run: node app/src/test/js/surveillance_localized_errors_harness.js
       - name: Parking drain dashboard lifecycle
         run: node app/src/test/js/parking_drain_dashboard_harness.js
       - name: Vehicle state hydration
@@ -108,6 +116,8 @@ jobs:
         run: node app/src/test/js/cluster_size_harness.js
       - name: Service Mode start hides only the apps shown selected
         run: node app/src/test/js/service_mode_preset_apps_harness.js
+      - name: Simple Service Mode page
+        run: node app/src/test/js/service_mode_simple_harness.js
       - name: Trips metrics rendering and request ordering
         run: node app/src/test/js/trips_metrics_harness.js
       - name: Performance chart rendering and hover geometry

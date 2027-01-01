@@ -295,7 +295,7 @@ public class Byd100fCameraRecoveryTest {
         int alive = avc.indexOf("public static boolean ensureAvcAlive() {");
         assertTrue(avc.indexOf("if (Byd100fCameraRecovery.isStoodDown()) return false;", alive)
             < avc.indexOf("synchronized (AVC_PROCESS_LANE)", alive));
-        int warm = avc.indexOf("java.util.function.BooleanSupplier stillRequired) {\n        if (isDiLink5Selected())");
+        int warm = avc.indexOf("java.util.function.BooleanSupplier stillRequired, boolean driveStart) {\n        if (isDiLink5Selected())");
         assertTrue(warm > 0 && avc.indexOf("if (Byd100fCameraRecovery.isStoodDown()) {", warm)
             < avc.indexOf("synchronized (WARMUP_LANE)", warm));
     }

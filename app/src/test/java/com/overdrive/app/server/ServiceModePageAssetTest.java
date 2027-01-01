@@ -19,8 +19,8 @@ public class ServiceModePageAssetTest {
     @Test
     public void scriptVersionIsBumped() throws Exception {
         String html = read(HTML);
-        assertTrue(html.contains("../shared/service-mode.js?v=11\""));
-        for (int old = 5; old <= 10; old++) assertFalse(html.contains("service-mode.js?v=" + old + "\""));
+        assertTrue(html.contains("../shared/service-mode.js?v=13\""));
+        for (int old = 5; old <= 12; old++) assertFalse(html.contains("service-mode.js?v=" + old + "\""));
     }
 
     @Test
@@ -212,8 +212,9 @@ public class ServiceModePageAssetTest {
         assertTrue("merged on the success path, against the loaded list", loaded > 0 && merged > loaded
                 && merged < apps.indexOf("} catch (error) {"));
         // The page is executed by node in CI: app/src/test/js/service_mode_preset_apps_harness.js.
-        assertTrue(read(".github/workflows/ci.yml").contains(
-                "run: node app/src/test/js/service_mode_preset_apps_harness.js"));
+        String ci = read(".github/workflows/ci.yml");
+        assertTrue(ci.contains("run: node app/src/test/js/service_mode_preset_apps_harness.js"));
+        assertTrue(ci.contains("run: node app/src/test/js/service_mode_simple_harness.js"));
     }
 
     @Test

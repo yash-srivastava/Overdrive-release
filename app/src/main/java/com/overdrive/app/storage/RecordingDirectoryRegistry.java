@@ -21,11 +21,13 @@ public final class RecordingDirectoryRegistry {
     }
 
     static List<File> surveillance(File active, File internal, File sd, File usb) {
-        return unique(active, internal, sd, usb, new File(LEGACY_SENTRY));
+        return unique(active, internal, sd, usb,
+                new File(LEGACY_SENTRY), new File(LEGACY_BASE));
     }
 
     static List<File> proximity(File active, File internal, File sd, File usb) {
-        return unique(active, internal, sd, usb, new File(LEGACY_PROXIMITY));
+        return unique(active, internal, sd, usb,
+                new File(LEGACY_PROXIMITY), new File(LEGACY_BASE));
     }
 
     private static List<File> unique(File... candidates) {

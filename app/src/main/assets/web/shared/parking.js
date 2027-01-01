@@ -22,6 +22,10 @@
         readingId: null
     };
 
+    // New interface (parking-simple.js, #1944): 'simple' or 'advanced', null in classic.
+    function newInterface() { return window.ParkingSimple ? ParkingSimple.mode() : null; }
+    function drawNew() { if (window.ParkingSimple) ParkingSimple.draw(); }
+
     // ---------------------------------------------------------------- i18n / utils
 
     function t(key, vars) {
@@ -221,6 +225,7 @@
         // The hero still's blob is gone too: reload it on the next render.
         var th = $('pkHeroThumb');
         if (th) th.removeAttribute('data-src');
+        if (window.ParkingSimple) ParkingSimple.forget();
     }
     function loadImg(container, url) {
         if (!container || !url) return;
@@ -272,7 +277,8 @@
     function renderHero(cur) {
         var hero = $('pkHero');
         if (!hero) return;
-        if (!cur) { hero.style.display = 'none'; return; }
+        drawNew();
+        if (!cur || newInterface()) { hero.style.display = 'none'; return; }
         hero.style.display = '';
         var place = placeOf(cur) || t('parking.unknown_place'), level = levelOf(cur);
         $('pkHeroPlace').innerHTML = esc(place) + (level ? ' <span class="pk-level">· ' + esc(level) + '</span>' : '');
@@ -312,7 +318,9 @@
         card.onkeydown = function (e) { if (e.key === 'Enter') { e.preventDefault(); card.onclick(); } };
         var now = Date.now();
         var place = placeOf(s) || t('parking.unknown_place'), level = levelOf(s);
-        var dur = fmtDur((s.endedMs || now) - s.startedMs);
+        // The card above says "end time unknown" for these: no duration from a guessed end next to it.
+        var guessed = newInterface() && ['recovered', 'superseded', 'disabled'].indexOf(s.endTrigger) >= 0;
+        var dur = guessed ? '' : fmtDur((s.endedMs || now) - s.startedMs);
         var events = s.eventCount || 0, neighbours = s.neighbourCount || 0, q = gpsQuality(s);
         var cells = metric('calendar', fmtTime(s.startedMs), t('parking.started'))
             + metric('video', String(events), t('parking.events'), events >= 5 ? 'bad' : (events >= 2 ? 'warn' : (events === 0 ? 'muted' : '')))
@@ -339,6 +347,7 @@
 
     function renderList(sessions, append) {
         var box = $('pkSessions');
+        if (newInterface() === 'simple') { box.innerHTML = ''; return; }   // it has rows of its own
         if (!append) box.innerHTML = '';
         var current = state.status && state.status.current ? state.status.current : null;
         var lastDay = append ? box.getAttribute('data-last-day') : null;
@@ -389,6 +398,8 @@
     function loadSessions(append) {
         if (state.loading) return Promise.resolve();
         state.loading = true;
+        state.listFailed = false;
+        drawNew();
         var req = ++state.listRequest;
         var box = $('pkSessions'), empty = $('pkEmptyState'), more = $('pkMoreBtn');
         if (!append) {
@@ -432,18 +443,21 @@
                 // Rows from the phone's saved copy reload like a failed list (no-store reads never get one today).
                 if (!append) state.listOk = !copied;
                 else if (copied) state.listOk = false;
+                drawNew();
             })
             .catch(function () {
                 if (req !== state.listRequest) return;
                 state.loading = false;
+                drawNew();
                 if (append) {
                     // Keep the loaded pages and offset; Load more can retry the same page.
                     toast(t('errors.load_failed'), 'error');
                     return;
                 }
                 state.listOk = false;
+                state.listFailed = true;
                 box.innerHTML = '';
-                showEmpty('none');
+                if (!newInterface()) showEmpty('none');   // the new interface says it could not load
             });
     }
 
@@ -451,6 +465,7 @@
     function statusApplies(req, ok) {
         if (ok ? req < (state.statusOk || 0) : req < (state.statusLast || 0)) return false;
         if (ok) state.statusOk = req;
+        state.statusFailed = !ok;
         if (req > (state.statusLast || 0)) state.statusLast = req;
         return true;
     }
@@ -464,6 +479,7 @@
         detail.innerHTML = '';
         state.detail = null;
         revokeAll();
+        drawNew();
         var statusReq = state.statusRequest = (state.statusRequest || 0) + 1;
         fetch('/api/parking/status', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (st) {
             if (!st || st.success === false) throw new Error('parking status unavailable');
@@ -506,8 +522,13 @@
         fetch('/api/parking/sessions/' + encodeURIComponent(id), { cache: 'no-store' })
             .then(function (r) { if (!r.ok) throw new Error('http ' + r.status); return r.json(); })
             .then(function (d) { if (req === state.detailRequest) { state.detail = d; renderDetail(d); } })
-            .catch(function () {
+            .catch(function (e) {
                 if (req !== state.detailRequest) return;
+                if (newInterface()) {
+                    view.innerHTML = detailHeader(null) + ParkingSimple.detailFailed(e && e.message === 'http 404');
+                    $('pkDetailRetry').addEventListener('click', route);
+                    return;
+                }
                 view.innerHTML = detailHeader(null) + '<div class="empty-state"><div class="empty-title">' + esc(t('parking.no_sessions_title')) + '</div></div>';
                 hydrateImages(view);
             });
@@ -561,12 +582,14 @@
     }
 
     function detailHeader(s) {
-        var actions = '';
+        var actions = '', simple = newInterface() === 'simple';
         if (s) {
             actions += '<span class="detail-pager">' +
                 '<button type="button" class="detail-back-btn detail-pager-btn" id="pkPrevSession" disabled>' + ICON.prev + esc(t('common.nav_previous')) + '</button>' +
                 '<button type="button" class="detail-back-btn detail-pager-btn detail-pager-next" id="pkNextSession" disabled>' + esc(t('common.nav_next')) + ICON.next + '</button>' +
             '</span>';
+        }
+        if (s && !simple) {
             var maps = mapsUrl(s);
             if (maps) actions += '<a class="detail-back-btn" target="_blank" rel="noopener" href="' + esc(maps) + '">' + ICON.map + esc(t('parking.map')) + '</a>';
             actions += '<a class="detail-back-btn" href="events.html?filter=sentry&parkingSessionId=' + encodeURIComponent(s.sessionId) + '">' + ICON.video + esc(t('parking.open_events')) + '</a>';
@@ -575,7 +598,7 @@
                 '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>' + esc(t('tlview.watchSession')) + '</a>';
         }
         return '<div class="detail-header">' +
-            '<a class="detail-back-btn" href="#/">' + ICON.back + esc(t('parking.back')) + '</a>' +
+            '<a class="detail-back-btn" href="#/">' + ICON.back + esc(t(simple ? 'common.back' : 'parking.back')) + '</a>' +
             '<div class="detail-actions">' + actions + '</div>' +
         '</div>';
     }
@@ -588,7 +611,7 @@
         var s = d.session, view = $('pkDetailView');
         var now = Date.now();
         var place = placeOf(s) || t('parking.unknown_place'), level = levelOf(s);
-        var html = detailHeader(s) +
+        var html = detailHeader(s) + (newInterface() === 'simple' ? ParkingSimple.detail(d) :
             '<div class="detail-summary">' +
                 '<div class="detail-title">' + esc(place) + (level ? ' <span class="pk-level">· ' + esc(level) + '</span>' : '') + '</div>' +
                 '<div class="detail-subtitle">' + esc(fmtDate(s.startedMs)) + ' · ' + esc(fmtTime(s.startedMs)) +
@@ -606,8 +629,8 @@
             stillsCard(s, d.assets || {}) +
             signageCard(s) +
             neighboursCard(s, d.neighbours || []) +
-            eventsCard(d.events || []) +
-            (!s.open ? '<button class="detail-delete-btn" id="pkDeleteBtn">' + ICON.trash + esc(t('parking.delete')) + '</button>' : '');
+            eventsCard(d.events || [])) +
+            (!s.open ? '<button class="detail-delete-btn" id="pkDeleteBtn">' + ICON.trash + esc(t(newInterface() === 'simple' ? 'parking.simple.delete' : 'parking.delete')) + '</button>' : '');
         view.innerHTML = html;
         hydrateImages(view);
         $('pkPrevSession').addEventListener('click', function () { navigateSession(-1); });
@@ -616,6 +639,15 @@
         var del = $('pkDeleteBtn');
         if (del) del.addEventListener('click', function () { deleteSession(s.sessionId); });
         bindReadAgain(s);
+        if (window.ParkingSimple) ParkingSimple.bindDetail(d);
+    }
+
+    /** The open parking again, after a change of interface, language or clock. */
+    function redrawDetail() {
+        var d = state.detail;
+        if (state.detailId == null || !d || String(d.session.sessionId) !== String(state.detailId)) return;
+        revokeAll();
+        renderDetail(d);
     }
 
     function bindReadAgain(s) {
@@ -654,6 +686,8 @@
         var found = st === 'done' && s.signage && s.signage.found;
         var reading = st === 'pending' && String(state.readingId) === String(s.sessionId);
         var body;
+        var canRead = state.status && state.status.running && state.status.signageModels;
+        if (newInterface() === 'simple') return ParkingSimple.signs(s, reading ? 'reading' : found ? 'found' : st === 'done' ? 'none' : st, canRead && !reading);
         if (reading) {
             return cardShell(t('parking.signage'), 'level',
                 '<div class="pk-muted">' + esc(t('parking.signage_reading')) + '</div>', tag(t('parking.signage_state_reading'), ''), 'pkSignageCard');
@@ -666,7 +700,6 @@
         } else {
             body = '<div class="pk-muted">' + esc(t('parking.signage_' + (st === 'done' ? 'none' : st))) + '</div>';
         }
-        var canRead = state.status && state.status.running && state.status.signageModels;
         if (canRead) body += '<button class="load-more-btn" id="pkReadAgainBtn" style="margin-top:12px;">' + esc(t('parking.read_again')) + '</button>';
         var right = tag(found ? signageLabel(s.signage) : t('parking.signage_state_' + st), found ? 'good' : '');
         return cardShell(t('parking.signage'), 'level', body, right, 'pkSignageCard');
@@ -696,7 +729,8 @@
             toast(t('parking.clip_unavailable'), 'error');
             return;
         }
-        var recordings = state.detail && state.detail.events ? state.detail.events : [];
+        var shown = state.detail || state.last;
+        var recordings = shown && shown.events ? shown.events : [];
         var recording = null;
         for (var i = 0; i < recordings.length; i++) {
             if (recordings[i] && recordings[i].filename === filename) {
@@ -738,19 +772,17 @@
             (frames ? '<div class="pk-frames">' + frames + '</div>' : '') +
         '</div>';
     }
+    function neighbourLanes(s, list) {
+        return '<div class="pk-lanes">' + ['front', 'right', 'rear', 'left'].map(function (side, idx) {
+            var rows = list.filter(function (n) { return n.side === idx; });
+            if (!rows.length) return '';
+            rows.sort(function (a, b) { return (a.firstSeenMs || 0) - (b.firstSeenMs || 0); });
+            return '<div class="pk-lane"><div class="pk-lane-title"><span>' + esc(t('parking.side_' + side)) + '</span><span class="n">' + rows.length + '</span></div>' +
+                rows.map(function (n) { return neighbourRow(n, s.sessionId); }).join('') + '</div>';
+        }).join('') + '</div>';
+    }
     function neighboursCard(s, list) {
-        var body;
-        if (!list.length) {
-            body = '<div class="pk-muted">' + esc(t('parking.no_neighbours')) + '</div>';
-        } else {
-            body = '<div class="pk-lanes">' + ['front', 'right', 'rear', 'left'].map(function (side, idx) {
-                var rows = list.filter(function (n) { return n.side === idx; });
-                if (!rows.length) return '';
-                rows.sort(function (a, b) { return (a.firstSeenMs || 0) - (b.firstSeenMs || 0); });
-                return '<div class="pk-lane"><div class="pk-lane-title"><span>' + esc(t('parking.side_' + side)) + '</span><span class="n">' + rows.length + '</span></div>' +
-                    rows.map(function (n) { return neighbourRow(n, s.sessionId); }).join('') + '</div>';
-            }).join('') + '</div>';
-        }
+        var body = list.length ? neighbourLanes(s, list) : '<div class="pk-muted">' + esc(t('parking.no_neighbours')) + '</div>';
         return cardShell(t('parking.neighbours'), 'car', body, list.length ? tag(String(list.length), 'good') : '');
     }
 
@@ -787,11 +819,17 @@
     // ---------------------------------------------------------------- actions
 
     function deleteSession(id) {
-        if (!confirm(t('parking.delete_confirm'))) return;
+        if (newInterface() === 'simple') {
+            ParkingSimple.askDelete().then(function (yes) { if (yes) sendDelete(id); });
+        } else if (confirm(t('parking.delete_confirm'))) {
+            sendDelete(id);
+        }
+    }
+    function sendDelete(id) {
         fetch('/api/parking/sessions/' + encodeURIComponent(id), { method: 'DELETE' })
             .then(function (r) { return r.json(); })
             .then(function (d) {
-                if (d && d.success) { toast(t('parking.deleted'), 'success'); location.hash = '#/'; }
+                if (d && d.success) { toast(t(newInterface() === 'simple' ? 'parking.simple.deleted' : 'parking.deleted'), 'success'); location.hash = '#/'; }
                 else toast(t('parking.delete_failed'), 'error');
             }).catch(function () { toast(t('parking.delete_failed'), 'error'); });
     }
@@ -849,6 +887,8 @@
         if (modal && modal.classList.contains('active') && window.BYD && BYD.events) {
             BYD.events.closeVideo();
         }
+        // A question about the page being left is a No.
+        if (BYD.utils._modalStack && BYD.utils._modalStack.length) BYD.utils._dismissTopModal(false);
         var m = /^#\/session\/([A-Za-z0-9_\-]+)/.exec(location.hash || '');
         if (m) showDetail(m[1]); else showList();
     }
@@ -885,29 +925,49 @@
         if (window.ParkingSettings) ParkingSettings.loadGeocoding();
     }
 
+    function bindClips(view) {
+        if (!view || view._parkingClipHandler) return;
+        view.addEventListener('click', function (e) {
+            var target = e.target;
+            while (target && target !== view && !(target.getAttribute && target.getAttribute('data-parking-clip'))) {
+                target = target.parentNode;
+            }
+            if (!target || target === view) return;
+            // The car app opens events.html?file= in its native player; let the link through.
+            if (typeof window.AndroidBridge !== 'undefined'
+                    || document.documentElement.getAttribute('data-android-embed') === '1') return;
+            e.preventDefault();
+            e.stopPropagation();
+            playClip(target.getAttribute('data-parking-clip'));
+        });
+        view._parkingClipHandler = true;
+    }
+
+    /** Page 1 again, dropping a read under way. */
+    function reloadSessions() {
+        if (state.loading) {
+            state.listRequest++;
+            state.loading = false;
+        }
+        return loadSessions(false);
+    }
+
     window.Parking = {
+        // What parking-simple.js draws from.
+        shared: {
+            state: state, t: t, esc: esc, fmtDur: fmtDur, fmtTime: fmtTime, fmtDay: fmtDay, levelOf: levelOf, hasEnergy: hasEnergy,
+            mapsUrl: mapsUrl, fmtEnergy: fmtEnergy, energyLabel: energyLabel, gpsText: gpsText, triggerLabel: triggerLabel, neighbourLanes: neighbourLanes,
+            signageCard: signageCard, bindReadAgain: bindReadAgain, redrawDetail: redrawDetail, hydrateImages: hydrateImages, renderHero: renderHero, reload: reloadSessions, retry: showList, moreSessions: moreSessions
+        },
         init: function () {
             if (window.BYD && BYD.events && typeof BYD.events.initPlayer === 'function') {
                 BYD.events.initPlayer();
             }
-            var detailView = $('pkDetailView');
-            if (detailView && !detailView._parkingClipHandler) {
-                detailView.addEventListener('click', function (e) {
-                    var target = e.target;
-                    while (target && target !== detailView && !(target.getAttribute && target.getAttribute('data-parking-clip'))) {
-                        target = target.parentNode;
-                    }
-                    if (!target || target === detailView) return;
-                    // The car app opens events.html?file= in its native player; let the link through.
-                    if (typeof window.AndroidBridge !== 'undefined'
-                            || document.documentElement.getAttribute('data-android-embed') === '1') return;
-                    e.preventDefault();
-                    e.stopPropagation();
-                    playClip(target.getAttribute('data-parking-clip'));
-                });
-                detailView._parkingClipHandler = true;
-            }
+            bindClips($('pkDetailView'));
+            bindClips($('pkStrip'));
+            if (window.ParkingSimple) ParkingSimple.init();
             window.addEventListener('hashchange', route);
+            document.addEventListener('keydown', function (e) { if (e.key === 'Escape') Parking.closeLightbox(); });
             // Head unit 12/24-hour switch changed: redraw the hero; cards (blob thumbnails) pick it up on next load.
             window.addEventListener('byd:clock-changed', function () {
                 if (state.status && !/^#\/session\//.test(location.hash || '')) renderHero(state.status.current || null);
@@ -923,10 +983,12 @@
                     state.status.config = cfg;
                     renderHeader();
                     // `running` flips asynchronously in the daemon; re-read shortly.
+                    if (window.ParkingSimple) ParkingSimple.settling(true);
                     setTimeout(function () {
                         fetch('/api/parking/status', { cache: 'no-store' }).then(function (r) { return r.json(); })
-                            .then(function (st) { state.status = st; renderHeader(); if ($('pkEmptyState').style.display !== 'none') showEmpty('none'); })
-                            .catch(function () { /* ignore */ });
+                            .then(function (st) { if (!st || st.success === false) return; state.status = st; renderHeader(); if ($('pkEmptyState').style.display !== 'none') showEmpty('none'); })
+                            .catch(function () { /* ignore */ })
+                            .then(function () { if (window.ParkingSimple) ParkingSimple.settling(false); });
                     }, 600);
                 };
                 ParkingSettings.loadGeocoding();
@@ -938,9 +1000,20 @@
             setInterval(function () {
                 if (document.hidden) return;
                 if (/^#\/session\//.test(location.hash || '')) return;
+                var before = window.ParkingSettings && ParkingSettings.config;
                 fetch('/api/parking/status', { cache: 'no-store' })
                     .then(function (r) { return r.json(); })
-                    .then(function (st) { state.status = st; renderHeader(); renderHero(st.current || null); })
+                    .then(function (st) {
+                        if (!st || st.success === false) return;   // an error reply is not "off"
+                        state.status = st;
+                        state.statusFailed = false;
+                        renderHeader();
+                        renderHero(st.current || null);
+                        // The settings still wait for a first read. In the new interface they sit under the card: they
+                        // also follow a change made elsewhere, unless one was saved here meanwhile or is being typed.
+                        if (window.ParkingSettings && (!ParkingSettings.config || (newInterface() && ParkingSettings.config === before
+                                && !/^parking(EndTrigger|RetentionDays|StorageCapMb)$/.test((document.activeElement || {}).id)))) ParkingSettings.paint(st.config, st);
+                    })
                     .catch(function () { /* server sleeps while parked (onOnly) — keep the last render */ });
             }, 45000);
             if (window.BYD && BYD.offline && typeof BYD.offline.onReconnect === 'function') {

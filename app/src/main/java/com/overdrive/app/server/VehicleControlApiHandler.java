@@ -1958,6 +1958,12 @@ public class VehicleControlApiHandler {
      * off, on Wi-Fi or not) and {@code cloudFallback} is on, that ONE cloud leg goes first and the local leg
      * follows it if the door stays locked. The door is read during the leg, so an unlock counts whatever
      * BYD's result poll says. A lock asked for since the unlock began ends it: no cloud leg after that.
+     *
+     * <p>DiLink 5 lock from a remote caller with the car confirmed off and a usable cloud transport
+     * ({@code DiLink5GateActuationPolicy.cloudFirstLockGate}) goes cloud-first: the cloud leg, then a
+     * local confirmation window. A confirmed lock reports the factory alarm reading ({@code alarmArmed})
+     * polled for up to 5 s; a local-first confirmed lock reads it once. The alarm reading never
+     * changes {@code success}, which stays the door verdict.
      */
     private static JSONObject routeDoorLockWithLocalConfirmation(VehicleCommand cmd, String action,
                                                                  boolean lock) throws Exception {
@@ -1989,11 +1995,71 @@ public class VehicleControlApiHandler {
                 long latencyMs = android.os.SystemClock.elapsedRealtime() - started;
                 logger.info(logPrefix + cloudFirst.result.outcome + " cloud first (" + situation + ") confirmation="
                         + verdict.confirmation() + " superseded=" + cloudFirst.superseded + " latencyMs=" + latencyMs);
-                return doorLockResponse(verdict, cloudFirst.result, action, latencyMs);
+                return doorLockResponse(verdict, cloudFirst.result, action, latencyMs, null, false);
             }
             boolean forgotten = memory.missed(situation, com.overdrive.app.byd.UnlockMethodMemory.Method.CLOUD);
             logger.info("Unlock: cloud first (" + situation + ") left the driver door locked; trying local"
                     + (forgotten ? "; it no longer goes first" : ""));
+        }
+
+        // DiLink 5 lock, remote caller, car confirmed off, cloud transport usable: cloud first,
+        // then a local confirmation window. Anything but a confirmed lock falls through to
+        // today's local leg, and the cloud leg never runs twice. Cheap inputs gate first, so
+        // the ACC refresh and the cloud-config read only run for a DiLink 5 lock with fallback on.
+        CommandResult cloudFirstResult = null;
+        com.overdrive.app.remoteaccess.DiLink5GateActuationPolicy.Confirmation cloudFirstSecond = null;
+        boolean cloudFirstAttempted = false;
+        if (lock && diLink5 && cloudFallbackOn) {
+            HttpServer.CallerFacts facts = HttpServer.callerFacts();
+            boolean remoteCaller = facts != null && !StepUpGate.fromCarScreen(facts);
+            String gateWhy = null;
+            boolean accConfirmedOff = false;
+            boolean transportAvailable = false;
+            if (!remoteCaller) {
+                gateWhy = "not_remote";
+            } else {
+                com.overdrive.app.monitor.AccMonitor.confirmDiLink5StateForSafety();
+                accConfirmedOff = DrivingSafetyGuard.isAccConfirmedOff();
+                if (!accConfirmedOff) {
+                    gateWhy = "acc_not_confirmed_off";
+                } else {
+                    transportAvailable = router.proximityCloudFallbackTransportSkipReason(cmd) == null;
+                    if (!transportAvailable) gateWhy = "transport_skip";
+                }
+            }
+            if (gateWhy != null) {
+                logger.info(logPrefix + "cloud first gate=off reason=" + gateWhy);
+            } else if (com.overdrive.app.remoteaccess.DiLink5GateActuationPolicy.cloudFirstLockGate(lock, diLink5,
+                    cloudFallbackOn, remoteCaller, accConfirmedOff, transportAvailable)) {
+                CommandResult cloud = cloudCommand.get();
+                cloudFirstAttempted = true;
+                cloudFirstResult = cloud;
+                if (cloud.outcome == VehicleCommandRouter.Outcome.SUCCESS) {
+                    com.overdrive.app.byd.DiLink5LockRail rail = dashboardActuationRail(collector, remoteAccess);
+                    cloudFirstSecond = confirmDoorLockLocally(collector, diLink5, rail, target,
+                            com.overdrive.app.remoteaccess.DiLink5GateActuationPolicy.cloudFallbackSecondWindowMs(
+                                    rail, started, android.os.SystemClock.elapsedRealtime()));
+                    if (cloudFirstSecond == com.overdrive.app.remoteaccess.DiLink5GateActuationPolicy.Confirmation.CONFIRMED) {
+                        com.overdrive.app.remoteaccess.DiLink5GateActuationPolicy.DoorLockVerdict verdict =
+                                com.overdrive.app.remoteaccess.DiLink5GateActuationPolicy.manualDoorLockVerdict(
+                                        null, null, cloudFallbackOn, "SUCCESS",
+                                        com.overdrive.app.remoteaccess.DiLink5GateActuationPolicy.Confirmation.CONFIRMED,
+                                        false, "unknown");
+                        Integer alarm = com.overdrive.app.remoteaccess.DiLink5GateActuationPolicy.pollAntiTheftStatus(
+                                () -> com.overdrive.app.byd.CarSvcTelemetry.parseAntiTheftStatus(
+                                        com.overdrive.app.byd.CarSvcTelemetry.INSTANCE.dumpsysText()),
+                                Thread::sleep, android.os.SystemClock::elapsedRealtime,
+                                com.overdrive.app.remoteaccess.DiLink5GateActuationPolicy.ANTI_THEFT_POLL_WINDOW_MS);
+                        long latencyMs = android.os.SystemClock.elapsedRealtime() - started;
+                        logger.info(logPrefix + cloud.outcome + " cloud first confirmation=local outcome="
+                                + verdict.outcome + " latencyMs=" + latencyMs + " alarmArmed="
+                                + (alarm == null ? "null"
+                                    : alarm == com.overdrive.app.remoteaccess.DiLink5GateActuationPolicy.ANTI_THEFT_ARMED ? "true"
+                                    : alarm == 0 ? "false" : "unknown"));
+                        return doorLockResponse(verdict, cloud, action, latencyMs, alarm, true);
+                    }
+                }
+            }
         }
 
         CommandResult sdk = router.executeSdkOnly(cmd);
@@ -2024,16 +2090,17 @@ public class VehicleControlApiHandler {
         // ONE cloud leg, unless it already went first: after a refused local leg always (today's
         // SDK_FIRST), after an accepted but unconfirmed one only with the switch on; never after a
         // local confirmation.
-        boolean cloudLegDue = cloudFirst == null && (!sdkAccepted || (cloudFallbackOn
+        boolean cloudLegDue = cloudFirst == null && !cloudFirstAttempted && (!sdkAccepted || (cloudFallbackOn
                 && first != com.overdrive.app.remoteaccess.DiLink5GateActuationPolicy.Confirmation.CONFIRMED));
         if (cloudLegDue && situation != null
                 && com.overdrive.app.byd.routing.UnlockCloudLeg.lockRequests() != locksBefore) {
             logger.info("Unlock: a lock was asked for meanwhile, no cloud command");
             cloudLegDue = false;
         }
-        CommandResult cloud = cloudFirst == null ? null : cloudFirst.result;
+        CommandResult cloud = cloudFirstAttempted ? cloudFirstResult
+                : cloudFirst == null ? null : cloudFirst.result;
         boolean cloudLanded = false;
-        com.overdrive.app.remoteaccess.DiLink5GateActuationPolicy.Confirmation second = null;
+        com.overdrive.app.remoteaccess.DiLink5GateActuationPolicy.Confirmation second = cloudFirstSecond;
         if (cloudLegDue && situation != null
                 && collector.readDoorLockState() == BydDataCollector.DOOR_STATE_LOCK) {
             com.overdrive.app.byd.routing.UnlockCloudLeg leg =
@@ -2059,13 +2126,31 @@ public class VehicleControlApiHandler {
                                 ? cloudOnlineStateLabel() : "unknown");
         long latencyMs = android.os.SystemClock.elapsedRealtime() - started;
         CommandResult lastLeg = cloud != null ? cloud : sdk;
-        JSONObject response = doorLockResponse(verdict, lastLeg, action, latencyMs);
+        // A confirmed DiLink 5 lock (local-first, or a cloud-first lock that fell through):
+        // report the factory alarm once. It never changes the door verdict.
+        Integer alarmArmed = null;
+        boolean alarmChecked = lock && diLink5 && verdict.success;
+        if (alarmChecked) {
+            // Cached dump first (no spawn); spawn only for remote callers, so car-screen
+            // taps and the launcher queue are not delayed by a dumpsys.
+            alarmArmed = com.overdrive.app.byd.CarSvcTelemetry.cachedAntiTheftStatus();
+            HttpServer.CallerFacts af = HttpServer.callerFacts();
+            if (alarmArmed == null && af != null && !StepUpGate.fromCarScreen(af)) {
+                alarmArmed = com.overdrive.app.byd.CarSvcTelemetry.parseAntiTheftStatus(
+                        com.overdrive.app.byd.CarSvcTelemetry.INSTANCE.dumpsysText());
+            }
+        }
+        JSONObject response = doorLockResponse(verdict, lastLeg, action, latencyMs, alarmArmed, alarmChecked);
         logger.info(logPrefix + lastLeg.outcome + " path=" + response.optString("path")
                 + " confirmation=" + verdict.confirmation() + " outcome=" + verdict.outcome
                 + " latencyMs=" + latencyMs + " sdk=" + sdk.outcome
                 + " firstReadback=" + (first == null ? "none" : first.name())
                 + " cloud=" + (cloud == null ? "not_run" : cloud.outcome.name())
                 + " secondReadback=" + (second == null ? "none" : second.name())
+                + " cloudFirst=" + cloudFirstAttempted
+                + " alarmArmed=" + (alarmArmed == null ? "null"
+                        : alarmArmed == com.overdrive.app.remoteaccess.DiLink5GateActuationPolicy.ANTI_THEFT_ARMED ? "true"
+                        : alarmArmed == 0 ? "false" : "unknown")
                 + (rail == null ? "" : " rail=" + rail.tag()));
         return response;
     }
@@ -2147,7 +2232,7 @@ public class VehicleControlApiHandler {
      */
     private static JSONObject doorLockResponse(
             com.overdrive.app.remoteaccess.DiLink5GateActuationPolicy.DoorLockVerdict verdict,
-            CommandResult lastLeg, String action, long latencyMs) {
+            CommandResult lastLeg, String action, long latencyMs, Integer alarmArmed, boolean alarmChecked) {
         JSONObject resp;
         if (verdict.passThrough()) {
             resp = routedResponse(lastLeg, action);
@@ -2155,6 +2240,10 @@ public class VehicleControlApiHandler {
             resp = new JSONObject();
             String message = Messages.get("vehicle_control." + verdict.baseKey) + (verdict.suffixKey == null
                     ? "" : " · " + Messages.get("vehicle_control." + verdict.suffixKey));
+            // Only report the alarm when there is a reading; a null reading adds no suffix.
+            if (alarmChecked && alarmArmed != null) {
+                message += " · " + Messages.get("vehicle_control." + com.overdrive.app.remoteaccess.DiLink5GateActuationPolicy.alarmSuffixKey(alarmArmed));
+            }
             try {
                 resp.put("success", verdict.success);
                 resp.put("commandSuccess", verdict.success);
@@ -2168,6 +2257,12 @@ public class VehicleControlApiHandler {
         try {
             resp.put("latencyMs", latencyMs);
             resp.put("confirmation", verdict.confirmation());
+            if (alarmChecked) {
+                // 2 = armed, 0 = unarmed, anything else (including null) = unknown.
+                resp.put("alarmArmed", alarmArmed == com.overdrive.app.remoteaccess.DiLink5GateActuationPolicy.ANTI_THEFT_ARMED
+                        ? Boolean.TRUE
+                        : alarmArmed != null && alarmArmed == 0 ? Boolean.FALSE : JSONObject.NULL);
+            }
         } catch (Exception ignored) {}
         return resp;
     }
