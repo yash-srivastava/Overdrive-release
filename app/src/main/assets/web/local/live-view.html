@@ -679,6 +679,14 @@
             animation: hotspotPulse 1.5s ease-out infinite;
         }
 
+        /* Let the in-car WebView settle between video frames after the initial cue. */
+        html.is-app-webview .connection-status.live .conn-dot,
+        html.is-app-webview .cam-hotspot.active:not(.is-pending) .hotspot-ring,
+        html.is-app-webview .cam-hotspot.active .hotspot-pulse {
+            animation-iteration-count: 1;
+            animation-fill-mode: forwards;
+        }
+
         .cam-hotspot.active .hotspot-label {
             color: var(--lv-hotspot-active-text);
             background: rgba(0,35,31,0.96);

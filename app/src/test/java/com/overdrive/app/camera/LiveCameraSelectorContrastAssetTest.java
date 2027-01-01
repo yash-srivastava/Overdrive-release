@@ -53,6 +53,21 @@ public class LiveCameraSelectorContrastAssetTest {
     }
 
     @Test
+    public void inCarLiveCuesSettleWithoutStoppingPendingFeedback() throws IOException {
+        String liveView = readRepositoryFile(
+            "app/src/main/assets/web/local/live-view.html");
+        String cues = between(liveView, "html.is-app-webview .connection-status.live .conn-dot,", "}");
+        assertTrue(cues.contains("html.is-app-webview .cam-hotspot.active:not(.is-pending) .hotspot-ring,"));
+        assertTrue(cues.contains("html.is-app-webview .cam-hotspot.active .hotspot-pulse {"));
+        assertTrue(cues.contains("animation-iteration-count: 1;"));
+        assertTrue(cues.contains("animation-fill-mode: forwards;"));
+        assertTrue(between(liveView, ".cam-hotspot.is-pending .hotspot-ring {", "}")
+            .contains("hotspotPendingSpin 1.2s linear infinite"));
+        assertTrue(between(liveView, ".connection-status.connecting .conn-dot {", "}")
+            .contains("pulse 0.6s infinite"));
+    }
+
+    @Test
     public void appShellKeepsReadableSizeAndOpposingSideAnchors() throws IOException {
         String fragment = readRepositoryFile(
             "app/src/main/java/com/overdrive/app/ui/fragment/WebViewFragment.kt");
