@@ -10529,6 +10529,10 @@ public class BydDataCollector {
         // ambiguous fields genuinely per-poll on every exit path.
         b.clusterChargePowerKw(Double.NaN);
         b.chargePowerKw(Double.NaN);
+        // The builder also carries the last percent. Clear it before a missing instrument
+        // can return early, but keep a valid reading from this poll's charging device.
+        boolean needInstrumentPercent = !chargingDeviceGavePercent;
+        if (needInstrumentPercent) b.chargingPercent(BydVehicleData.UNAVAILABLE);
         if (!ChargeSourceClassifier.isCounter(ChargeSourceClassifier.SRC_EXTERNAL)) {
             b.externalChargingPowerKw(Double.NaN);
         }
@@ -10893,16 +10897,9 @@ public class BydDataCollector {
                 logger.debug("collectInstrument cluster charge-power feature ID error: " + e.getMessage());
             }
 
-            // Charging percent via instrument feature ID (842006544) — read on every
-            // poll where the chargingDevice path didn't answer. The builder starts with
-            // the previous value, so "is it empty" would keep the first reading for good. Gating on a BMS-derived "may be charging" flag here
-            // creates the same circular dependency we removed from the power
-            // reads above; the safe-clear in collectCharging() wipes stale
-            // values when the vehicle is genuinely idle (BMS not charging AND
-            // gun disconnected). A Seal answers 255 once the charge ends with the
-            // cable still in, so an earlier percent must not outlive this read.
-            if (!chargingDeviceGavePercent) {
-                b.chargingPercent(BydVehicleData.UNAVAILABLE);
+            // Read the fallback regardless of BMS state. A Seal answers 255 after a full
+            // charge with the cable still in, so only a real percentage replaces unknown.
+            if (needInstrumentPercent) {
                 try {
                     Object val = BydDeviceHelper.callGet(instrumentDevice,
                             BydFeatureIds.INSTRUMENT_CHARGING_CHARGE_PERCENT_DD, Integer.class);

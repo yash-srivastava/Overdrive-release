@@ -73,4 +73,41 @@ public class ChargingPercentTest {
         set("chargingDevice", new Charging());
         assertEquals(50, poll(poll(null)).chargingPercent);
     }
+
+    @Test
+    public void aMissingInstrumentCannotKeepTheLastPercentWhenTheChargerStopsReporting() throws Exception {
+        set("instrumentDevice", null);
+        Charging charger = new Charging();
+        set("chargingDevice", charger);
+        charger.percent = 99;
+        BydVehicleData charging = poll(null);
+        assertEquals(99, charging.chargingPercent);
+        charger.percent = 255;
+        BydVehicleData ended = poll(charging);
+        assertEquals(BydVehicleData.UNAVAILABLE, ended.chargingPercent);
+        charger.percent = 0;
+        assertEquals(0, poll(ended).chargingPercent);
+    }
+
+    @Test
+    public void anInvalidChargerReadingStillFallsBackToTheInstrument() throws Exception {
+        Charging charger = new Charging();
+        set("chargingDevice", charger);
+        BydVehicleData first = poll(null);
+        assertEquals(50, first.chargingPercent);
+        charger.percent = 255;
+        assertEquals(64, poll(first).chargingPercent);
+    }
+
+    @Test
+    public void anInstrumentReadingExpiresWhenTheHandleDisappearsAndRecoversOnReturn() throws Exception {
+        BydVehicleData first = poll(null);
+        assertEquals(64, first.chargingPercent);
+        set("instrumentDevice", null);
+        BydVehicleData missing = poll(first);
+        assertEquals(BydVehicleData.UNAVAILABLE, missing.chargingPercent);
+        instrument.percent = 68;
+        set("instrumentDevice", instrument);
+        assertEquals(68, poll(missing).chargingPercent);
+    }
 }
