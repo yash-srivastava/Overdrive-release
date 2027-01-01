@@ -112,6 +112,7 @@ public class AccMonitor {
     }
 
     private static volatile long lastAccOnEdgeElapsedMs;
+    private static volatile long lastAccOffToOnEdgeElapsedMs;
     private static final long DILINK5_SAFETY_STATE_MAX_AGE_MS = 15_000L;
     /** A command needs at least this much of the freshness window left when it is sent. */
     private static final long DILINK5_COMMAND_MIN_FRESH_MS = 5_000L;
@@ -254,6 +255,11 @@ public class AccMonitor {
     /** elapsedRealtime of the latest OFF→ON edge, or the first ON report (0 = none this process). */
     public static long lastAccOnEdgeElapsedMs() {
         return lastAccOnEdgeElapsedMs;
+    }
+
+    /** elapsedRealtime of the latest OFF→ON edge (0 = none this process; the first ON report is not one). */
+    public static long lastAccOffToOnEdgeElapsedMs() {
+        return lastAccOffToOnEdgeElapsedMs;
     }
 
     /** Fail-safe guard used immediately before any full-screen deterrent render. */
@@ -424,6 +430,7 @@ public class AccMonitor {
             lastAccOffEdgeElapsedMs = android.os.SystemClock.elapsedRealtime();
         }
         if (isAccOn) lastAccOnEdgeElapsedMs = android.os.SystemClock.elapsedRealtime();
+        if (isAccOn && previousEdgeState == 0) lastAccOffToOnEdgeElapsedMs = lastAccOnEdgeElapsedMs;
         try {
             ParkedPosition.get().onAccEdge(isAccOn);
         } catch (Throwable ignored) {}

@@ -91,7 +91,7 @@ public class ReverseViewCameraGateTest {
         String gpu = read("app/src/main/java/com/overdrive/app/camera/PanoramicCameraGpu.java");
         // Cold open: the bounded R wait runs before the warmup on the activation worker.
         int wait = rmm.indexOf("ReverseViewCameraGate.awaitLeaveReverse(");
-        int warm = rmm.indexOf("avcWarmup.warmupAndWait(stillRequired)");
+        int warm = rmm.indexOf("avcWarmup.warmupAndWait(stillRequired, mode == Mode.DRIVE_MODE)");
         assertTrue(wait > 0 && warm > wait);
         // Stall restart: both legacy restart sites go through the hold.
         int a = gpu.indexOf("if (!holdStallRestartForReverseView()) {");

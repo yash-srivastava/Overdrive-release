@@ -1637,7 +1637,7 @@ public class RecordingModeManager {
                             + reason + ") — skipping mode activation");
                         return;
                     }
-                    if (!avcWarmup.warmupAndWait(stillRequired)) {
+                    if (!avcWarmup.warmupAndWait(stillRequired, mode == Mode.DRIVE_MODE)) {
                         logger.warn("AVC warmup interrupted (" + reason + ") — skipping mode activation");
                         return;
                     }
