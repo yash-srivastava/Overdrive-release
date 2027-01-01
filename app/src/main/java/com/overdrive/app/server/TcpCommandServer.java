@@ -359,7 +359,7 @@ public class TcpCommandServer {
                     break;
                 }
                 if (!accOn) {
-                    CameraDaemon.enableSurveillance();   // fires OEM recalc
+                    CameraDaemon.enableSurveillanceOnRequest();   // fires OEM recalc
                 } else {
                     // OEM resolver: survSuppressed depends on master toggle.
                     try { com.overdrive.app.server.OemDashcamApiHandler.scheduleLifecycleRecalc(); }
