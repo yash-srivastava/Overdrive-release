@@ -1,9 +1,16 @@
 package com.overdrive.app.camera;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
@@ -76,5 +83,51 @@ public class PanoCameraFallbackOrderTest {
         }
         assertEquals(PanoCameraFallbackOrder.NO_CANDIDATE,
                 PanoCameraFallbackOrder.next(4, tried));
+    }
+
+    @Test
+    public void aSingleViewIsNotTheStripTheProfileExpects() {
+        // Issue #2857: camera id 0 on a China-market Seal delivered 1920x1080
+        // and was saved as the validated panoramic slot.
+        assertTrue(PanoCameraFallbackOrder.notAStrip(5120, 1920, 1080));
+        assertTrue(PanoCameraFallbackOrder.notAStrip(5120, 1280, 720));
+        // Two-tile halves (ids 2 and 4 on the same car) are not the strip either.
+        assertTrue(PanoCameraFallbackOrder.notAStrip(5120, 2560, 960));
+    }
+
+    @Test
+    public void aRealStripOrAnUnknownSizeIsNeverRejected() {
+        assertFalse(PanoCameraFallbackOrder.notAStrip(5120, 5120, 960));
+        assertFalse(PanoCameraFallbackOrder.notAStrip(5120, 5120, 720));
+        assertFalse(PanoCameraFallbackOrder.notAStrip(5120, -1, -1));
+        assertFalse(PanoCameraFallbackOrder.notAStrip(5120, 0, 0));
+        // A profile that does not expect a strip keeps its behaviour.
+        assertFalse(PanoCameraFallbackOrder.notAStrip(1920, 1920, 1080));
+    }
+
+    @Test
+    public void frameFiftyChecksTheStripBeforeItSavesTheCameraAsValidated() throws IOException {
+        String source = read("app/src/main/java/com/overdrive/app/camera/PanoramicCameraGpu.java");
+        int start = source.indexOf("if (frameCounter == 50 && !autoProbeCameras");
+        int guard = source.indexOf("PanoCameraFallbackOrder.notAStrip(", start);
+        int persist = source.indexOf("CameraConfigResolver.persistPanoramicProbe(", start);
+        assertTrue(start > 0 && guard > start);
+        assertTrue("the strip check must come before the validated save", guard < persist);
+    }
+
+    private static String read(String relativePath) throws IOException {
+        Path current = Paths.get(System.getProperty("user.dir")).toAbsolutePath().normalize();
+        while (current != null) {
+            Path candidate = current.resolve(relativePath);
+            if (Files.isRegularFile(candidate)) {
+                return new String(Files.readAllBytes(candidate), StandardCharsets.UTF_8);
+            }
+            Path fromModule = current.resolve(relativePath.replaceFirst("^app/", ""));
+            if (Files.isRegularFile(fromModule)) {
+                return new String(Files.readAllBytes(fromModule), StandardCharsets.UTF_8);
+            }
+            current = current.getParent();
+        }
+        throw new AssertionError("Could not locate " + relativePath);
     }
 }

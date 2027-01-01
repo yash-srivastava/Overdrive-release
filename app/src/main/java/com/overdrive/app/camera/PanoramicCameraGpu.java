@@ -6446,6 +6446,12 @@ public class PanoramicCameraGpu {
             final long pickupNs = System.nanoTime();
             PipelineStats.count(PipelineStats.ACQUIRED);
             if (cpuFrameReaderActive) cpuReaderFramesSeen = true;
+            // Dims are cleared when a new camera is attached; read them again for
+            // that camera (the log line below stays once per process).
+            if (emittedDimsLogged && halEmittedWidth <= 0) {
+                halEmittedWidth = image.getWidth();
+                halEmittedHeight = image.getHeight();
+            }
             // SOTA cross-vehicle sanity: log once per session if HAL-emitted
             // dims differ from the configured strip. Mosaic offsets, foveated
             // crop math, and encoder geometry all assume the configured size.
@@ -7985,6 +7991,17 @@ public class PanoramicCameraGpu {
                         probeNextSurfaceMode = 0;
                         lastDataCameraId = -1;
                         advanceProbeToNext(currentId);
+                    } else if (com.overdrive.app.camera.PanoCameraFallbackOrder.notAStrip(
+                            width, getObservedProducerWidth(), getObservedProducerHeight())) {
+                        // An image, but not the strip: a single view saved as validated
+                        // would skip this check on every later boot.
+                        int currentId = cameraIdOverride >= 0 ? cameraIdOverride : PHYSICAL_CAMERA_ID;
+                        logger.warn("Frame 50 recheck: camera ID " + currentId + " delivers "
+                            + getObservedProducerWidth() + "x" + getObservedProducerHeight()
+                            + ", not the " + width + "x" + height + " strip — a single view, "
+                            + "so it is NOT saved as validated. Pin the camera ID that reports "
+                            + width + "x" + height + " (Camera mapping > Manual camera IDs).");
+                        probeComplete = true;
                     } else {
                         // Camera has non-black data at frame 50 — it's working.
                         // Persist as validated so next restart skips all frame checks.
