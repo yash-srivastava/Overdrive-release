@@ -136,34 +136,48 @@ public class AvcHalWarmupLaunchGateTest {
     // ── The HAL settle wait (#2898) ──────────────────────────────────────────────────────────────────────────────
 
     @Test
-    public void theSettleWaitFollowsOnlyAStartHereBydsViewOrAFreshAccOn() {
-        long settled = 4_000L; // AvcHalWarmup.HAL_WARMUP_DELAY_MS
-        // In D nothing is started here: with BYD's view known down and ACC on long enough, the camera opens at once.
-        assertFalse(AvcHalWarmup.settles(false, Boolean.FALSE, false, settled));
-        assertFalse(AvcHalWarmup.settles(false, Boolean.FALSE, false, 60_000L));
-        // A start or bring-to-front here, BYD's view up or unreadable, or BYD100F: the wait stays.
-        assertTrue(AvcHalWarmup.settles(true, Boolean.FALSE, false, 60_000L));
-        assertTrue(AvcHalWarmup.settles(false, Boolean.TRUE, false, 60_000L));
-        assertTrue(AvcHalWarmup.settles(false, null, false, 60_000L));
-        assertTrue(AvcHalWarmup.settles(false, Boolean.FALSE, true, 60_000L));
-        // ACC on for less than the settle time, off, or its on-edge unknown: the wait stays.
-        assertTrue(AvcHalWarmup.settles(false, Boolean.FALSE, false, settled - 1));
-        assertTrue(AvcHalWarmup.settles(false, Boolean.FALSE, false, -1L));
+    public void onlyDriveModesOwnStartShortensTheSettleWait() {
+        long full = 4_000L; // AvcHalWarmup.HAL_WARMUP_DELAY_MS
+        // Drive start, nothing started here, BYD's view known down, ACC on long enough: the camera opens at once.
+        assertEquals(0L, AvcHalWarmup.settleWaitMs(true, false, Boolean.FALSE, false, full));
+        assertEquals(0L, AvcHalWarmup.settleWaitMs(true, false, Boolean.FALSE, false, 60_000L));
+        // ACC came on 1.5 s ago: only the rest of the wait.
+        assertEquals(2_500L, AvcHalWarmup.settleWaitMs(true, false, Boolean.FALSE, false, 1_500L));
+        // Any other cold open, a start here, BYD's view up or unreadable, BYD100F, or no real ACC-on edge: full wait.
+        assertEquals(full, AvcHalWarmup.settleWaitMs(false, false, Boolean.FALSE, false, 60_000L));
+        assertEquals(full, AvcHalWarmup.settleWaitMs(true, true, Boolean.FALSE, false, 60_000L));
+        assertEquals(full, AvcHalWarmup.settleWaitMs(true, false, Boolean.TRUE, false, 60_000L));
+        assertEquals(full, AvcHalWarmup.settleWaitMs(true, false, null, false, 60_000L));
+        assertEquals(full, AvcHalWarmup.settleWaitMs(true, false, Boolean.FALSE, true, 60_000L));
+        assertEquals(full, AvcHalWarmup.settleWaitMs(true, false, Boolean.FALSE, false, -1L));
+    }
+
+    @Test
+    public void theAccTermCountsOnlyARealOffToOnEdge() throws IOException {
+        assertEquals(-1L, AvcHalWarmup.accOnForMs(true, 0L, 10_000L)); // first ON report: no edge
+        assertEquals(-1L, AvcHalWarmup.accOnForMs(false, 5_000L, 10_000L));
+        assertEquals(5_000L, AvcHalWarmup.accOnForMs(true, 5_000L, 10_000L));
+        String acc = read("app/src/main/java/com/overdrive/app/monitor/AccMonitor.java");
+        assertTrue(acc.contains("if (isAccOn && previousEdgeState == 0) lastAccOffToOnEdgeElapsedMs"));
     }
 
     @Test
     public void theSettleCheckSitsBetweenTheLaunchDecisionAndTheWait() throws IOException {
         String src = read("app/src/main/java/com/overdrive/app/camera/AvcHalWarmup.java");
-        assertOrdered(method(src, "public boolean warmupAndWait(\n            java.util.function.BooleanSupplier stillRequired)",
+        assertOrdered(method(src, "public boolean warmupAndWait(\n            java.util.function.BooleanSupplier stillRequired, boolean driveStart)",
                         "\n    private static boolean isWarmupStillRequired("),
                 "final AvcLaunchGate.Car car = AvcLaunchGate.Car.now();",
                 "AvcLaunchGate.coldOpen(",
                 "launched = launchAvc();",
                 "AVC warmup owner retired after launch decision",
-                "if (!settles(launchAttempted, car.viewUp, ReverseViewCameraGate.appliesHere(), accOnForMs())) {",
+                "final long settleMs = settleWaitMs(driveStart, launchAttempted, car.viewUp,",
                 "lastWarmupCompletedNanos = System.nanoTime();",
                 "return true;",
-                "Thread.sleep(HAL_WARMUP_DELAY_MS)");
+                "Thread.sleep(settleMs)");
+        // Only Drive mode's start passes the flag; every other cold open keeps the full wait.
+        String rmm = read("app/src/main/java/com/overdrive/app/recording/RecordingModeManager.java");
+        assertTrue(rmm.contains("avcWarmup.warmupAndWait(stillRequired, mode == Mode.DRIVE_MODE)"));
+        assertTrue(src.contains("return COLD_OPEN_WARMUP.warmupAndWait(stillRequired);"));
     }
 
     // ── Every start and force-stop asks first ────────────────────────────────────────────────────────────────────

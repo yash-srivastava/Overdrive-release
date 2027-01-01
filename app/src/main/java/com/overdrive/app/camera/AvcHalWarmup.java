@@ -292,6 +292,12 @@ public class AvcHalWarmup {
 
     public boolean warmupAndWait(
             java.util.function.BooleanSupplier stillRequired) {
+        return warmupAndWait(stillRequired, false);
+    }
+
+    /** {@code driveStart}: Drive mode's own start, the one caller whose settle wait may be shorter. */
+    public boolean warmupAndWait(
+            java.util.function.BooleanSupplier stillRequired, boolean driveStart) {
         if (isDiLink5Selected()) {
             logger.info("DiLink 5: skipping legacy AVC warmup");
             return true;
@@ -348,8 +354,7 @@ public class AvcHalWarmup {
                     isRecoveryLaunchDue(android.os.SystemClock.elapsedRealtime());
             coldOpenWarmupInProgress = true;
             try {
-                logger.info("Warming up camera HAL via com.byd.avc (waiting " +
-                    HAL_WARMUP_DELAY_MS + "ms)...");
+                logger.info("Warming up camera HAL via com.byd.avc...");
                 AvcProbeResult beforeLaunch = probeAvcProcess();
                 if (!isWarmupStillRequired(stillRequired)) {
                     logger.info("AVC warmup cancelled after process probe; "
@@ -398,15 +403,18 @@ public class AvcHalWarmup {
                     logger.info("AVC warmup owner retired after launch decision");
                     return false;
                 }
-                if (!settles(launchAttempted, car.viewUp, ReverseViewCameraGate.appliesHere(), accOnForMs())) {
+                final long settleMs = settleWaitMs(driveStart, launchAttempted, car.viewUp,
+                        ReverseViewCameraGate.appliesHere(), accOnForMs());
+                if (settleMs <= 0L) {
                     lastWarmupCompletedNanos = System.nanoTime();
-                    logger.info("AVC warmup: nothing started here, BYD's camera view isn't up and ACC has been on "
-                        + HAL_WARMUP_DELAY_MS + " ms; opening the camera without the HAL settle wait");
+                    logger.info("AVC warmup: Drive start, nothing launched here and BYD's camera view is down; "
+                        + "opening the camera without the HAL settle wait");
                     return true;
                 }
 
                 try {
-                    Thread.sleep(HAL_WARMUP_DELAY_MS);
+                    logger.info("AVC warmup: HAL settle wait " + settleMs + "ms");
+                    Thread.sleep(settleMs);
                     if (!isWarmupStillRequired(stillRequired)) {
                         logger.info("AVC warmup cancelled during HAL settle; "
                             + "suppressing recovery relaunch");
@@ -490,21 +498,26 @@ public class AvcHalWarmup {
     }
 
     /**
-     * Whether a cold open waits {@link #HAL_WARMUP_DELAY_MS} first: after com.byd.avc was started or brought forward
-     * here, while BYD's camera view is up or unreadable, on BYD100F (its own view also opens on P->D, #1001), or before
-     * ACC has been on that long ({@code accOnForMs} -1: off or unknown). Otherwise nothing settles and D records at once
-     * (#2898).
+     * The HAL settle wait before a cold open. Only Drive mode's own start shortens it, when nothing was launched here,
+     * BYD's view is known down, it isn't BYD100F and ACC came on at a real edge: it then waits out the rest of
+     * {@link #HAL_WARMUP_DELAY_MS} since that edge ({@code accOnForMs} -1: off or no edge).
      */
-    static boolean settles(boolean launchAttempted, Boolean viewUp, boolean byd100fAvmPath, long accOnForMs) {
-        return launchAttempted || !Boolean.FALSE.equals(viewUp) || byd100fAvmPath
-                || accOnForMs < HAL_WARMUP_DELAY_MS;
+    static long settleWaitMs(boolean driveStart, boolean launchAttempted, Boolean viewUp, boolean byd100fAvmPath,
+            long accOnForMs) {
+        if (!driveStart || launchAttempted || !Boolean.FALSE.equals(viewUp) || byd100fAvmPath || accOnForMs < 0L) {
+            return HAL_WARMUP_DELAY_MS;
+        }
+        return Math.max(0L, HAL_WARMUP_DELAY_MS - accOnForMs);
     }
 
-    /** How long ACC has been on by this process's reports; -1 while it is off or its on-edge is unknown. */
     private static long accOnForMs() {
-        long edge = AccMonitor.lastAccOnEdgeElapsedMs();
-        if (!AccMonitor.isAccOn() || edge <= 0L) return -1L;
-        return android.os.SystemClock.elapsedRealtime() - edge;
+        return accOnForMs(AccMonitor.isAccOn(), AccMonitor.lastAccOffToOnEdgeElapsedMs(),
+                android.os.SystemClock.elapsedRealtime());
+    }
+
+    /** How long ACC has been on since a real OFF→ON edge; -1 while it is off or no such edge was seen. */
+    static long accOnForMs(boolean accOn, long offToOnEdgeMs, long nowMs) {
+        return accOn && offToOnEdgeMs > 0L ? nowMs - offToOnEdgeMs : -1L;
     }
 
     private static boolean isWarmupStillRequired(
