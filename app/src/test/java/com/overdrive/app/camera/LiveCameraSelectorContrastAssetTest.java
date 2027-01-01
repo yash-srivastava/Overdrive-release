@@ -68,6 +68,24 @@ public class LiveCameraSelectorContrastAssetTest {
     }
 
     @Test
+    public void compactInCarMapSettlesOnAVisibleVehicleRing() throws IOException {
+        String liveView = readRepositoryFile(
+            "app/src/main/assets/web/local/live-view.html");
+        String pulse = between(liveView,
+            "html.is-app-webview #panelCameras:not(.map-expanded) .live-location-card .car-pulse.active", "}");
+        assertTrue(pulse.contains("animation-iteration-count: 1;"));
+        assertFalse(pulse.contains("animation-fill-mode:"));
+        assertFalse(pulse.contains("opacity:"));
+        assertTrue(liveView.contains("panel.classList.toggle('map-expanded', expanded)"));
+
+        String shared = readRepositoryFile("app/src/main/assets/web/shared/styles.css");
+        String activeRing = between(shared, ".car-pulse.active {", "}");
+        assertTrue(activeRing.contains("animation: carPulse 2s infinite;"));
+        assertTrue(activeRing.contains("opacity: 1;"));
+        assertFalse(activeRing.contains("animation-fill-mode:"));
+    }
+
+    @Test
     public void appShellKeepsReadableSizeAndOpposingSideAnchors() throws IOException {
         String fragment = readRepositoryFile(
             "app/src/main/java/com/overdrive/app/ui/fragment/WebViewFragment.kt");

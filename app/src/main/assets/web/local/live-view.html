@@ -901,6 +901,11 @@
             transition: border-radius 180ms ease, margin 180ms ease;
         }
 
+        /* Keep the ring visible after one pulse if the vehicle icon is unavailable. */
+        html.is-app-webview #panelCameras:not(.map-expanded) .live-location-card .car-pulse.active {
+            animation-iteration-count: 1;
+        }
+
         .location-card-header {
             display: flex;
             flex: 0 0 auto;
