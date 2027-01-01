@@ -184,6 +184,12 @@ public class CameraDaemon {
     //     arm-then-disarm flap).
     // Reset at gate entry and on ACC-ON cleanup.
     private static volatile boolean sawValidLockReading = false;
+    /** Last definite reading of this park: TRUE locked, FALSE unlocked, null none or no longer readable. */
+    private static volatile Boolean lastLockReading = null;
+    /** ACC OFF generation the door-lock gate was set up for, 0 when it is not. */
+    private static volatile long doorLockGateGeneration = 0L;
+    /** ACC OFF generation in which Sentry was turned on by request outside its hours, 0 when it was not. */
+    private static volatile long requestedOutsideHoursGeneration = 0L;
 
     // Three parallel lock-event sources, all active simultaneously while the
     // gate is open. Cloud is fragile in the field (rarely fires lock events
@@ -5349,6 +5355,13 @@ public class CameraDaemon {
         }
     }
 
+    /** Sentry turned on by the driver or an automation: outside the hours, the schedule check leaves it on. */
+    public static void enableSurveillanceOnRequest() {
+        long generation = captureCurrentAccOffGenerationForSurveillance();
+        if (generation > 0L && isOutsideSentryHours()) requestedOutsideHoursGeneration = generation;
+        enableSurveillance();
+    }
+
     /**
      * Enable surveillance mode.
      */
@@ -5671,6 +5684,7 @@ public class CameraDaemon {
         log("Disabling surveillance mode (caller=" + caller + ")");
         try { com.overdrive.app.server.timeline.TimelineJournal.surveillanceOff(caller); } catch (Throwable ignored) { }
         surveillanceEnabled = false;
+        requestedOutsideHoursGeneration = 0L;
 
         if (gpuPipeline != null) {
             gpuPipeline.disableSurveillance();
@@ -5707,6 +5721,8 @@ public class CameraDaemon {
         // lock/unlock reading; the 60s force-arm only fires when it stayed false
         // (lock state was never readable on this trim).
         sawValidLockReading = false;
+        lastLockReading = null;
+        doorLockGateGeneration = transitionGeneration;
 
         // Two parallel lock-event sources, in priority order:
         //
@@ -5974,6 +5990,9 @@ public class CameraDaemon {
                 // knows lock state is READABLE on this trim and must NOT override a
                 // genuine unlock.
                 sawValidLockReading = true;
+                Boolean previousReading = lastLockReading;
+                boolean lockEdge = previousReading == null || previousReading != locked;
+                lastLockReading = locked;
                 // Publish the central-lock state to the AUTOMATION engine — this is the single
                 // funnel every definite lock reading (SDK OTA poll + cloud) converges through, so
                 // a "when the car locks/unlocks" trigger and a "only while locked" condition both
@@ -5995,6 +6014,17 @@ public class CameraDaemon {
                 }
                 if (locked) {
                     if (doorLockListenerArmed) return;
+                    if (isOutsideSentryHours()) {
+                        if (lockEdge) {
+                            log("LOCK GATE [" + source + "]: LOCKED outside the schedule window — "
+                                + "periodic checker will arm when it opens");
+                            com.overdrive.app.parking.ParkingHooks.onLockWhileParked();
+                        }
+                        // Turned on by request: the next unlock still turns it off.
+                        doorLockListenerArmed = surveillanceEnabled
+                            && requestedOutsideHoursGeneration == transitionGeneration;
+                        return;
+                    }
                     log("LOCK GATE [" + source + "]: LOCKED — arming surveillance");
                     // Parking Intelligence: a re-lock withdraws a pending
                     // unlock-return (nobody got in). Non-blocking, null when off.
@@ -6007,6 +6037,9 @@ public class CameraDaemon {
                     }
                 } else {
                     if (!doorLockListenerArmed) return;
+                    // Changed to power mode while parked: the gate still listens, but must not disarm.
+                    if ("power".equals(com.overdrive.app.config.UnifiedConfigManager
+                            .getSurveillanceArmMode())) return;
                     log("LOCK GATE [" + source
                         + "]: UNLOCKED — disarming surveillance (owner returning)");
                     // Parking Intelligence: owner is back. Fired BEFORE the
@@ -6994,6 +7027,7 @@ public class CameraDaemon {
                     || !isAccTransitionCurrent(transitionGeneration, true)) {
                 return;
             }
+            lastLockReading = null;  // no longer readable: an old "unlocked" must not hold the checker back
             try {
                 com.overdrive.app.surveillance.SurveillanceSchedule schedule =
                     com.overdrive.app.config.UnifiedConfigManager.getSurveillanceSchedule();
@@ -7199,6 +7233,8 @@ public class CameraDaemon {
     private static void cleanupDoorLockGate() {
         doorLockListenerArmed = false;
         sawValidLockReading = false;
+        lastLockReading = null;
+        doorLockGateGeneration = 0L;
         stopDoorLockTimeoutThread();
 
         // Detach all three lock-event sources
@@ -9146,6 +9182,8 @@ public class CameraDaemon {
                                 "schedule suppression commit")) {
                             return;
                         }
+                        // Nothing else starts Sentry when the window opens during this park.
+                        startScheduleChecker(transitionGeneration);
                         return;  // SD card is mounted + watchdog running, just skip surveillance
                     }
                 } catch (Exception e) {
@@ -9845,6 +9883,8 @@ public class CameraDaemon {
         try {
             worker = new Thread(new Runnable() {
             public void run() {
+                boolean startLogged = !isOutsideSentryHours();  // once per window
+                boolean heldUnlocked = false;                   // once per wait
                 try {
                 log("Schedule checker started (5-min interval)");
                 while (!Thread.currentThread().isInterrupted()
@@ -9914,7 +9954,12 @@ public class CameraDaemon {
                         boolean currentlyActive = surveillanceEnabled && gpuPipeline != null
                                 && gpuPipeline.isSurveillanceMode();
 
-                        if (!withinWindow && currentlyActive) {
+                        if (!withinWindow) startLogged = false;
+                        boolean wasHeldUnlocked = heldUnlocked;
+                        heldUnlocked = false;
+
+                        if (!withinWindow && currentlyActive
+                                && requestedOutsideHoursGeneration != transitionGeneration) {
                             // Schedule window ended — stop surveillance
                             if (!isAccTransitionCurrent(transitionGeneration, true)) {
                                 break;
@@ -9937,10 +9982,13 @@ public class CameraDaemon {
                                 if (!isAccTransitionCurrent(transitionGeneration, true)) {
                                     break;
                                 }
-                                log("SCHEDULE: Time window started (" + schedule.getSummary() +
-                                    ") — enabling surveillance");
-                                enableSurveillanceForAccGeneration(
-                                    transitionGeneration, "schedule window start");
+                                if (!startLogged) {
+                                    log("SCHEDULE: Time window started (" + schedule.getSummary() + ")");
+                                    startLogged = true;
+                                }
+                                requestedOutsideHoursGeneration = 0L;  // what is armed here ends with the window
+                                heldUnlocked = armInsideScheduleWindow(
+                                    transitionGeneration, wasHeldUnlocked);
                             }
                         }
                     } catch (Exception e) {
@@ -9994,6 +10042,45 @@ public class CameraDaemon {
             }
             requestManagedAccWorkerRecovery(
                 "schedule checker start failure");
+        }
+    }
+
+    /**
+     * Arms inside the schedule window by the arm mode, as ACC OFF does: lock mode waits for the lock.
+     * @return true while it holds back because the car is unlocked (logged only when that begins)
+     */
+    private static boolean armInsideScheduleWindow(long transitionGeneration, boolean wasHeldUnlocked) {
+        boolean lockMode = !"power".equals(
+            com.overdrive.app.config.UnifiedConfigManager.getSurveillanceArmMode());
+        if (lockMode && doorLockGateGeneration != transitionGeneration) {
+            log("SCHEDULE: arm mode=lock, waiting for door lock to arm surveillance");
+            registerDoorLockListenerAndArmOnLock(transitionGeneration);
+            return false;
+        }
+        synchronized (CameraDaemon.class) {
+            if (lockMode && Boolean.FALSE.equals(lastLockReading)) {
+                if (!wasHeldUnlocked) log("SCHEDULE: car is unlocked, lock mode stays disarmed");
+                return true;
+            }
+            if (enableSurveillanceForAccGeneration(
+                    transitionGeneration, "schedule window start")
+                    && isAccTransitionCurrent(transitionGeneration, true)) {
+                doorLockListenerArmed = true;
+            }
+        }
+        startAccOnDisarmWatchdog(transitionGeneration);
+        return false;
+    }
+
+    /** True when a Sentry schedule is on and the current time is outside it. */
+    private static boolean isOutsideSentryHours() {
+        try {
+            com.overdrive.app.surveillance.SurveillanceSchedule schedule =
+                com.overdrive.app.config.UnifiedConfigManager.getSurveillanceSchedule();
+            return schedule != null && schedule.isEnabled() && !schedule.isActiveNow();
+        } catch (Exception e) {
+            log("Schedule check error (proceeding): " + e.getMessage());
+            return false;
         }
     }
 

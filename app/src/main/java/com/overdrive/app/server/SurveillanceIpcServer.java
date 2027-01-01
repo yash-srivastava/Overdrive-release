@@ -806,7 +806,7 @@ public class SurveillanceIpcServer implements Runnable {
                         // bot's 5 s reply wait, which it reports as a failed /start.
                         new Thread(() -> {
                             try {
-                                CameraDaemon.enableSurveillance();   // fires OEM recalc
+                                CameraDaemon.enableSurveillanceOnRequest();   // fires OEM recalc
                             } catch (Throwable t) {
                                 logger.warn("Telegram surveillance arm failed: " + t.getMessage());
                             }

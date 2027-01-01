@@ -2877,7 +2877,7 @@ public class SurveillanceApiHandler {
         // Only actually start surveillance if ACC is currently OFF (sentry mode)
         boolean accIsOn = com.overdrive.app.monitor.AccMonitor.isAccOn();
         if (!accIsOn) {
-            CameraDaemon.enableSurveillance();   // fires OEM recalc internally
+            CameraDaemon.enableSurveillanceOnRequest();   // fires OEM recalc internally
         } else {
             CameraDaemon.log("Surveillance preference saved — will activate on next ACC OFF");
             // Even though pano sentry doesn't arm during ACC ON, the OEM
