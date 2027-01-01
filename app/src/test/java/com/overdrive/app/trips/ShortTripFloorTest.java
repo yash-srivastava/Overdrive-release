@@ -26,7 +26,7 @@ public class ShortTripFloorTest {
     private TripDetector detector;
     private TripRecord ended;
     private String discarded;
-    private boolean wheelSpeedSeen;
+    private double vehicleKm;
     private double recordedKm;
 
     @Before
@@ -53,7 +53,7 @@ public class ShortTripFloorTest {
             @Override public void onTripEnded(TripRecord trip) { ended = trip; }
             @Override public void onTripDiscarded(TripRecord trip, String reason) { discarded = reason; }
             @Override public double getRecordedDistanceKm() { return recordedKm; }
-            @Override public boolean sawVehicleSpeed() { return wheelSpeedSeen; }
+            @Override public double getVehicleDistanceKm() { return vehicleKm; }
         });
     }
 
@@ -79,7 +79,7 @@ public class ShortTripFloorTest {
 
     @Test
     public void aShortMoveTheWheelSpeedSawIsKept() {
-        wheelSpeedSeen = true;
+        vehicleKm = 0.05;
         drive(20_000, 0.05);
         assertNull(discarded);
         assertNotNull(ended);
@@ -95,11 +95,38 @@ public class ShortTripFloorTest {
     }
 
     @Test
-    public void aJournalProvesAMoveOnlyWithTheCarsOwnSpeed() {
-        assertTrue(TripDatabase.journalSawVehicleSpeed(Arrays.asList(
-                row(0, TelemetrySample.SPEED_VEHICLE), row(3, TelemetrySample.SPEED_VEHICLE))));
-        assertFalse(TripDatabase.journalSawVehicleSpeed(Arrays.asList(
-                row(0, TelemetrySample.SPEED_VEHICLE), row(12, TelemetrySample.SPEED_GPS))));
+    public void gpsJitterAndOneSlowTickDoNotMakeAMove() {
+        // GPS jitter alone adds no car speed; a single 3 km/h tick is under 20 m.
+        double km = TripTelemetryRecorder.addVehicleKm(0, 3, 1_000);
+        assertTrue(km > 0 && km < 0.02);
+        assertFalse(TripDetector.isLongEnough(10_000, 0.05,
+                km >= TripDetector.MIN_SENSED_TRIP_DISTANCE_KM));
+        assertTrue(TripTelemetryRecorder.addVehicleKm(km, 0, 5_000) == km);
+    }
+
+    @Test
+    public void aWholeKilometreOdometerPairIsNotTrusted() {
+        assertFalse(TripDetector.odometerPairTrusted(100.0, 1.0, 101.0, 1.0));
+        assertFalse(TripDetector.odometerPairTrusted(100.0, 1.0, 100.5, 0.1));
+        assertTrue(TripDetector.odometerPairTrusted(100.0, 0.1, 100.05, 0.1));
+    }
+
+    @Test
+    public void aJitterJournalIsNotRecoveredButCarSpeedCounts() {
+        java.util.List<TelemetrySample> jitter = Arrays.asList(
+                rowAt(0, 20, TelemetrySample.SPEED_GPS),
+                rowAt(1000, 25, TelemetrySample.SPEED_GPS),
+                rowAt(2000, 3, TelemetrySample.SPEED_VEHICLE));
+        assertTrue(TripDatabase.journalVehicleKm(jitter) < 0.02);
+        assertFalse(TripDatabase.recoveredTripLongEnough(20_000, 0.05, jitter));
+
+        java.util.List<TelemetrySample> moving = Arrays.asList(
+                rowAt(0, 20, TelemetrySample.SPEED_VEHICLE),
+                rowAt(1000, 20, TelemetrySample.SPEED_VEHICLE),
+                rowAt(2000, 20, TelemetrySample.SPEED_VEHICLE),
+                rowAt(3000, 20, TelemetrySample.SPEED_VEHICLE),
+                rowAt(4000, 20, TelemetrySample.SPEED_VEHICLE));
+        assertTrue(TripDatabase.recoveredTripLongEnough(20_000, 0.05, moving));
     }
 
     /** A trip of {@code durationMs} the recorder measured at {@code km}, ended in P. */
@@ -111,8 +138,8 @@ public class ShortTripFloorTest {
         detector.finalizeActiveTrip();
     }
 
-    private static TelemetrySample row(int speedKmh, int speedSource) {
-        return new TelemetrySample(1_000L, speedKmh, 0, 0, false, 4, 0, 0, 0, 0, false,
+    private static TelemetrySample rowAt(long tsMs, int speedKmh, int speedSource) {
+        return new TelemetrySample(tsMs, speedKmh, 0, 0, false, 4, 0, 0, 0, 0, false,
                 speedSource, false);
     }
 }

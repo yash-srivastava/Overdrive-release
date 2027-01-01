@@ -113,6 +113,8 @@ public class TripTelemetryRecorder {
     // (TripDetector); this value is the live readout and the odometer-absent
     // fallback.
     private volatile double totalDistanceKm = 0;
+    // Distance added by the car's own (wheel/CAN) speed only; GPS speed does not count.
+    private volatile double vehicleKm = 0;
     private double lastLat = 0;
     private double lastLon = 0;
     private boolean hasLastGps = false;
@@ -124,7 +126,7 @@ public class TripTelemetryRecorder {
     // BYDAutoSpeedDevice bind failed. Distance integration trusts the speed
     // channel only after that proof; until then GPS carries the distance. Reset
     // per trip in startRecording so one bad trip can't poison the next. Volatile: the
-    // trip's finalize reads it as proof the car moved (sawVehicleSpeed).
+    // trip's finalize reads it to tell whether the channel is live.
     private volatile boolean speedChannelEverLive = false;
     // DI5 only: the latest distinct GPS fix: its own trusted speed, position and checked speed (-1 unknown).
     private long diLink5FixId = 0L;
@@ -239,6 +241,7 @@ public class TripTelemetryRecorder {
         this.speedSumKmh = 0;
         this.speedSampleCount = 0;
         this.totalDistanceKm = 0;
+        this.vehicleKm = 0;
         this.lastLat = 0;
         this.lastLon = 0;
         this.hasLastGps = false;
@@ -569,9 +572,15 @@ public class TripTelemetryRecorder {
         return totalDistanceKm;
     }
 
-    /** Whether the car's own speed reading has shown this trip moving; GPS speed does not count. */
-    public boolean sawVehicleSpeed() {
-        return recording && speedChannelEverLive;
+    /** Distance (km) the car's own speed added up to; GPS speed does not count. */
+    public double getVehicleDistanceKm() {
+        return recording ? vehicleKm : 0;
+    }
+
+    /** Add one wheel/CAN speed tick to the car-speed distance used for the short-move floor. */
+    static double addVehicleKm(double vehicleKm, int speedKmh, long dtMs) {
+        if (speedKmh <= 0 || dtMs <= 0) return vehicleKm;
+        return vehicleKm + speedKmh * (dtMs / 3_600_000.0);
     }
 
     /**
@@ -1097,6 +1106,7 @@ public class TripTelemetryRecorder {
                 //   km = (km/h) × (hours)
                 double km = speedKmh * (dtMs / 3_600_000.0);
                 totalDistanceKm += km;
+                vehicleKm = addVehicleKm(vehicleKm, speedKmh, dtMs);
                 if (diLink5) diLink5KmSinceAnchor += km;
             } else if (diLink5GpsSpeedUsable) {
                 // DI5 without a vehicle speed: integrate the checked GPS speed, which, unlike

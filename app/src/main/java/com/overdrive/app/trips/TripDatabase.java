@@ -1297,19 +1297,31 @@ public class TripDatabase {
             int oldCount = existing.tripCount;
             int newCount = oldCount + 1;
 
+            boolean standardStats = TripDetector.isLongEnough(trip.durationSeconds * 1000L,
+                    trip.distanceKm, false);
             try (PreparedStatement pstmt = prepareRollupUpdate(table, periodColumn)) {
                 pstmt.setInt(1, newCount);
                 pstmt.setDouble(2, existing.totalDistanceKm + trip.distanceKm);
                 pstmt.setInt(3, existing.totalDurationSeconds + trip.durationSeconds);
-                pstmt.setDouble(4, runningAvg(existing.avgEfficiency, oldCount, trip.efficiencySocPerKm));
                 pstmt.setDouble(5, existing.totalEnergyKwh + trip.getResolvedEnergyKwh());
                 pstmt.setDouble(6, existing.totalCost + trip.tripCost);
-                pstmt.setDouble(7, runningAvg(existing.avgEnergyPerKm, oldCount, trip.energyPerKm));
-                pstmt.setInt(8, (int) Math.round(runningAvg(existing.avgAnticipation, oldCount, trip.anticipationScore)));
-                pstmt.setInt(9, (int) Math.round(runningAvg(existing.avgSmoothness, oldCount, trip.smoothnessScore)));
-                pstmt.setInt(10, (int) Math.round(runningAvg(existing.avgSpeedDiscipline, oldCount, trip.speedDisciplineScore)));
-                pstmt.setInt(11, (int) Math.round(runningAvg(existing.avgEfficiencyScore, oldCount, trip.efficiencyScore)));
-                pstmt.setInt(12, (int) Math.round(runningAvg(existing.avgConsistency, oldCount, trip.consistencyScore)));
+                if (standardStats) {
+                    pstmt.setDouble(4, runningAvg(existing.avgEfficiency, oldCount, trip.efficiencySocPerKm));
+                    pstmt.setDouble(7, runningAvg(existing.avgEnergyPerKm, oldCount, trip.energyPerKm));
+                    pstmt.setInt(8, (int) Math.round(runningAvg(existing.avgAnticipation, oldCount, trip.anticipationScore)));
+                    pstmt.setInt(9, (int) Math.round(runningAvg(existing.avgSmoothness, oldCount, trip.smoothnessScore)));
+                    pstmt.setInt(10, (int) Math.round(runningAvg(existing.avgSpeedDiscipline, oldCount, trip.speedDisciplineScore)));
+                    pstmt.setInt(11, (int) Math.round(runningAvg(existing.avgEfficiencyScore, oldCount, trip.efficiencyScore)));
+                    pstmt.setInt(12, (int) Math.round(runningAvg(existing.avgConsistency, oldCount, trip.consistencyScore)));
+                } else {
+                    pstmt.setDouble(4, existing.avgEfficiency);
+                    pstmt.setDouble(7, existing.avgEnergyPerKm);
+                    pstmt.setInt(8, existing.avgAnticipation);
+                    pstmt.setInt(9, existing.avgSmoothness);
+                    pstmt.setInt(10, existing.avgSpeedDiscipline);
+                    pstmt.setInt(11, existing.avgEfficiencyScore);
+                    pstmt.setInt(12, existing.avgConsistency);
+                }
                 pstmt.setInt(13, year);
                 pstmt.setInt(14, period);
                 pstmt.executeUpdate();
@@ -1496,17 +1508,32 @@ public class TripDatabase {
     public static final String IMPORTED_PATH = "imported://no-telemetry";
 
     /**
-     * Whether a journal shows the car's own speed above 0 (a DI5 GPS-fallback speed does not
-     * count). Recovery applies the live path's floors (TripDetector.isLongEnough) so a tiny/idle
-     * telemetry file (e.g. a flushed but later-discarded short trip whose delete was skipped on a
-     * dropped volume) doesn't resurrect as a phantom trip in history + rollups + routes; this is
-     * its only move evidence, as a journal has no end odometer.
+     * Distance (km) the car's own speed added up to in a journal; a GPS speed does not count.
+     * Same 2 s dt cap as the live integration.
      */
-    static boolean journalSawVehicleSpeed(java.util.List<TelemetrySample> samples) {
+    static double journalVehicleKm(java.util.List<TelemetrySample> samples) {
+        double km = 0;
+        long prevMs = -1;
         for (TelemetrySample s : samples) {
-            if (s.hasVehicleSpeed() && s.speedKmh > 0) return true;
+            if (!s.hasVehicleSpeed()) continue;
+            if (prevMs >= 0) {
+                long dtMs = Math.min(2000L, s.timestampMs - prevMs);
+                if (dtMs > 0) km += s.speedKmh * (dtMs / 3_600_000.0);
+            }
+            prevMs = s.timestampMs;
         }
-        return false;
+        return km;
+    }
+
+    /**
+     * Recovery applies the live path's short-move rule and floors (TripDetector.isLongEnough) so
+     * an idle/jitter journal does not resurrect as a phantom trip; the car-speed distance is its
+     * only move evidence, as a journal has no end odometer.
+     */
+    static boolean recoveredTripLongEnough(long durationMs, double distanceKm,
+                                           java.util.List<TelemetrySample> samples) {
+        return TripDetector.isLongEnough(durationMs, distanceKm,
+                journalVehicleKm(samples) >= TripDetector.MIN_SENSED_TRIP_DISTANCE_KM);
     }
 
     // Elevation reconstruction uses the SAME ElevationEstimator as the live
@@ -1767,8 +1794,8 @@ public class TripDatabase {
                 // marker before acting. The below-floor branch is DESTRUCTIVE
                 // (deletes row + file) and must never touch a live trip.
                 if (isActiveTripFileNow(absPath)) { skipped++; continue; }
-                if (!TripDetector.isLongEnough(recon.durationSeconds * 1000L, recon.distanceKm,
-                        journalSawVehicleSpeed(reconstruction.samples))) {
+                if (!recoveredTripLongEnough(recon.durationSeconds * 1000L, recon.distanceKm,
+                        reconstruction.samples)) {
                     // Mirror the live discard path: a below-threshold trip
                     // leaves no history — drop the half-open row AND its file.
                     // Under the monitor, RE-READ the row first: if the live
@@ -1861,8 +1888,8 @@ public class TripDatabase {
             // Same minimum-trip thresholds the live path enforces (TripDetector
             // isLongEnough), so a tiny/idle junk file can't become a phantom trip
             // polluting history + rollups.
-            if (!TripDetector.isLongEnough(t.durationSeconds * 1000L, t.distanceKm,
-                    journalSawVehicleSpeed(freshRecon.samples))) { skipped++; continue; }
+            if (!recoveredTripLongEnough(t.durationSeconds * 1000L, t.distanceKm,
+                    freshRecon.samples)) { skipped++; continue; }
 
             // Start-time key catches the import-then-recover dup (imported row
             // shares this trip's start_time but no path/basename/distance match).
