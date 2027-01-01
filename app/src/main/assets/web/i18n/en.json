@@ -6489,7 +6489,7 @@
     "qc_empty": "No dashboard buttons yet.",
     "climate_preset_title": "Climate preconditioning preset",
     "climate_preset_action": "Climate preconditioning",
-    "climate_preset_desc": "Create a one-tap dashboard button to start the climate, choose its airflow and fan speed, and optionally heat either front seat. The climate switches off after the selected duration.",
+    "climate_preset_desc": "Create a one-tap dashboard button to start the climate, choose its airflow and fan speed, and optionally heat either front seat and the steering wheel. The climate switches off after the selected duration.",
     "climate_preset_name": "Preset name",
     "climate_preset_temp": "Target temperature (°C)",
     "climate_preset_temp_hint": "17–31 °C is supported by both local and remote preconditioning.",

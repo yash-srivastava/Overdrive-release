@@ -2220,6 +2220,7 @@ window.KM = (function () {
         $('kmClimatePresetFanSpeed').value = body.fanLevel == null ? 'keep' : String(body.fanLevel);
         $('kmClimatePresetDriverHeat').value = body.driverHeat == null ? 'keep' : body.driverHeat;
         $('kmClimatePresetPassengerHeat').value = body.passengerHeat == null ? 'keep' : body.passengerHeat;
+        $('kmClimatePresetSteeringHeat').value = body.steeringHeat == null ? 'keep' : body.steeringHeat;
         setClimatePresetMode();
         $('kmClimatePresetTitle').scrollIntoView();
     }
@@ -2233,6 +2234,7 @@ window.KM = (function () {
         $('kmClimatePresetFanSpeed').value = 'keep';
         $('kmClimatePresetDriverHeat').value = 'keep';
         $('kmClimatePresetPassengerHeat').value = 'keep';
+        $('kmClimatePresetSteeringHeat').value = 'keep';
         setClimatePresetMode();
     }
 
@@ -2272,6 +2274,8 @@ window.KM = (function () {
             driverHeat: driverHeat,
             passengerHeat: passengerHeat
         };
+        var steeringHeat = $('kmClimatePresetSteeringHeat').value;
+        if (steeringHeat !== 'keep') presetBody.steeringHeat = steeringHeat;
         if (airflow !== 'keep') {
             var mode = parseInt(airflow, 10);
             if (mode < 1 || mode > 7 || isNaN(mode)) {

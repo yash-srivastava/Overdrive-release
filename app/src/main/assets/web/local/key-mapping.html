@@ -683,7 +683,7 @@
                         </div>
                     </div>
                     <div class="card-body">
-                        <div class="setting-hint" style="margin-bottom:12px;" data-i18n="keymap.climate_preset_desc">Create a one-tap dashboard button to start the climate, choose its airflow and optionally heat either front seat. The climate switches off after the selected duration.</div>
+                        <div class="setting-hint" style="margin-bottom:12px;" data-i18n="keymap.climate_preset_desc">Create a one-tap dashboard button to start the climate, choose its airflow and fan speed, and optionally heat either front seat and the steering wheel. The climate switches off after the selected duration.</div>
                         <div class="md-field">
                             <div class="md-field-box">
                                 <input type="text" class="md-input" id="kmClimatePresetName" placeholder=" " autocomplete="off" maxlength="40">
@@ -758,7 +758,7 @@
                                 </select>
                             </div>
                         </div>
-                        <div class="setting-row" style="border-bottom:none;">
+                        <div class="setting-row">
                             <div class="setting-info"><div class="setting-name" data-i18n="keymap.climate_preset_passenger_heat">Passenger seat heating</div></div>
                             <div class="setting-control">
                                 <select class="select-control" id="kmClimatePresetPassengerHeat">
@@ -766,6 +766,16 @@
                                     <option value="off" data-i18n="keymap.off">Off</option>
                                     <option value="low" data-i18n="keymap.climate_preset_level_1">Level 1</option>
                                     <option value="high" data-i18n="keymap.climate_preset_level_2">Level 2</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="setting-row" style="border-bottom:none;">
+                            <div class="setting-info"><div class="setting-name" data-i18n="keymap.act_steering_heat">Steering wheel heater</div></div>
+                            <div class="setting-control">
+                                <select class="select-control" id="kmClimatePresetSteeringHeat">
+                                    <option value="keep" selected data-i18n="keymap.climate_preset_keep">Keep current</option>
+                                    <option value="off" data-i18n="keymap.off">Off</option>
+                                    <option value="on" data-i18n="keymap.on">On</option>
                                 </select>
                             </div>
                         </div>
@@ -791,7 +801,7 @@
     <script src="../shared/pwa-init.js?v=index1"></script>
     <script src="../shared/core.js?v=34"></script>
     <script src="../shared/update-flow.js?v=8"></script>
-    <script src="../shared/key-mapping.js?v=52"></script>
+    <script src="../shared/key-mapping.js?v=53"></script>
     <script src="../shared/cluster-projection.js?v=4"></script>
     <script>
         function toggleSidebar() {
