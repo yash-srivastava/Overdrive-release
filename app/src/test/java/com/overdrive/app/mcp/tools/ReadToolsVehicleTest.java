@@ -176,6 +176,16 @@ public class ReadToolsVehicleTest {
     }
 
     @Test
+    public void pm25UsesTheFullSensorRangeAndOmitsUnknownReadings() throws Exception {
+        JSONObject t = bev().put("pm25_inside", 1001).put("pm25_outside", 3000);
+        JSONObject pm = ReadVehicleMap.status(t, null, false, NOW, IST).getJSONObject("pm25");
+        assertEquals(1001, pm.getInt("insideUgM3"));
+        assertEquals(3000, pm.getInt("outsideUgM3"));
+        t.put("pm25_inside", JSONObject.NULL).put("pm25_outside", 3001);
+        assertFalse(ReadVehicleMap.status(t, null, false, NOW, IST).has("pm25"));
+    }
+
+    @Test
     public void sentinelsAndJunkAreDropped() throws Exception {
         JSONObject t = new JSONObject()
                 .put("vd_timestamp", NOW / 1000)
