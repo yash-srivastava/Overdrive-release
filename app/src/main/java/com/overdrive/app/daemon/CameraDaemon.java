@@ -184,6 +184,10 @@ public class CameraDaemon {
     //     arm-then-disarm flap).
     // Reset at gate entry and on ACC-ON cleanup.
     private static volatile boolean sawValidLockReading = false;
+    /** Last definite reading of this park: TRUE locked, FALSE unlocked, null none or no longer readable. */
+    private static volatile Boolean lastLockReading = null;
+    /** ACC OFF generation the door-lock gate was set up for, 0 when it is not. */
+    private static volatile long doorLockGateGeneration = 0L;
 
     // Three parallel lock-event sources, all active simultaneously while the
     // gate is open. Cloud is fragile in the field (rarely fires lock events
@@ -5707,6 +5711,8 @@ public class CameraDaemon {
         // lock/unlock reading; the 60s force-arm only fires when it stayed false
         // (lock state was never readable on this trim).
         sawValidLockReading = false;
+        lastLockReading = null;
+        doorLockGateGeneration = transitionGeneration;
 
         // Two parallel lock-event sources, in priority order:
         //
@@ -5974,6 +5980,9 @@ public class CameraDaemon {
                 // knows lock state is READABLE on this trim and must NOT override a
                 // genuine unlock.
                 sawValidLockReading = true;
+                Boolean previousReading = lastLockReading;
+                boolean lockEdge = previousReading == null || previousReading != locked;
+                lastLockReading = locked;
                 // Publish the central-lock state to the AUTOMATION engine — this is the single
                 // funnel every definite lock reading (SDK OTA poll + cloud) converges through, so
                 // a "when the car locks/unlocks" trigger and a "only while locked" condition both
@@ -5995,6 +6004,14 @@ public class CameraDaemon {
                 }
                 if (locked) {
                     if (doorLockListenerArmed) return;
+                    if (isOutsideSentryHours()) {
+                        if (lockEdge) {
+                            log("LOCK GATE [" + source + "]: LOCKED outside the schedule window — "
+                                + "periodic checker will arm when it opens");
+                            com.overdrive.app.parking.ParkingHooks.onLockWhileParked();
+                        }
+                        return;
+                    }
                     log("LOCK GATE [" + source + "]: LOCKED — arming surveillance");
                     // Parking Intelligence: a re-lock withdraws a pending
                     // unlock-return (nobody got in). Non-blocking, null when off.
@@ -6007,6 +6024,9 @@ public class CameraDaemon {
                     }
                 } else {
                     if (!doorLockListenerArmed) return;
+                    // Changed to power mode while parked: the gate still listens, but must not disarm.
+                    if ("power".equals(com.overdrive.app.config.UnifiedConfigManager
+                            .getSurveillanceArmMode())) return;
                     log("LOCK GATE [" + source
                         + "]: UNLOCKED — disarming surveillance (owner returning)");
                     // Parking Intelligence: owner is back. Fired BEFORE the
@@ -6994,6 +7014,7 @@ public class CameraDaemon {
                     || !isAccTransitionCurrent(transitionGeneration, true)) {
                 return;
             }
+            lastLockReading = null;  // no longer readable: an old "unlocked" must not hold the checker back
             try {
                 com.overdrive.app.surveillance.SurveillanceSchedule schedule =
                     com.overdrive.app.config.UnifiedConfigManager.getSurveillanceSchedule();
@@ -7199,6 +7220,8 @@ public class CameraDaemon {
     private static void cleanupDoorLockGate() {
         doorLockListenerArmed = false;
         sawValidLockReading = false;
+        lastLockReading = null;
+        doorLockGateGeneration = 0L;
         stopDoorLockTimeoutThread();
 
         // Detach all three lock-event sources
@@ -9146,6 +9169,8 @@ public class CameraDaemon {
                                 "schedule suppression commit")) {
                             return;
                         }
+                        // Nothing else starts Sentry when the window opens during this park.
+                        startScheduleChecker(transitionGeneration);
                         return;  // SD card is mounted + watchdog running, just skip surveillance
                     }
                 } catch (Exception e) {
@@ -9937,10 +9962,8 @@ public class CameraDaemon {
                                 if (!isAccTransitionCurrent(transitionGeneration, true)) {
                                     break;
                                 }
-                                log("SCHEDULE: Time window started (" + schedule.getSummary() +
-                                    ") — enabling surveillance");
-                                enableSurveillanceForAccGeneration(
-                                    transitionGeneration, "schedule window start");
+                                log("SCHEDULE: Time window started (" + schedule.getSummary() + ")");
+                                armInsideScheduleWindow(transitionGeneration);
                             }
                         }
                     } catch (Exception e) {
@@ -9994,6 +10017,40 @@ public class CameraDaemon {
             }
             requestManagedAccWorkerRecovery(
                 "schedule checker start failure");
+        }
+    }
+
+    /** Arms inside the schedule window by the arm mode, as ACC OFF does: lock mode waits for the lock. */
+    private static void armInsideScheduleWindow(long transitionGeneration) {
+        boolean lockMode = !"power".equals(
+            com.overdrive.app.config.UnifiedConfigManager.getSurveillanceArmMode());
+        if (lockMode && doorLockGateGeneration != transitionGeneration) {
+            log("SCHEDULE: arm mode=lock, waiting for door lock to arm surveillance");
+            registerDoorLockListenerAndArmOnLock(transitionGeneration);
+            return;
+        }
+        synchronized (CameraDaemon.class) {
+            if (lockMode && Boolean.FALSE.equals(lastLockReading)) {
+                log("SCHEDULE: car is unlocked, lock mode stays disarmed");
+                return;
+            }
+            if (enableSurveillanceForAccGeneration(
+                    transitionGeneration, "schedule window start")) {
+                doorLockListenerArmed = true;
+            }
+        }
+        startAccOnDisarmWatchdog(transitionGeneration);
+    }
+
+    /** True when a Sentry schedule is on and the current time is outside it. */
+    private static boolean isOutsideSentryHours() {
+        try {
+            com.overdrive.app.surveillance.SurveillanceSchedule schedule =
+                com.overdrive.app.config.UnifiedConfigManager.getSurveillanceSchedule();
+            return schedule != null && schedule.isEnabled() && !schedule.isActiveNow();
+        } catch (Exception e) {
+            log("Schedule check error (proceeding): " + e.getMessage());
+            return false;
         }
     }
 
