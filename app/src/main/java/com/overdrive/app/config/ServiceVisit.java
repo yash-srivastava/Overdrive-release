@@ -26,6 +26,7 @@ public final class ServiceVisit {
     public static final String KEEP_CABIN_AUDIO = "cabin_audio";
     /** Keep the visit's phone alerts (default on). */
     public static final String KEEP_ALERTS = "alerts";
+    private static final String[] KEEP_ORDER = {KEEP_DASHCAM, KEEP_CABIN_AUDIO, KEEP_ALERTS};
     /** The RailsRegistrationProvider method the daemon calls so the app hides or shows its own entry. */
     public static final String PROVIDER_METHOD = "serviceVisit";
     /** The NotificationBus category of the visit's phone alerts. */
@@ -71,6 +72,29 @@ public final class ServiceVisit {
     /** The visit's keep option (unknown options are false). Meaningful only while {@link #isHidden()}. */
     public static boolean keeps(String option) {
         return keepValue(keep, option);
+    }
+
+    /**
+     * The options kept now as one int, a bit each in the order dashcam, cabin audio, alerts. It has no colon, which
+     * `content call --extra` takes whole on every Android (from 11 it splits a binding on each unescaped colon).
+     */
+    public static int keepBits() {
+        int bits = 0;
+        for (int i = 0; i < KEEP_ORDER.length; i++) {
+            if (keeps(KEEP_ORDER[i])) bits |= 1 << i;
+        }
+        return bits;
+    }
+
+    /** The keep options of [bits] ({@link #keepBits}), every option present. */
+    public static JSONObject keepFromBits(long bits) {
+        JSONObject keep = new JSONObject();
+        try {
+            for (int i = 0; i < KEEP_ORDER.length; i++) keep.put(KEEP_ORDER[i], (bits >> i & 1L) != 0L);
+        } catch (Exception impossible) {
+            // A boolean under a constant key can't fail.
+        }
+        return keep;
     }
 
     /** True only during a hidden visit that does not keep [option]. */

@@ -17,7 +17,7 @@ import org.json.JSONObject
  * the shell turn whole packages on and off but not one component, so the camera daemon asks the app through
  * RailsRegistrationProvider, as LauncherBundle asks the launcher for its HOME alias:
  * `content call --uri content://com.overdrive.app.rails --method serviceVisit --arg hide|show|state
- * [--extra state:i:N] [--extra keep:s:JSON]`. Only the shell and root may ask. The answer is a Bundle
+ * [--extra state:i:N] [--extra keep:i:BITS]`. Only the shell and root may ask. The answer is a Bundle
  * `{ok, state, error?}`: whether it was done, MainActivity's component state now, and why not. Beside `ok`, an
  * error tells what else went wrong: the tasks a hide could not remove from Recents (the daemon asks again), or the
  * saved visit a state could not read.
@@ -265,13 +265,19 @@ object ServiceVisitEntry {
         section != null && section.optBoolean("enabled", false) && section.optBoolean("hidden", false) &&
             !section.optBoolean("ending", false) && section.optLong("endsAtEpochMs", 0L) > now
 
-    /** The keep options a hide carries, null (ServiceVisit's defaults) when there are none or they can't be read. */
-    private fun keepOptions(keep: Any?): JSONObject? = (keep as? String)?.let {
-        try {
-            JSONObject(it)
+    /**
+     * The keep options a hide carries, null (ServiceVisit's defaults) when there are none or they can't be read: the
+     * bits of [ServiceVisit.keepBits] (an int or a long), or the JSON an older daemon sent.
+     */
+    private fun keepOptions(keep: Any?): JSONObject? = when (keep) {
+        is Int -> ServiceVisit.keepFromBits(keep.toLong())
+        is Long -> ServiceVisit.keepFromBits(keep)
+        is String -> try {
+            JSONObject(keep)
         } catch (unreadable: Exception) {
             null
         }
+        else -> null
     }
 
     /** The state a show restores: DEFAULT when none is given, else DEFAULT or ENABLED (an int or a long); null else. */

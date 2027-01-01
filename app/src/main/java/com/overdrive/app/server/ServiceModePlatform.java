@@ -301,23 +301,10 @@ interface ServiceModePlatform {
             if ("show".equals(action)) {
                 command.append(" --extra ").append(ServiceModeManager.shellQuote("state:i:" + state));
             } else if ("hide".equals(action)) {
-                command.append(" --extra ").append(ServiceModeManager.shellQuote("keep:s:" + visitKeep()));
+                // The keep options as an int: a colon in a value makes Android 11+ refuse the binding.
+                command.append(" --extra ").append(ServiceModeManager.shellQuote("keep:i:" + ServiceVisit.keepBits()));
             }
             return command.toString();
-        }
-
-        /** The visit's keep options as this daemon applied them, every option present. */
-        private static String visitKeep() {
-            JSONObject keep = new JSONObject();
-            try {
-                for (String option : new String[] {
-                        ServiceVisit.KEEP_DASHCAM, ServiceVisit.KEEP_CABIN_AUDIO, ServiceVisit.KEEP_ALERTS}) {
-                    keep.put(option, ServiceVisit.keeps(option));
-                }
-            } catch (JSONException impossible) {
-                // A boolean under a constant key can't fail.
-            }
-            return keep.toString();
         }
 
         /**
