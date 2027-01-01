@@ -17,7 +17,7 @@ function el(tag) {
     const e = {
         tagName: String(tag || 'div').toUpperCase(), children: [], parentNode: null, value: '', checked: false, disabled: false, type: '', style: {}, dataset: {}, on: {}, _text: '', _html: '',
         get className() { return [...cls].join(' '); }, set className(v) { cls.clear(); String(v).split(/\s+/).filter(Boolean).forEach(c => cls.add(c)); },
-        get textContent() { return e._text + e.children.map(c => c.textContent).join(''); }, set textContent(v) { e._text = String(v); e.children = []; },
+        writes: 0, get textContent() { return e._text + e.children.map(c => c.textContent).join(''); }, set textContent(v) { e.writes++; e._text = String(v); e.children = []; },
         get innerHTML() { return e._html; }, set innerHTML(v) { e._html = v; e._text = ''; e.children = []; },
         classList: { add: c => cls.add(c), remove: c => cls.delete(c), contains: c => cls.has(c), toggle(c, v) { if (v) cls.add(c); else cls.delete(c); } },
         appendChild(c) { c.parentNode = e; e.children.push(c); return c; }, insertBefore(c) { return e.appendChild(c); },
@@ -138,7 +138,7 @@ async function form(setup, o) {
     assert.strictEqual(p.$('bcPassword').value + p.$('bcPin').value, '');
 
     // Each refusal keeps what was typed but what was refused, with the server's words for the reasons we have none for.
-    for (const [reason, line, left] of [['signin', T.err_signin, ['', '1234']], ['pin_rejected', T.err_pin_rejected, ['pw', '']], ['no_car', T.err_no_car, ['pw', '1234']], ['no_answer', T.err_no_answer, ['pw', '1234']], ['busy', 'Server text', ['pw', '1234']]]) {
+    for (const [reason, line, left] of [['signin', T.err_signin, ['', '1234']], ['pin_rejected', T.err_pin_rejected, ['pw', '']], ['no_car', T.err_no_car, ['pw', '1234']], ['no_answer', T.err_no_answer, ['pw', '1234']], ['car_list', 'Server text', ['pw', '1234']], ['busy', 'Server text', ['pw', '1234']]]) {
         p = await form({ success: false, reason, error: 'Server text' }); await p.tap('bcGo');
         assert.strictEqual(p.text('bcNote'), line); assert.strictEqual(p.seen(), 'Form');
         assert.deepStrictEqual([p.$('bcEmail').value, p.$('bcPassword').value, p.$('bcPin').value], ['new@example.com'].concat(left));
@@ -207,7 +207,21 @@ async function form(setup, o) {
     p = await open(copy(OUT), { car: { 'signin-again': 'timeout' } });
     await p.tap('bcAct'); assert.strictEqual(p.text('bcNote'), T.err_again_time);
     await p.shown(); assert.strictEqual(p.text('bcNote'), T.err_again_time);
-    p.car.status = copy(SET); await p.shown(); assert.strictEqual(p.text('bcTitle'), T.title_ok); assert.ok(p.off('bcNote'));
+    // No second sign-in on top of it: the button only checks, until the car is signed in or the time is up.
+    assert.strictEqual(p.text('bcAct'), T.check); assert.ok(p.off('bcSecond') && ['bcChange', 'bcOff'].every(i => p.$(i).disabled));
+    await p.tap('bcAct'); await p.tap('bcOff'); assert.strictEqual(p.posts().length, 1); assert.strictEqual(p.toasts.pop(), T.err_again_time);
+    p.car.status = copy(SET); await p.tap('bcAct'); assert.strictEqual(p.text('bcTitle'), T.title_ok); assert.ok(p.off('bcNote') && p.off('bcAct'));
+    // Another sign-in is running: this one was refused, nothing of it is still under way.
+    const RUNNING = { success: false, reason: 'in_progress', error: 'Already running' };
+    p = await open(copy(OUT), { car: { 'signin-again': RUNNING } });
+    await p.tap('bcAct'); assert.strictEqual(p.text('bcNote'), 'Already running'); assert.strictEqual(p.text('bcAct'), T.again_yes);
+    p = await change(RUNNING); await p.tap('bcGo'); assert.strictEqual(p.text('bcNote'), 'Already running'); assert.ok(!p.$('bcGo').disabled);
+    // Refused after BYD took the sign-in: the car has signed its account in again.
+    p = await open(copy(OUT), { car: { setup: () => { p.car.status = copy(SET); return { success: false, reason: 'pin_rejected', error: 'x' }; } } });
+    await p.tap('bcSecondRow'); await p.tap('bcHowDone'); await p.type({ Country: 'FR', Email: 'me@example.com', Password: 'pw', Pin: '1234' });
+    await p.tap('bcGo'); await p.tap('bcBack'); assert.strictEqual(p.text('bcTitle'), T.title_ok);
+    p = await open(copy(OUT));
+    p.car.status = copy(SET); await p.shown();
     p.car.test = { success: true }; await p.tap('bcFlash'); assert.ok(!p.off('bcLightsNote')); p.lang(); assert.ok(p.off('bcLightsNote'));
     await p.tap('bcFlash'); p.car.status = Object.assign(copy(SET), { username: 'else@example.com' }); await p.shown(); assert.ok(p.off('bcLightsNote'), 'said of another account');
 
@@ -216,6 +230,7 @@ async function form(setup, o) {
     // Saved details that never worked: the words of their country, and what BYD refused is asked for.
     const SAVED = Object.assign(copy(SET), { verified: false, countryCode: 'CN' });
     p = await open(copy(SAVED), { car: { setup: { success: false, reason: 'signin', error: 'x' } } });
+    await p.tap('bcAct'); assert.strictEqual(p.text('bcPhone'), T.phone_out_if, 'the same sign-in as the retry row'); await p.tap('bcBack');
     await p.tap('bcRetry'); assert.strictEqual(p.text('bcNote'), T.err_signin_phone);
     await p.tap('bcAct'); assert.strictEqual(p.seen(), 'Form'); assert.ok(p.$('bcGo').disabled);
     await p.type({ Password: 'n' }); assert.ok(!p.$('bcGo').disabled);
@@ -223,6 +238,70 @@ async function form(setup, o) {
     await p.tap('bcBack'); await p.tap('bcRetry'); p.car.status = Object.assign(copy(SAVED), { username: '139' }); await p.shown(); await p.tap('bcAct'); assert.ok(!p.$('bcGo').disabled, 'refused for another account');
     p = await open(copy(SAVED), { car: { setup: 'timeout' } }); await p.tap('bcRetry'); p.car.status = Object.assign(copy(SAVED), { username: '139' }); await p.tap('bcAct');
     assert.strictEqual(p.text('bcNote'), T.err_time, 'still waiting, on the card too');
+    // Saving the account another device has now signs that one out: said, and asked.
+    p = await open(copy(OUT), { car: { setup: { success: true, vin: 'VIN1' } } });
+    await p.tap('bcChange'); assert.strictEqual(p.text('bcPhone'), T.phone_out);
+    p.answer = false; await p.tap('bcGo'); assert.strictEqual(p.asked[0].title, T.again_title); assert.strictEqual(p.posts().length, 0);
+    p.answer = true; await p.tap('bcGo'); assert.strictEqual(p.posts('setup').length, 1);
+    p = await change({ success: true }); p.car.status = copy(OUT); p.answer = false; await p.tap('bcGo');
+    assert.strictEqual(p.asked.length, 1, 'taken since the form was opened'); assert.strictEqual(p.posts().length, 0);
+    assert.ok(/id="bcRetry"[\s\S]*?simple\.phone_out_if[\s\S]*?<\/button>/.test(html), 'the retry row says it too');
+
+    // No answer holds after Back: "Check again" is the only action, on the form and on the card.
+    p = await open(copy(SET), { car: { setup: 'timeout' } });
+    await p.tap('bcChange'); await p.tap('bcGo'); await p.tap('bcBack');
+    assert.strictEqual(p.seen(), 'Act Rows'); assert.strictEqual(p.text('bcAct'), T.check); assert.strictEqual(p.text('bcNote'), T.err_time);
+    assert.ok(['bcChange', 'bcOff', 'bcFlash', 'bcMerge'].every(i => p.$(i).disabled));
+    await p.tap('bcChange'); await p.tap('bcOff'); await p.tap('bcFlash'); await p.tap('bcAct');
+    assert.strictEqual(p.posts().length, 1); assert.strictEqual(p.asked.length, 0); assert.strictEqual(p.toasts.pop(), T.err_time);
+    p.later = 90000; await p.tap('bcAct'); assert.strictEqual(p.text('bcLightsNote'), T.unsure); assert.ok(!p.$('bcChange').disabled && !p.$('bcOff').disabled);
+    p = await open(copy(SAVED), { car: { setup: 'timeout' } });
+    await p.tap('bcRetry'); await p.tap('bcRetry'); await p.tap('bcOff'); assert.strictEqual(p.posts().length, 1); assert.ok(p.$('bcOff').disabled);
+    p = await form('timeout'); await p.tap('bcGo'); await p.tap('bcBack');
+    assert.strictEqual(p.seen(), 'Act', 'no account to choose or remove yet'); assert.strictEqual(p.text('bcTitle'), T.title_form);
+    p.later = 90000; await p.tap('bcAct'); assert.strictEqual(p.seen(), 'Choice'); assert.strictEqual(p.toasts.pop(), T.err_not_yet);
+    // The change that got no answer and did not happen leaves the old account, and says so.
+    p = await open(copy(SET), { car: { setup: 'timeout' } });
+    await p.tap('bcChange'); await p.type({ Email: 'other@example.com', Password: 'pw', Pin: '1234' }); await p.tap('bcGo');
+    p.later = 90000; await p.tap('bcGo'); assert.strictEqual(p.text('bcNote'), T.err_not_yet + ' ' + T.kept);
+
+    // The same when the account is signed out elsewhere, or removed, where the lights row is not shown.
+    p = await open(copy(OUT), { car: { setup: 'timeout' } });
+    await p.tap('bcChange'); await p.tap('bcGo'); assert.ok(p.$('bcForm').classList.contains('is-busy'), 'locked fields look locked');
+    p.later = 90000; await p.tap('bcGo'); assert.strictEqual(p.text('bcNote'), T.err_not_yet + ' ' + T.kept); assert.ok(!p.$('bcChange').disabled);
+    p = await open(copy(SET), { car: { setup: 'timeout' } });
+    await p.tap('bcChange'); await p.tap('bcGo'); p.car.status = copy(NONE); p.later = 90000; await p.tap('bcGo'); assert.strictEqual(p.seen(), 'Choice'); assert.strictEqual(p.toasts.pop(), T.err_not_yet);
+    // What was said of one account is not said of the one classic put in its place.
+    p = await open(copy(SET), { car: { test: { success: true } } });
+    await p.tap('bcFlash'); await p.mode(''); p.car.status = Object.assign(copy(SET), { username: 'else@example.com' }); await p.C.loadStatus(); await p.mode('simple'); assert.ok(p.off('bcLightsNote'));
+    await p.tap('bcFlash'); await p.mode('advanced'); assert.ok(!p.off('bcLightsNote'), 'kept between Simple and Advanced');
+    // The tapped button is off or gone: focus goes to the title. A refused removal keeps the account and says why.
+    p = await form({ success: false, reason: 'pin_rejected', error: 'x' }); p.$('bcTitle').focused = false; await p.tap('bcGo'); assert.ok(p.$('bcTitle').focused);
+    p = await open(copy(OUT), { car: { 'signin-again': () => { p.car.status = copy(SET); return { success: true }; } } }); await p.tap('bcAct'); assert.ok(p.$('bcTitle').focused);
+    p = await open(copy(SET), { car: { clear: { success: false, error: 'Not removed' } } }); await p.tap('bcOff'); assert.strictEqual(p.toasts.pop(), 'Not removed'); assert.strictEqual(p.seen(), 'Rows');
+    p.car.clear = () => { p.car.status = copy(NONE); return { success: true }; }; await p.tap('bcOff'); assert.ok(p.$('bcChoiceTitle').focused);
+
+    // "Sign in again" refused for the saved password: the form asks for the new one.
+    p = await open(copy(OUT), { car: { 'signin-again': { success: false, reason: 'signin', error: 'x' } } });
+    await p.tap('bcAct'); assert.strictEqual(p.text('bcNote'), T.err_signin); assert.strictEqual(p.text('bcAct'), T.check_details);
+    await p.tap('bcAct'); assert.strictEqual(p.seen(), 'Form'); assert.ok(p.$('bcGo').disabled); assert.strictEqual(p.posts().length, 1);
+
+    // A live region is written only when what it says changes.
+    p = await form({ success: false, reason: 'no_car' }); await p.tap('bcGo');
+    const said = p.$('bcNote').children[0], written = p.$('bcTitle').writes;
+    await p.type({ Pin: '12345' }); assert.strictEqual(p.$('bcNote').children[0], said); assert.strictEqual(p.$('bcTitle').writes, written);
+
+    // Reached from "how", the field says which account to type, also when one is already saved.
+    p = await open(copy(OUT)); await p.tap('bcSecondRow'); await p.tap('bcHowDone'); assert.strictEqual(p.text('bcEmailHint'), T.second_hint);
+    // A new language still says why a field is asked again.
+    p = await form({ success: false, reason: 'pin_rejected', error: 'x' }); await p.tap('bcGo'); p.lang(); assert.strictEqual(p.text('bcNote'), T.err_pin_rejected);
+    assert.ok(/id="bcPassword"[^>]* data-screenshot-private/.test(html));
+
+    // A row held while an answer is awaited looks held.
+    assert.ok(/\.bc-btn:disabled \{ opacity: 0\.5;/.test(html));
+    // Chrome 58 has no :focus-visible: the ring must not depend on it.
+    assert.ok(/\.bc-btn:focus, \.bc-tile:focus \{ outline: 2px/.test(html));
+
     // Classic was filled with the account that is removed.
     p = await open(copy(SET), { car: { clear: () => { p.car.status = copy(NONE); return { success: true }; } } });
     p.$('bydEmail').value = 'car@example.com'; await p.tap('bcOff'); assert.strictEqual(p.$('bydEmail').value, '');
