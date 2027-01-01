@@ -3740,19 +3740,9 @@ public class RecordingModeManager {
         return 15;
     }
 
-    /** User-configured ACC-off SURVEILLANCE fps (camera.surveillanceTargetFps).
-     *  Falls back to the ACC-on targetFps when unset — byte-identical to the
-     *  pre-split world. Only consulted when the pipeline is in surveillance
-     *  mode; every ACC-on rung uses {@link #configuredRecordingFps()}. */
+    /** User-configured ACC-off Sentry fps, with a 10 fps floor on inherited values. */
     private int configuredSurveillanceFps() {
-        try {
-            org.json.JSONObject cam = UnifiedConfigManager.loadConfig().optJSONObject("camera");
-            if (cam != null) {
-                int accOnFallback = cam.optInt("targetFps", 15);
-                return cam.optInt("surveillanceTargetFps", accOnFallback);
-            }
-        } catch (Throwable ignored) {}
-        return 15;
+        return UnifiedConfigManager.getSurveillanceTargetFps();
     }
 
     /** The active recording flow's configured fps: surveillance fps while the

@@ -82,6 +82,67 @@ public class OemDashcamFrameTimingTest {
     }
 
     @Test
+    public void fixedRatesBelowTheHalFloorUseEvenFrameStride() {
+        for (int target : new int[]{1, 3, 7, 10, 14}) {
+            int hal = OemDashcamPipeline.fixedHalFps(target);
+            assertTrue("HAL rate stays in supported range", hal >= 15 && hal <= 60);
+            assertEquals("requested output rate", target,
+                    OemDashcamPipeline.followEncodeFps(hal, target));
+        }
+        assertEquals(22, OemDashcamPipeline.fixedHalFps(22));
+        assertEquals(60, OemDashcamPipeline.fixedHalFps(60));
+    }
+
+    @Test
+    public void followHalFpsKeepsItsSelectionAndFixedHalSupportsLowTargets() {
+        assertEquals(22, OemDashcamPipeline.followHalFps(22, 30, 22));
+        assertEquals(15, OemDashcamPipeline.followHalFps(3, 30, 3));
+        assertEquals(15, OemDashcamPipeline.followHalFps(7, 30, 7));
+        assertEquals(15, OemDashcamPipeline.followHalFps(4, 30, 4));
+        assertEquals(15, OemDashcamPipeline.followHalFps(8, 30, 8));
+        assertEquals(21, OemDashcamPipeline.fixedHalFps(7));
+        assertEquals(7, OemDashcamPipeline.followEncodeFps(21, 7));
+    }
+
+    @Test
+    public void fixedModeKeepsParkedSentryAtFifteenWhenItsTargetIsTen() throws IOException {
+        int parkedHal = OemDashcamPipeline.clampHalFps(10);
+        int parkedStrideTarget = OemDashcamPipeline.fixedModeStrideTarget(true, 10);
+        assertEquals(15, parkedHal);
+        assertEquals(0, parkedStrideTarget);
+        assertEquals(1, OemDashcamPipeline.followDrawStride(parkedHal, parkedStrideTarget));
+        assertEquals(15, OemDashcamPipeline.followEncodeFps(parkedHal, parkedStrideTarget));
+
+        int driveStrideTarget = OemDashcamPipeline.fixedModeStrideTarget(false, 10);
+        int driveHal = OemDashcamPipeline.fixedHalFps(driveStrideTarget);
+        assertEquals(10, driveStrideTarget);
+        assertEquals(10, OemDashcamPipeline.followEncodeFps(driveHal, driveStrideTarget));
+
+        String source = read("app/src/main/java/com/overdrive/app/camera/OemDashcamPipeline.java");
+        assertTrue(source.contains("sessionFollowParkedFps = fixedModeStrideTarget(true, parkedFps);"));
+        assertTrue(source.contains("if (axisFollow > 0) fps = fixedHalFps(axisFollow);"));
+    }
+
+    @Test
+    public void fixedLowDriveRateRestoresEncoderRateOnParkedAxis() throws IOException {
+        int driveHal = OemDashcamPipeline.fixedHalFps(3);
+        int driveEncode = OemDashcamPipeline.followEncodeFps(driveHal, 3);
+        int parkedHal = OemDashcamPipeline.clampHalFps(10);
+        int parkedTarget = OemDashcamPipeline.fixedModeStrideTarget(true, 3);
+        int parkedEncode = OemDashcamPipeline.followEncodeFps(parkedHal, parkedTarget);
+
+        assertEquals(3, driveEncode);
+        assertEquals(0, parkedTarget);
+        assertEquals(15, parkedEncode);
+
+        String source = read("app/src/main/java/com/overdrive/app/camera/OemDashcamPipeline.java");
+        assertTrue(source.contains("oldEncodeFps = encodeFps();"));
+        assertTrue(source.contains("newEncodeFps = encodeFps();"));
+        assertTrue(source.contains("if (enc != null && newEncodeFps != oldEncodeFps)"));
+        assertTrue(source.contains("enc.setTargetFps(newEncodeFps);"));
+    }
+
+    @Test
     public void pipelineUsesCaptureClockAndTimePacing() throws IOException {
         String src = read("app/src/main/java/com/overdrive/app/camera/OemDashcamPipeline.java");
         assertTrue(src.contains("captureClock.frameTimeNs(halTs, System.nanoTime())"));

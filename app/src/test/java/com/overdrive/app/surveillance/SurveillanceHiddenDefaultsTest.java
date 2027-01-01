@@ -155,10 +155,12 @@ public class SurveillanceHiddenDefaultsTest {
         assertTrue("storeValues() tier list differs from RecordingQuality", js.contains(tiers + "']"));
         assertEquals(GpuPipelineConfig.RecordingQuality.STANDARD, GpuPipelineConfig.RecordingQuality.fromString(null));
 
-        // Parked fps: camera.surveillanceTargetFps, else targetFps, else 15.
+        // Parked fps: explicit Sentry target, else driving target, with a 10 fps floor.
         assertFalse(root.getJSONObject("camera").has("surveillanceTargetFps"));
         assertTrue(qsh.contains("currentFps=cameraConfig.optInt(\"targetFps\",15);"));
-        assertTrue(qsh.contains("currentSurveillanceFps=cameraConfig.optInt(\"surveillanceTargetFps\",currentFps);"));
+        assertTrue(qsh.contains("currentSurveillanceFps=com.overdrive.app.config.UnifiedConfigManager.resolveSurveillanceTargetFps(cameraConfig);"));
+        assertTrue(js.contains("const sentryFps = typeof cam.surveillanceTargetFps === 'number'"));
+        assertTrue(js.contains("!== Math.max(10, Math.min(60, sentryFps));"));
 
         // Sentry layout and windshield: unset keys inherit the dashcam ones.
         assertFalse(surv.has("recordingLayout"));

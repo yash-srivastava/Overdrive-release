@@ -42,7 +42,11 @@ function fixture() {
 
 // The new interface (#1944): one Dashcam switch and one question, each tap saved at once.
 async function newInterface() {
-    const BYD = { i18n: { t: (key, v) => key + (v ? ':' + v.n : '') }, utils: { toast: (m, kind) => toasts.push(kind) } };
+    const BYD = {
+        i18n: { t: (key, v) => key === 'recording.unit_fps'
+            ? v.n + ' fps' : key + (v ? ':' + v.n : '') },
+        utils: { toast: (m, kind) => toasts.push(kind) }
+    };
     const toasts = [], posts = [], els = {};
     const element = value => ({ value, style: {}, textContent: '', classes: new Set(), dataset: {},
         setAttribute() {}, classList: { add() {}, remove() {}, toggle(c, on) { if (on) this.owner.classes.add(c); else this.owner.classes.delete(c); } } });
@@ -109,6 +113,17 @@ async function newInterface() {
     reply = (url, body) => ({ success: (body.mode || body.data.mode) !== 'DRIVE_MODE', status: '' });
     await Promise.all([page.setMode('DRIVE_MODE'), page.setMode('PROXIMITY_GUARD')]);
     assert.deepEqual([page.config.recordingMode, page.savedConfig.recordingMode], ['PROXIMITY_GUARD', 'PROXIMITY_GUARD']);
+
+    // Integer sliders preserve arbitrary camera and fixed OEM output rates.
+    page.setFps(22);
+    assert.equal(page.config.cameraFps, 22);
+    assert.equal(els.cameraFpsValue.textContent, '22 fps');
+    page._oemFpsLoaded = true;
+    page.setOemFps(3);
+    assert.deepEqual([page.config.oemFpsMode, page.config.oemFps, els.oemFpsValue.textContent],
+        ['fixed', 3, '3 fps']);
+    page.setOemFps('follow');
+    assert.equal(page.config.oemFpsMode, 'follow');
 
     // A settings read that started before the tap does not bring the old mode back.
     reply = () => ({ success: true });
@@ -182,6 +197,11 @@ async function newInterface() {
     assert.equal(cards.dl5FisheyeCard.style.display, '');
     assert.equal(page._tabLoaded('quality'), true);
     assert.equal(page._tabLoaded('capture'), true);
+
+    const oneFps = fixture();
+    oneFps.responses['/api/settings/quality'].cameraFps = 1;
+    await oneFps.page.loadConfig();
+    assert.equal(oneFps.page.config.cameraFps, 1);
 
     // Unified clip duration refreshes even if the quality timestamp did not advance.
     page.savedConfig = clone(page.config);

@@ -35,7 +35,7 @@ public class QualitySettingsCleanupTest {
 
     @Test
     public void panoFpsDoesNotOverwriteOemFps() throws Exception {
-        for (int fps : new int[]{10, 15, 20, 25, 30}) {
+        for (int fps : new int[]{1, 10, 15, 20, 22, 25, 30}) {
             JSONObject settings = new JSONObject().put("cameraFps", fps);
             assertEquals(0, QualitySettingsApiHandler.buildOemQualityDelta(settings, null, null).length());
             JSONObject delta = QualitySettingsApiHandler.buildOemQualityDelta(settings, "HIGH", "H265");
@@ -52,7 +52,11 @@ public class QualitySettingsCleanupTest {
                 .put("oemDashcam", new JSONObject().put("fps", 30));
         JSONObject delta = QualitySettingsApiHandler.buildOemQualityDelta(settings, null, null);
         assertEquals(30, delta.getInt("fps"));
+        settings.getJSONObject("oemDashcam").put("fps", 3);
+        assertEquals(3, QualitySettingsApiHandler.buildOemQualityDelta(settings, null, null).getInt("fps"));
         settings.getJSONObject("oemDashcam").put("fps", 60);
+        assertEquals(60, QualitySettingsApiHandler.buildOemQualityDelta(settings, null, null).getInt("fps"));
+        settings.getJSONObject("oemDashcam").put("fps", 61);
         assertFalse(QualitySettingsApiHandler.buildOemQualityDelta(settings, null, null).has("fps"));
     }
 

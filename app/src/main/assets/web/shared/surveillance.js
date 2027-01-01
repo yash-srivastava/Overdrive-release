@@ -637,13 +637,13 @@ BYD.surveillance = {
                     this.renderActiveEstimate();
                 }
             }
-            // ACC-off surveillance fps — SIBLING re-sync (camera.surveillanceTargetFps),
-            // falling back to camera.targetFps when unset. Same guard/pattern.
+            // ACC-off Sentry fps re-sync; inherited driving rates retain Sentry's 10 fps floor.
             if (!this.hasUnsavedChanges &&
                 uData.success && uData.config && uData.config.camera) {
-                var sfRefresh = (typeof uData.config.camera.surveillanceTargetFps === 'number')
-                    ? uData.config.camera.surveillanceTargetFps
-                    : uData.config.camera.targetFps;
+                var cameraConfig = uData.config.camera;
+                var sfRefresh = Math.max(10, typeof cameraConfig.surveillanceTargetFps === 'number'
+                    ? cameraConfig.surveillanceTargetFps
+                    : (typeof cameraConfig.targetFps === 'number' ? cameraConfig.targetFps : 15));
                 if (typeof sfRefresh === 'number' && sfRefresh !== this.config.surveillanceCameraFps) {
                     this.config.surveillanceCameraFps = sfRefresh;
                     if (this.savedConfig) this.savedConfig.surveillanceCameraFps = sfRefresh;
@@ -734,9 +734,8 @@ BYD.surveillance = {
             const data = await resp.json();
             if (data.success) {
                 this.renderCodecAvailability(data.codecAvailability, data.recordingCodecRuntime);
-                // Surveillance-specific fps + tier (fall back to the shared
-                // ACC-on value the server sends when the surveillance key is
-                // unset, so a fresh install shows the seeded default).
+                // Surveillance-specific fps + tier (the server resolves an
+                // unset Sentry value with its 10 fps inherited-rate floor).
                 this.config.surveillanceCameraFps =
                     data.surveillanceCameraFps || data.cameraFps || 15;
                 this.config.cameraFpsActual = data.cameraFpsActual || null;
@@ -1097,8 +1096,11 @@ BYD.surveillance = {
                 v.surveillanceQualityCustom = tier(cfg.surveillanceQuality) !== tier(rec.recordingQuality);
             }
             if (cfg.surveillanceCameraFps) {
+                const driveFps = typeof cam.targetFps === 'number' ? cam.targetFps : 15;
+                const sentryFps = typeof cam.surveillanceTargetFps === 'number'
+                    ? cam.surveillanceTargetFps : driveFps;
                 v.surveillanceCameraFpsCustom = Number(cfg.surveillanceCameraFps)
-                    !== (typeof cam.targetFps === 'number' ? cam.targetFps : 15);
+                    !== Math.max(10, Math.min(60, sentryFps));
             }
             if (this._layoutLoaded) {
                 v.surveillanceLayoutCustom = this._surveillanceLayout !== (rec.recordingLayout || 'standard');

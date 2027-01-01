@@ -2564,13 +2564,22 @@ object UnifiedConfigManager {
         (loadConfig().optJSONObject("camera")?.optInt("targetFps", 15) ?: 15).coerceIn(1, 60)
     } catch (t: Throwable) { 15 }
 
-    /** Parked (surveillance) recording fps the OEM DVR follows: camera.surveillanceTargetFps, else targetFps. */
+    /** Sentry fps stays at least 10 when it inherits a lower driving rate. */
     @JvmStatic
-    fun getOemFollowParkedFps(): Int = try {
-        val cam = loadConfig().optJSONObject("camera")
-        val drive = cam?.optInt("targetFps", 15) ?: 15
-        (cam?.optInt("surveillanceTargetFps", drive) ?: drive).coerceIn(1, 60)
+    fun getSurveillanceTargetFps(): Int = try {
+        resolveSurveillanceTargetFps(loadConfig().optJSONObject("camera"))
     } catch (t: Throwable) { 15 }
+
+    /** Resolve the Sentry setting while preserving its 10 fps minimum. */
+    @JvmStatic
+    fun resolveSurveillanceTargetFps(camera: JSONObject?): Int {
+        val drive = camera?.optInt("targetFps", 15) ?: 15
+        return (camera?.optInt("surveillanceTargetFps", drive) ?: drive).coerceIn(10, 60)
+    }
+
+    /** Parked (surveillance) recording fps the OEM DVR follows. */
+    @JvmStatic
+    fun getOemFollowParkedFps(): Int = getSurveillanceTargetFps()
 
     /** Opt-in: stride the warm DVR to the Proximity monitor rate while it waits. Default FALSE. */
     @JvmStatic
@@ -3347,7 +3356,8 @@ object UnifiedConfigManager {
         if (oem.has("fpsMode")) return@withConfigFileLock false
         val delta = JSONObject().put("fpsMode", OEM_FPS_MODE_FOLLOW)
         val stored = oem.optInt("fps", 30)
-        val hal = com.overdrive.app.camera.OemDashcamPipeline.followHalFps(stored, 30, getOemFollowFps())
+        val follow = getOemFollowFps()
+        val hal = com.overdrive.app.camera.OemDashcamPipeline.followHalFps(follow, stored, follow)
         if (hal != stored.coerceIn(15, 60)) delta.put("fps", hal)
         Log.i(TAG, "OEM fpsMode migration: $delta (stored fps=$stored)")
         updateSection("oemDashcam", delta)

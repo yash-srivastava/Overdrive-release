@@ -240,7 +240,7 @@ BYD.recording = {
             Object.assign(this.config, {
                 recordingQuality: data.recordingQuality || 'STANDARD',
                 recordingCodec: data.recordingCodec || 'H264',
-                cameraFps: data.cameraFps || 15,
+                cameraFps: typeof data.cameraFps === 'number' ? data.cameraFps : 15,
                 cameraFpsActual: data.cameraFpsActual || null,
                 cameraFpsClampNote: data.cameraFpsClampNote || null,
                 cameraFpsRequested: data.cameraFpsRequested || null,
@@ -688,14 +688,22 @@ BYD.recording = {
         sub.textContent = parts.filter(Boolean).join(' · ');
     },
 
+    formatFps(value) {
+        const unit = BYD.i18n && BYD.i18n.t
+            ? BYD.i18n.t('recording.unit_fps', { n: value }) : null;
+        return unit && unit !== 'recording.unit_fps' ? unit : String(value);
+    },
+
     updateUI() {
         // Single recording quality tier (replaces parallel recordingQuality + recordingBitrate).
         document.querySelectorAll('#recQualityBtns .btn-toggle').forEach(btn =>
             btn.classList.toggle('active', btn.dataset.value === this.config.recordingQuality));
         document.querySelectorAll('#codecBtns .btn-toggle').forEach(btn =>
             btn.classList.toggle('active', btn.dataset.value === this.config.recordingCodec));
-        document.querySelectorAll('#fpsBtns .btn-toggle').forEach(btn =>
-            btn.classList.toggle('active', btn.dataset.value === String(this.config.cameraFps)));
+        const fpsSlider = document.getElementById('cameraFpsSlider');
+        if (fpsSlider) fpsSlider.value = String(this.config.cameraFps);
+        const fpsValue = document.getElementById('cameraFpsValue');
+        if (fpsValue) fpsValue.textContent = this.formatFps(this.config.cameraFps);
         document.querySelectorAll('#clipDurationBtns .btn-toggle').forEach(btn =>
             btn.classList.toggle('active', btn.dataset.value === String(this.config.segmentDurationMinutes)));
 
@@ -997,9 +1005,13 @@ BYD.recording = {
     },
 
     setFps(fps) {
-        this.config.cameraFps = parseInt(fps, 10);
-        document.querySelectorAll('#fpsBtns .btn-toggle').forEach(btn =>
-            btn.classList.toggle('active', btn.dataset.value === String(fps)));
+        const value = parseInt(fps, 10);
+        if (!Number.isFinite(value) || value < 1 || value > 30) return;
+        this.config.cameraFps = value;
+        const slider = document.getElementById('cameraFpsSlider');
+        if (slider) slider.value = String(value);
+        const label = document.getElementById('cameraFpsValue');
+        if (label) label.textContent = this.formatFps(value);
         // FPS shifts the qualityEquivalent labels (bits-per-pixel-frame).
         // Re-render the per-tier subtitle locally so the user sees the
         // shift before they hit Apply (server then re-derives on next GET).
@@ -2107,7 +2119,8 @@ BYD.recording = {
             ? sdata.followEncodeFpsParked : null;
         const server = {
             oemFpsMode: sdata.fpsMode,
-            oemFps: typeof sdata.fps === 'number' ? sdata.fps : 30,
+            oemFps: typeof sdata.fps === 'number'
+                ? Math.max(1, Math.min(60, Math.round(sdata.fps))) : 30,
             oemProximityIdle: !!sdata.proximityIdleThrottle
         };
         const sc = this.savedConfig;
@@ -2132,6 +2145,10 @@ BYD.recording = {
         const val = this.config.oemFpsMode === 'follow' ? 'follow' : String(this.config.oemFps);
         document.querySelectorAll('#oemFpsBtns .btn-toggle').forEach(btn =>
             btn.classList.toggle('active', btn.dataset.value === val));
+        const slider = document.getElementById('oemFpsSlider');
+        if (slider) slider.value = String(this.config.oemFps);
+        const value = document.getElementById('oemFpsValue');
+        if (value) value.textContent = this.formatFps(this.config.oemFps);
         const note = document.getElementById('oemFpsFollowNote');
         if (note) {
             const n = this._oemFollowEncodeFps;
@@ -2159,7 +2176,7 @@ BYD.recording = {
             this.config.oemFpsMode = 'follow';
         } else {
             const f = parseInt(v, 10);
-            if (f !== 15 && f !== 30) return;
+            if (!Number.isFinite(f) || f < 1 || f > 60) return;
             this.config.oemFpsMode = 'fixed';
             this.config.oemFps = f;
         }
