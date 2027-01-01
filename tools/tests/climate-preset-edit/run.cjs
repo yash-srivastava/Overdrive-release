@@ -19,7 +19,7 @@ function element() {
         scrollIntoView() { this.scrolled = true; }
     };
 }
-const fields = ['Name', 'Temp', 'Duration', 'Airflow', 'FanSpeed', 'DriverHeat', 'PassengerHeat'];
+const fields = ['Name', 'Temp', 'Duration', 'Airflow', 'FanSpeed', 'DriverHeat', 'PassengerHeat', 'SteeringHeat'];
 const nodes = Object.fromEntries([...fields.map(field => 'kmClimatePreset' + field),
     'kmClimatePresetTitle', 'kmClimatePresetSaveLabel', 'kmClimatePresetCancelBtn',
     'kmQcList', 'kmQcEmpty'].map(id => [id, element()]));
@@ -29,7 +29,7 @@ const action = body => ({ kind: 'api', id: 'climate_preset', method: 'POST',
     path: '/api/vehicle/climate-preset', body: JSON.stringify(body) });
 const original = { id: 'winter', label: 'Winter', icon: 'snow',
     action: action({ temp: 25, durationMinutes: 30, airflowMode: 7, fanLevel: 6,
-        driverHeat: 'high', passengerHeat: 'off' }) };
+        driverHeat: 'high', passengerHeat: 'off', steeringHeat: 'on' }) };
 const other = { id: 'other', label: 'Other', action: { kind: 'vehicle', action: 'flash' } };
 const legacy = { id: 'legacy', label: 'Legacy', action: action({ temp: 20, durationMinutes: 10 }) };
 const malformed = { id: 'bad', label: 'Bad', action: { ...action({}), body: '{' } };
@@ -80,20 +80,20 @@ async function run() {
     await flush();
 
     edit(1);
-    assert.deepEqual(values(), ['Winter', '25', '30', '7', '6', 'high', 'off']);
+    assert.deepEqual(values(), ['Winter', '25', '30', '7', '6', 'high', 'off', 'on']);
     assert.equal(mode(), 'keymap.save_changes');
     assert.equal(field('Title').scrolled, true);
     assert.equal(field('CancelBtn').style.display, '');
     field('Name').value = 'Unsaved';
     km.cancelClimatePresetEdit();
-    assert.deepEqual(values(), ['', '22', '20', '2', 'keep', 'keep', 'keep']);
+    assert.deepEqual(values(), ['', '22', '20', '2', 'keep', 'keep', 'keep', 'keep']);
     assert.equal(mode(), 'keymap.climate_preset_save');
     assert.equal(posts.length, 0);
 
     edit(3);
     assert.equal(toasts.at(-1), 'keymap.climate_preset_edit_invalid');
     edit(2);
-    assert.deepEqual(values(), ['Legacy', '20', '10', 'keep', 'keep', 'keep', 'keep']);
+    assert.deepEqual(values(), ['Legacy', '20', '10', 'keep', 'keep', 'keep', 'keep', 'keep']);
     km.cancelClimatePresetEdit();
 
     edit(1);
@@ -110,7 +110,7 @@ async function run() {
     assert.equal(posts.length, 1);
     assert.equal(mode(), 'keymap.save_changes');
     assert.deepEqual(posts[0], [other, { ...original, label: 'Updated',
-        action: action({ temp: 21, durationMinutes: 30, driverHeat: 'high', passengerHeat: 'off' }) },
+        action: action({ temp: 21, durationMinutes: 30, driverHeat: 'high', passengerHeat: 'off', steeringHeat: 'on' }) },
         legacy, malformed]);
     pending(false);
     await flush();
@@ -137,6 +137,7 @@ async function run() {
     assert.equal(posts.length, 3);
     assert.equal(posts[2].length, 4);
     assert.notEqual(posts[2][3].id, 'legacy');
+    assert.equal('steeringHeat' in JSON.parse(posts[2][3].action.body), false);
     pending(true);
     await flush();
     console.log('Climate preset editing regression checks passed');
