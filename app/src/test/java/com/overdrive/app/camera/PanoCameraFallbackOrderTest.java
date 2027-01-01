@@ -106,6 +106,19 @@ public class PanoCameraFallbackOrderTest {
     }
 
     @Test
+    public void frameFifteenChecksTheStripBeforeSelectingAnAutoProbeCandidate() throws IOException {
+        String source = read("app/src/main/java/com/overdrive/app/camera/PanoramicCameraGpu.java");
+        int start = source.indexOf("if (frameCounter == 15 &&");
+        int guard = source.indexOf("PanoCameraFallbackOrder.notAStrip(", start);
+        int accept = source.indexOf("if (hasData && isPanoramic)", start);
+        int fallback = source.indexOf("lastDataCameraId = currentId", start);
+        int callback = source.indexOf("probeCallback.onCameraFound(", start);
+        assertTrue(start > 0 && guard > start && guard < accept);
+        assertTrue("the strip check must protect both the fallback and the validated save",
+                accept < fallback && fallback < callback);
+    }
+
+    @Test
     public void frameFiftyChecksTheStripBeforeItSavesTheCameraAsValidated() throws IOException {
         String source = read("app/src/main/java/com/overdrive/app/camera/PanoramicCameraGpu.java");
         int start = source.indexOf("if (frameCounter == 50 && !autoProbeCameras");
