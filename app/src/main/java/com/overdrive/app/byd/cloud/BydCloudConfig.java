@@ -219,8 +219,7 @@ public final class BydCloudConfig {
                                           String signPassword, String commandPwd,
                                           String rawPassword,
                                           String vin, String countryCode, String language,
-                                          String region, String energyType,
-                                          boolean cloudDataMerge) {
+                                          String region, String energyType) {
         JSONObject bydCloud = new JSONObject();
         try {
             bydCloud.put("enabled", true);
@@ -251,7 +250,6 @@ public final class BydCloudConfig {
                     ? language.trim()
                     : BydCloudRegionCatalog.languageForCountryCode(normalizedCountryCode));
             bydCloud.put("region", normalizedRegion);
-            bydCloud.put("cloudDataMerge", cloudDataMerge);
             if (energyType != null && !energyType.isEmpty()) {
                 bydCloud.put("energyType", energyType);
             }
@@ -261,10 +259,19 @@ public final class BydCloudConfig {
         return UnifiedConfigManager.updateSection("bydCloud", bydCloud);
     }
 
+    private static int clears;
+
+    /** Grows at each removal of the account: a sign-in that started before one must not save after it. */
+    public static synchronized int clearCount() {
+        return clears;
+    }
+
     /**
      * Clear stored credentials.
+     * @return false when they could not be removed.
      */
-    public static void clearCredentials() {
+    public static synchronized boolean clearCredentials() {
+        clears++;
         JSONObject bydCloud = new JSONObject();
         try {
             bydCloud.put("enabled", false);
@@ -275,6 +282,6 @@ public final class BydCloudConfig {
             bydCloud.put("rawPassword", "");
             bydCloud.put("vin", "");
         } catch (Exception ignored) {}
-        UnifiedConfigManager.updateSection("bydCloud", bydCloud);
+        return UnifiedConfigManager.updateSection("bydCloud", bydCloud);
     }
 }
