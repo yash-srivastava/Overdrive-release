@@ -2514,12 +2514,22 @@
             this.setStagePhase('busy');
             this.markStreamConnecting();
 
+            // A camera tap can precede both initialization and the saved preset.
+            // Never persist the placeholder or let auto-start replace that choice.
+            if (pendingSavedQuality !== null) {
+                this.autoStartRequested = true;
+                await liveViewI18nReady;
+                await pendingSavedQuality;
+                if (superseded() || !selectionIsCurrent()) return false;
+            }
+
             // 1. Set quality
             var _qSel = document.getElementById('qualitySelector');
             const quality = (_qSel && _qSel.value) || 'LOW';
             try {
                 const qRes = await fetch('/api/stream/quality/' + quality, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
                 const qData = await qRes.json();
+                if (superseded() || !selectionIsCurrent()) return false;
                 if (qData.fps) this.activeFps = qData.fps;
             } catch(e) {}
             if (superseded() || !selectionIsCurrent()) return false;
@@ -3012,25 +3022,13 @@
         };
         
         async function loadSavedStreamQuality() {
+            // The shared init hook and page startup must wait for the same read.
+            if (pendingSavedQuality) return pendingSavedQuality;
+            pendingSavedQuality = readSavedStreamQuality();
             try {
-                const res = await fetch('/api/stream/quality');
-                const data = await res.json();
-                if (data.success && data.current) {
-                    const select = document.getElementById('qualitySelector');
-                    if (select) {
-                        select.value = data.current;
-                        BYD.stream.selectedQuality = data.current;
-                        if (BYD.qualityMenu) BYD.qualityMenu.sync();
-                    }
-                    const preset = (data.options || []).find(
-                        option => option.id === data.current);
-                    if (preset && preset.fps) {
-                        BYD.stream.activeFps = preset.fps;
-                    }
-                }
-            } catch (e) {
-                console.log('[Init] Using default quality');
+                await pendingSavedQuality;
             } finally {
+                pendingSavedQuality = null;
                 // The HTML default is only a placeholder. Reveal the control
                 // after the saved-quality request settles, even on failure.
                 const menu = document.getElementById('qualityMenu');
@@ -3039,6 +3037,39 @@
                     menu.removeAttribute('aria-busy');
                 }
             }
+        }
+
+        // Undefined before init, a promise during the read, null after settlement.
+        let pendingSavedQuality;
+        BYD.stream.loadSavedQuality = loadSavedStreamQuality;
+
+        async function readSavedStreamQuality() {
+            const owner = BYD.stream._qualityRequestId;
+            // Keep a second chance for transient failures without racing two GETs.
+            for (let attempt = 0; attempt < 2; attempt++) {
+                let data;
+                try {
+                    const res = await fetch('/api/stream/quality');
+                    if (res.ok) data = await res.json();
+                } catch (e) {
+                    // A failed read can still use the HTML default.
+                }
+                if (owner !== BYD.stream._qualityRequestId) return;
+                if (!data || !data.success || !data.current) continue;
+                const select = document.getElementById('qualitySelector');
+                if (select) {
+                    select.value = data.current;
+                    BYD.stream.selectedQuality = data.current;
+                    if (BYD.qualityMenu) BYD.qualityMenu.sync();
+                }
+                const preset = Array.isArray(data.options) && data.options.find(
+                    option => option && option.id === data.current);
+                if (preset && preset.fps) {
+                    BYD.stream.activeFps = preset.fps;
+                }
+                return;
+            }
+            console.log('[Init] Using default quality');
         }
 
         // i18n must load before first paint. Once the shared modules and the
