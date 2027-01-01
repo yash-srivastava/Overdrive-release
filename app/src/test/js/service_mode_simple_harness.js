@@ -32,7 +32,7 @@ function el(tag) {
         all: t => e.children.reduce((l, c) => l.concat(c.tagName === t ? [c] : [], c.all(t)), []),
         querySelectorAll: s => (s === 'input' ? e.all('INPUT') : s === 'input[data-package]:checked' ? e.all('INPUT').filter(i => i.checked) : []),
         querySelector: s => e.children.find(c => c.className.split(' ').includes(s.slice(1))) || null,
-        focus() { e.focused = true; },
+        focus() { if (!e.disabled) e.focused = true; },
         getBoundingClientRect: () => ({ top: 0, bottom: 0 })
     };
     return e;
@@ -75,9 +75,10 @@ async function open(car, o) {
     };
     const fetch = async (url, options) => {
         const post = options.method === 'POST', name = url.split('/').pop(), key = post && name === 'preset' ? 'save' : name;
-        if (key === 'save' && !car.save) { Object.assign(car.preset, JSON.parse(options.body)); car.save = () => ({ success: true, preset: car.preset }); }
+        const kept = key === 'save' && !car.save;
+        if (kept) Object.assign(car.preset, JSON.parse(options.body));
         env.calls.push(post ? { post: name, body: JSON.parse(options.body) } : { get: name });
-        const a = await (typeof car[key] === 'function' ? car[key]() : car[key]);
+        const a = kept ? { success: true, preset: car.preset } : await (typeof car[key] === 'function' ? car[key]() : car[key]);
         if (a === 'offline') throw new TypeError('Failed to fetch');
         const body = a === 'fail' ? { success: false, error: 'Not ready' } : a && a.error ? a
             : key === 'preset' ? { success: true, preset: a, ownerPin: o.pin } : key === 'apps' ? { success: true, apps: a } : a || { success: true };
@@ -179,9 +180,72 @@ async function open(car, o) {
     assert.ok(p.asked[0].title === 'Hide your apps now?' && p.asked[0].confirmLabel === 'Hide my apps' && /^Your apps come back/.test(p.asked[0].body), 'only apps: nothing of OverDrive is said to pause');
     // A full pause, saved by its start, is still one the next time.
     p = await open({ preset: preset({ disabledFeatures: but('dashcam') }) }); assert.ok(/most of its other features pause/.test(p.text('svWhat')));
-    // One switch, one answer, whichever visit it is for.
-    p = await open({ preset: preset({ hidden: true, disabledFeatures: ['updates'] }) }); p.$('svDashcam').flip(false); p.$('svLeave').flip(true);
-    assert.ok(!p.$('svDashcam').checked && /Dashcam paused/.test(p.text('svSummary')));
+    // A hidden visit's dashcam switch leaves what a pause stops as it was.
+    p = await open({ preset: preset({ hidden: true, disabledFeatures: ['updates'] }) }); p.$('svDashcam').flip(false); await wait();
+    assert.deepStrictEqual(p.posts('preset')[0].body, { keep: { dashcam: false, cabin_audio: false, alerts: true } });
+    p.$('svLeave').flip(true);
+    assert.ok(p.$('svDashcam').checked && /Dashcam kept/.test(p.text('svSummary')));
+
+    // Only apps hidden last time: nothing of OverDrive pauses, now or for Telegram.
+    p = await open({ preset: preset({ hiddenPackages: ['com.example.video'] }) });
+    assert.ok(p.text('svStart') === 'Hide my apps' && p.$('svLeave').checked && /Nothing is picked/.test(p.text('svWhat')));
+    await p.tap('svStart');
+    let body = p.posts('start')[0].body;
+    assert.deepStrictEqual([body.hidden, body.hiddenPackages, body.disabledFeatures], [false, ['com.example.video'], []]);
+    p = await open({ preset: preset({ hiddenPackages: ['com.example.video'] }) }); p.$('svDashcam').flip(false); await wait();
+    assert.deepStrictEqual(p.posts('preset')[0].body.disabledFeatures, ['dashcam'], 'stopping the dashcam is then a pick');
+
+    // "Leave OverDrive on the screen" is saved as it changes, and Advanced shows what is saved.
+    p = await open({ preset: preset({ hidden: true }) }); p.$('svLeave').flip(true); await wait();
+    assert.deepStrictEqual(p.posts().map(c => c.body), [{ hidden: false, disabledFeatures: but('dashcam') }]);
+    let q = await open({ preset: p.car.preset }); assert.ok(q.$('svLeave').checked && q.text('svStart') === 'Pause OverDrive', 'still on after a reload');
+    await p.mode('advanced'); assert.ok(!p.$('smHideOverDrive').checked && p.car.preset.hidden === false);
+    for (const [saved, was] of [[{ hidden: true }, false], [{}, false], [{ disabledFeatures: ['updates'] }, true]]) {
+        p = await open({ save: 'fail', preset: preset(saved) }); p.$('svLeave').flip(!was); await wait();
+        assert.ok(p.$('svLeave').checked === was && p.$('smHideOverDrive').checked === !!saved.hidden && p.toasts[0] === 'Not ready', JSON.stringify(saved));
+    }
+
+    // Nothing about a start is said before the saved choices are read.
+    let read; p = await open({ preset: new Promise(r => { read = r; }) });
+    assert.deepStrictEqual(['svWait', 'svMain', 'svSentry', 'svOptions'].map(i => p.$(i).hidden), [false, true, true, true]);
+    read(preset({ disabledFeatures: ['updates'] })); await wait();
+    assert.ok(p.$('svWait').hidden && !p.$('svMain').hidden && p.text('svStart') === 'Pause OverDrive');
+
+    // The key combo being saved: a start, or a return to the page, waits for it and keeps what was ticked.
+    let saveKeys; p = await open({ preset: preset({ hidden: true, exitKeys: [88, 88, 88] }), save: () => new Promise(r => { saveKeys = () => r({ success: true, preset: p.car.preset }); }) });
+    p.$('svAppsList').all('INPUT')[0].flip(true);
+    for (const id of ['svKeysChange', 'smComboDefault', 'smComboSave']) await p.tap(id);
+    p.car.preset.exitKeys = [87, 87, 87, 88, 88, 88];
+    await p.shown(); await p.tap('svStart');
+    assert.ok(!p.asked.length && p.text('svAppsValue') === '1 app', 'waiting');
+    saveKeys(); await wait();
+    assert.ok(p.asked.length === 1 && /Next track ×3/.test(p.asked[0].body) && !p.toasts.some(t => /Something changed/.test(t)), String(p.toasts));
+    assert.deepStrictEqual(p.posts('start')[0].body.hiddenPackages, ['com.example.music']);
+
+    // Live regions are written when their words change, not at every draw; the focus follows the card.
+    p = await open({}); await p.tap('svStart');
+    assert.ok(p.$('svVisitTitle').focused, 'after a start');
+    const builds = ids => ids.map(i => p.$(i).builds);
+    let said = builds(['svVisitTitle', 'svVisitSub']); p.car.status = visit(); p.tick(); await wait(); p.tick(); await wait();
+    assert.deepStrictEqual(builds(['svVisitTitle', 'svVisitSub']), said);
+    p.car.end = () => { p.car.status = OFF; return OFF; }; await p.tap('svEnd'); await wait();
+    assert.ok(p.$('svStart').focused, 'after the end, once the choices are read again');
+    p = await open({ apps: 'fail', preset: preset({ hidden: true, hiddenPackages: ['com.example.video'] }) });
+    said = builds(['svAppsNote', 'svAppsFailText']); await p.tap('svOptionsBtn');
+    assert.deepStrictEqual(builds(['svAppsNote', 'svAppsFailText']), said);
+
+    // The ADB rescue of classic: in Details during the visit, on the card while restoring.
+    const rescue = { hiddenPackages: ['a.b'], rescueScriptPath: '/x/rescue.sh' };
+    p = await open({ status: visit(rescue) });
+    assert.ok(!p.$('svRescue').hidden && p.$('svRescue').parentNode === p.$('svDetailsBody') && /can't end the visit itself.* sh \/x\/rescue\.sh\./.test(p.text('svRescue')), p.text('svRescue'));
+    p = await open({ status: visit(Object.assign({ active: false, restoring: true, lastError: 'a.b: still off' }, rescue)) });
+    assert.ok(!p.$('svRescue').hidden && p.$('svRescue').parentNode === p.$('svVisit') && /sh \/x\/rescue\.sh/.test(p.text('svRescue')));
+    p = await open({ status: visit({ hidden: false, disabledFeatures: ['updates'] }) });
+    assert.ok(p.$('svRescue').hidden, 'nothing an uninstall would leave behind');
+
+    // The year is the car's: west of UTC, Dec 31 ends in January there.
+    p = await open({ status: visit({ timeZoneId: 'America/Los_Angeles', endsAtEpochMs: Date.UTC(2027, 0, 1, 7, 59, 59) }) });
+    assert.strictEqual(p.text('svVisitSub'), 'Until the end of Thursday, Dec 31');
 
     // A choice is saved as it changes, nothing else with it; not saved, the switch goes back and says so.
     p = await open({}); p.$('svSound').flip(true); await wait();
@@ -189,6 +253,32 @@ async function open(car, o) {
     await p.tap('svStart'); assert.ok(p.posts('start').length === 1 && !p.toasts.length, 'its own save is not a change made elsewhere');
     await p.mode('advanced'); p.$('smKeepDashcam').flip(false); await wait(40);
     assert.strictEqual(p.posts('preset')[1].body.hidden, true, 'a later save does not undo what the start saved');
+    // After a hidden visit with one app and no picks, Leave shows what the car now holds: that app, nothing paused.
+    p = await open({ preset: preset({ hidden: true, hiddenPackages: ['com.example.video'] }) }); p.$('svLeave').flip(true); await wait();
+    assert.ok(p.text('svStart') === 'Pause OverDrive' && /most of its other features/.test(p.text('svWhat')));
+    // Saved apps all gone: the same default whichever interface opened first.
+    // Only apps: the switch off and on again is back where it was, and the button does not change name while the list loads.
+    p = await open({ preset: preset({ hiddenPackages: ['com.example.video'] }) }); assert.strictEqual(p.text('svStart'), 'Hide my apps');
+    p.$('svLeave').flip(false); await wait(); p.$('svLeave').flip(true); await wait();
+    assert.strictEqual(p.text('svStart'), 'Hide my apps'); assert.deepStrictEqual(p.car.preset.disabledFeatures, []);
+    p = await open({ preset: preset({ hiddenPackages: ['com.example.video'] }), apps: 'fail' }); assert.ok(p.text('svStart') === 'Hide my apps' && p.$('svStart').disabled);
+    for (const ui of ['simple', 'advanced']) { p = await open({ preset: preset({ hiddenPackages: ['com.example.gone'] }) }, { ui }); if (ui !== 'simple') await p.mode('simple'); assert.ok(p.$('svLeave').checked, ui); }
+    // Start while a keep switch's save fails: nothing is asked or sent.
+    for (const id of ['svSound', 'svDashcam']) {
+        let no; p = await open({ save: () => new Promise(r => { no = () => r('fail'); }), preset: preset({ hidden: true }) });
+        p.$(id).flip(!p.$(id).checked); const tapped = p.tap('svStart'); await wait(); no(); await tapped; await wait(); assert.ok(!p.asked.length && !p.posts('start').length, id);
+    }
+    // Start during that save, which then fails: the other kind of visit is not offered instead.
+    let fail; p = await open({ save: () => new Promise(r => { fail = () => r('fail'); }), preset: preset({ hidden: true }) }); p.$('svLeave').flip(true); const going = p.tap('svStart');
+    await wait(); fail(); await going; await wait(); assert.ok(!p.asked.length && p.toasts[0] === 'Not ready' && p.text('svStart') === 'Hide OverDrive');
+    // The saved picks and the saved switch differ: a failed save goes back to the picks.
+    for (const [picks, kept] of [[['updates'], true], [['updates', 'dashcam'], false]]) {
+        p = await open({ save: 'fail', preset: preset({ disabledFeatures: picks, keep: { dashcam: !kept, cabin_audio: false, alerts: true } }) });
+        assert.strictEqual(p.$('svDashcam').checked, kept); p.$('svDashcam').flip(!kept); await wait(); assert.strictEqual(p.$('svDashcam').checked, kept);
+    }
+    // The last pick taken off, then put back: saved both times.
+    p = await open({ preset: preset({ disabledFeatures: ['dashcam'] }) }); p.$('svDashcam').flip(true); await wait(); p.$('svDashcam').flip(false); await wait();
+    assert.deepStrictEqual(p.posts('preset').map(c => c.body.disabledFeatures), [[], ['dashcam']]);
     for (const [bad, said] of [['offline', "Can't reach the car."], ['fail', 'Not ready']]) {
         p = await open({ save: bad, preset: preset({ disabledFeatures: ['updates'] }) }); p.$('svDashcam').flip(false); await wait();
         assert.ok(p.$('svDashcam').checked && !p.page.ownFeatures.has('dashcam') && p.toasts[0] === said, String(p.toasts));
@@ -309,7 +399,7 @@ async function open(car, o) {
     assert.strictEqual(p.text('svStart'), 'Hide OverDrive');
     p = await open({ preset: preset({ hidden: true }) }); p.$('svLeave').flip(true); await p.mode('advanced');
     assert.ok(!p.$('smHideOverDrive').checked && !p.$('smPauseUpdates').disabled, 'one by one can be picked');
-    p.$('smPauseUpdates').flip(true); await p.mode('simple');
+    p.$('smPauseUpdates').flip(false); await p.mode('simple');
     assert.ok(p.text('svStart') === 'Pause OverDrive' && /Only what you picked/.test(p.text('svWhat')));
     await p.mode('advanced'); p.$('smHideOverDrive').flip(true); await p.mode('simple'); assert.strictEqual(p.text('svStart'), 'Hide OverDrive');
     for (const ui of [null, 'advanced']) {
@@ -321,7 +411,7 @@ async function open(car, o) {
     // Texts: every key used exists, every key is used; the oldest car browser reads the script.
     const keys = en.service_mode.simple, used = new Set();
     for (const m of (html + simpleJs).matchAll(/service_mode\.simple\.([a-z_]+)/g)) used.add(m[1]);
-    for (const m of simpleJs.matchAll(/\b(?:ts|count)\(((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)/g)) for (const k of m[1].matchAll(/'([a-z_]+)'/g)) used.add(k[1]);
+    for (const m of simpleJs.matchAll(/\b(?:ts|count)\(((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)/g)) for (const k of m[1].replace(/=== '[a-z]+'/g, '').matchAll(/'([a-z_]+)'/g)) used.add(k[1]);
     for (const k of used) assert.ok(k in keys, 'missing text ' + k);
     for (const k of Object.keys(keys)) assert.ok(used.has(k), 'unused text ' + k);
     assert.ok(!/\?\.[a-z(\[]|\?\?|\.replaceAll\(|\.flat\(|\.\.\.[a-z]/.test(simpleJs));

@@ -13,6 +13,7 @@
     <style>
         .sm-page [hidden] { display: none !important; }
         .sm-path { word-break: break-all; }
+        #svVisitTitle:focus { outline: none; }
         .sm-note { padding: 12px 0 4px; }
         .sm-hero .r-hero-sub:empty { display: none; }
         #smActiveDetails .setting-row:first-child { padding-top: 4px; }
@@ -190,14 +191,14 @@
                                 <div id="svAppsList"></div>
                                 <div class="sv-in sv-foot"><span class="ts-hint" id="svAppsNote" aria-live="polite"></span><button type="button" class="btn btn-secondary" id="svAppsRetry" data-i18n="common.retry" hidden>Retry</button></div>
                             </div>
-                            <label class="rec-row"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M10 15V9M14 15V9"/></svg><span class="rec-row-text"><span data-i18n="service_mode.simple.leave">Leave OverDrive on the screen</span><small class="ts-hint" data-i18n="service_mode.simple.leave_desc">It only stops acting on the car by itself.</small></span><span class="toggle-switch"><input type="checkbox" id="svLeave"><span class="toggle-slider"></span></span></label>
+                            <label class="rec-row"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M10 15V9M14 15V9"/></svg><span class="rec-row-text"><span data-i18n="service_mode.simple.leave">Leave OverDrive on the screen</span><small class="ts-hint" data-i18n="service_mode.simple.leave_desc">The text at the top says what pauses. The blind-spot view still works.</small></span><span class="toggle-switch"><input type="checkbox" id="svLeave"><span class="toggle-slider"></span></span></label>
                             <div class="rec-row" id="svKeysRow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="3"/><path d="M12 15v7M9 12H2M15 12h7"/></svg><span class="rec-row-text"><span data-i18n="service_mode.simple.keys_title">Bring it back from the steering wheel</span><small class="ts-hint" id="svKeysNote"></small><span class="sm-combo" id="svKeys"></span></span><button type="button" class="btn btn-secondary" id="svKeysChange" data-i18n="service_mode.hide_combo_change">Change</button></div>
                             <div id="svEditor"></div>
-                            <div class="sv-in" id="svFinds"><b data-i18n="service_mode.simple.finds_title">What the garage can still find</b><ul><li data-i18n="service_mode.simple.finds_settings">OverDrive in the car's Android settings</li><li data-i18n="service_mode.simple.finds_recordings">The Overdrive recordings folder in the car's storage</li><li data-i18n="service_mode.simple.finds_messages">OverDrive messages, by swiping down from the top of the screen</li></ul></div>
+                            <div class="sv-in" id="svFinds"><b data-i18n="service_mode.simple.finds_title">What the garage can still find</b><ul><li data-i18n="service_mode.simple.finds_settings">OverDrive in the car's Android settings</li><li data-i18n="service_mode.simple.finds_recordings">The Overdrive recordings folder in the car's storage</li><li data-i18n="service_mode.simple.finds_messages">OverDrive notifications, by swiping down from the top of the screen</li></ul></div>
                         </div>
                     </div>
                     <div class="card" id="svVisit" hidden>
-                        <div class="sv-top"><span class="sv-chip" id="svVisitIcon"></span><div role="status"><h2 id="svVisitTitle"></h2><p id="svVisitSub"></p></div><button type="button" class="btn btn-primary" id="svEnd"></button></div>
+                        <div class="sv-top"><span class="sv-chip" id="svVisitIcon"></span><div role="status"><h2 id="svVisitTitle" tabindex="-1"></h2><p id="svVisitSub"></p></div><button type="button" class="btn btn-primary" id="svEnd"></button></div>
                         <div id="svRows"></div>
                     </div>
                     <div class="card" id="svDetails" hidden>
@@ -206,6 +207,7 @@
                             <div class="sv-in" id="svVisitKeysBox"><b data-i18n="service_mode.simple.keys_title">Bring it back from the steering wheel</b><small class="ts-hint" id="svVisitKeysNote"></small><div class="sm-combo" id="svVisitKeys"></div></div>
                             <div id="svFacts"></div>
                             <div class="sv-in"><b data-i18n="service_mode.simple.no_uninstall">Do not uninstall OverDrive during the visit</b><small class="ts-hint" data-i18n="service_mode.simple.no_uninstall_desc">Hidden apps may not come back by themselves.</small></div>
+                            <div class="sv-in ts-hint" id="svRescue" hidden></div>
                         </div>
                     </div>
                 </div>
@@ -597,8 +599,8 @@
     <script src="../shared/auth.js?v=20"></script>
     <script src="../shared/core.js?v=34"></script>
     <script src="../shared/update-flow.js?v=8"></script>
-    <script src="../shared/service-mode.js?v=12"></script>
-    <script src="../shared/service-mode-simple.js?v=1"></script>
+    <script src="../shared/service-mode.js?v=13"></script>
+    <script src="../shared/service-mode-simple.js?v=2"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');

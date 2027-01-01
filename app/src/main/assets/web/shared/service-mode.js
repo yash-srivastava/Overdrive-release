@@ -57,6 +57,8 @@
         busy: false,
         statusTimer: null,
         presetTimer: null,
+        // The key combo's save under way: the Simple page starts nothing before it.
+        comboSaving: null,
         lastStatus: null,
         appsLoaded: false,
         // Whether an owner PIN guards the on-car exit, as the car says (null: not known).
@@ -774,7 +776,7 @@
                 keys.length = 0;
                 DEFAULT_EXIT_KEYS.forEach(code => keys.push(code));
             }));
-            this.byId('smComboSave').addEventListener('click', () => this.saveCombo());
+            this.byId('smComboSave').addEventListener('click', () => { this.comboSaving = this.saveCombo(); });
             this.renderCombo();
             await this.load();
         }
