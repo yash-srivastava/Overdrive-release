@@ -547,6 +547,11 @@ public class TripAnalyticsManager {
             public double getRecordedDistanceKm() {
                 return recorder != null ? recorder.getTotalDistanceKm() : 0;
             }
+
+            @Override
+            public double getVehicleDistanceKm() {
+                return recorder != null ? recorder.getVehicleDistanceKm() : 0;
+            }
         });
 
         // Recorder
@@ -986,7 +991,10 @@ public class TripAnalyticsManager {
         //    ordering is the fix for efficiency/consistency scoring on a
         //    different unit axis than stored history. Used again below for cost.
         double energyUsed = resolveTripEnergyKwh(trip);
-        if (trip.distanceKm > 0) {
+        trip.resolvedEnergyKwh = Math.max(0, energyUsed);
+        boolean standardStats = TripDetector.isLongEnough(trip.durationSeconds * 1000L,
+                trip.distanceKm, false);
+        if (standardStats && trip.distanceKm > 0) {
             // Assign unconditionally, including 0. This resolution is authoritative
             // and supersedes the provisional rate the detector computed at finalize
             // time. Leaving a stale value in place when this resolves to 0 was a
@@ -995,6 +1003,8 @@ public class TripAnalyticsManager {
             // survived into the rollup totals and the efficiency score — the exact
             // corruption the gate exists to stop.
             trip.energyPerKm = energyUsed / trip.distanceKm;
+        } else {
+            trip.energyPerKm = 0;
         }
 
         // 3. Compute scores — all five DNA axes in a single pass. Consistency is
@@ -1007,13 +1017,14 @@ public class TripAnalyticsManager {
                 ? readJournalElevation(new File(telemetryPath), trip.endTime) : null;
         boolean diLink5Scoreable = !diLink5 || (samples != null && TripScoreEngine.hasDiLink5ScoringCoverage(
                 TripScoreEngine.scoreableSeconds(samples), trip.durationSeconds));
-        if (scoreEngine != null && samples != null && !samples.isEmpty() && diLink5Scoreable) {
+        if (standardStats && scoreEngine != null && samples != null && !samples.isEmpty()
+                && diLink5Scoreable) {
             if (journalElevation != null) {
                 scoreEngine.computeSummary(trip, samples, journalElevation[0], journalElevation[1]);
             } else {
                 scoreEngine.computeSummary(trip, samples);
             }
-        } else if (journalElevation != null) {
+        } else if (standardStats && journalElevation != null) {
             TripScoreEngine.applyElevation(trip, journalElevation[0], journalElevation[1]);
         }
 

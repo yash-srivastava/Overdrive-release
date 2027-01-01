@@ -37,6 +37,11 @@ public class TripDetector {
     static final long GPS_SPEED_MAX_AGE_MS = 10_000;
     static final long MIN_TRIP_DURATION_MS = 60_000;  // 1 minute
     static final double MIN_TRIP_DISTANCE_KM = 0.2;   // 200 meters
+    // A move the car's own sensors saw is a trip from 10 s and 20 m, such as a car moved in a
+    // garage or at a dealership (#2898). GPS alone keeps the floors above: parked jitter
+    // adds about 0.18 km a minute.
+    static final long MIN_SENSED_TRIP_DURATION_MS = 10_000;
+    static final double MIN_SENSED_TRIP_DISTANCE_KM = 0.02;
 
     // State machine
     enum State { IDLE, ACTIVE, PARK_PENDING }
@@ -45,8 +50,9 @@ public class TripDetector {
     private volatile TripRecord activeTrip;
     private TripListener listener;
 
-    // Odometer reading at trip start (km), -1 if unavailable
+    // Odometer reading and its register step at trip start, -1 if unavailable
     private double startOdometerKm = -1;
+    private double startOdometerStepKm = -1;
 
     // Time when gear first went to P (for accurate end time, excluding debounce)
     private volatile long parkStartTime = 0;
@@ -87,6 +93,8 @@ public class TripDetector {
         void onTripDiscarded(TripRecord trip, String reason);
         /** Called before finalization to get the GPS distance from the recorder. */
         default double getRecordedDistanceKm() { return 0; }
+        /** Distance (km) added by the car's own speed; GPS speed does not count. */
+        default double getVehicleDistanceKm() { return 0; }
     }
 
     /**
@@ -301,7 +309,9 @@ public class TripDetector {
 
         // Read start odometer
         try {
-            startOdometerKm = OdometerReader.getInstance().readOdometerKm();
+            OdometerReader.Reading startReading = OdometerReader.getInstance().readOdometer();
+            startOdometerKm = startReading != null ? startReading.km : -1;
+            startOdometerStepKm = startReading != null ? startReading.stepKm : -1;
             if (startOdometerKm > 0) {
                 // Persist the absolute reading for display (distanceKm is the
                 // delta; this is the odometer value shown on the trip card).
@@ -311,6 +321,7 @@ public class TripDetector {
         } catch (Exception e) {
             logger.warn("Failed to read start odometer: " + e.getMessage());
             startOdometerKm = -1;
+            startOdometerStepKm = -1;
         }
 
         // Read external temperature. NORMALIZED TELEMETRY FIRST: the collector
@@ -453,8 +464,13 @@ public class TripDetector {
 
         // Compute distance: prefer odometer delta (exact), fallback to GPS haversine
         double endOdometerKm = -1;
+        double endOdometerStepKm = -1;
         try {
-            endOdometerKm = OdometerReader.getInstance().readOdometerKm();
+            OdometerReader.Reading endReading = OdometerReader.getInstance().readOdometer();
+            if (endReading != null) {
+                endOdometerKm = endReading.km;
+                endOdometerStepKm = endReading.stepKm;
+            }
             if (endOdometerKm > 0) {
                 // Persist the absolute end reading for display (paired with the
                 // start snapshot; the card shows start→end, distanceKm the delta).
@@ -466,7 +482,8 @@ public class TripDetector {
 
         // Whether the start/end pair is self-consistent enough to display.
         boolean odometerPairTrusted = false;
-        if (startOdometerKm > 0 && endOdometerKm > startOdometerKm) {
+        if (odometerPairTrusted(startOdometerKm, startOdometerStepKm, endOdometerKm,
+                endOdometerStepKm)) {
             double odoDelta = endOdometerKm - startOdometerKm;
             // Sanity-gate the delta against what the elapsed time physically allows
             // (200 km/h ceiling, +1 km of slack so rounding never rejects a short
@@ -540,8 +557,22 @@ public class TripDetector {
         // DI5: the car's own trip counters, when they followed the whole trip, replace our figures.
         applyDiLink5Counters();
 
-        // Compute efficiency if we have distance
-        if (activeTrip.distanceKm > 0) {
+        // The car's own speed added up to at least 20 m: that is the short-move rule,
+        // shared with recovery. GPS distance and odometer rounding do not count.
+        double vehicleKm = 0;
+        if (listener != null) {
+            try {
+                vehicleKm = listener.getVehicleDistanceKm();
+            } catch (Exception e) {
+                logger.warn("Failed to read vehicle speed evidence: " + e.getMessage());
+            }
+        }
+        boolean carSawMove = vehicleKm >= MIN_SENSED_TRIP_DISTANCE_KM;
+
+        // Compute efficiency if we have distance and the trip clears the old floors.
+        if (activeTrip.distanceKm > 0
+                && isLongEnough(activeTrip.durationSeconds * 1000L, activeTrip.distanceKm,
+                        false)) {
             // Prefer kWh-based efficiency (direct BMS measurement)
             double energyUsed = activeTrip.getEnergyUsedKwh();
             if (energyUsed > 0) {
@@ -565,21 +596,24 @@ public class TripDetector {
                 + ", kWh=" + String.format("%.2f", activeTrip.kwhStart) + "→" + String.format("%.2f", activeTrip.kwhEnd)
                 + ", elecCon=" + String.format("%.3f", activeTrip.elecConStart) + "→" + String.format("%.3f", activeTrip.elecConEnd)
                 + " (used=" + String.format("%.3f", activeTrip.getEnergyUsedKwh()) + " kWh"
-                + (activeTrip.hasMeteredEnergy() ? ", metered" : ", derived") + ")");
+                + (activeTrip.hasMeteredEnergy() ? ", metered" : ", derived") + ")"
+                + ", sensed move=" + carSawMove);
 
         // Check minimum thresholds
         long durationMs = activeTrip.endTime - activeTrip.startTime;
-        if (durationMs < MIN_TRIP_DURATION_MS) {
+        long minDurationMs = minTripDurationMs(carSawMove);
+        if (durationMs < minDurationMs) {
             VehicleTrace.trip(activeTrip, 5);
-            String reason = "Duration " + (durationMs / 1000) + "s < minimum " + (MIN_TRIP_DURATION_MS / 1000) + "s";
+            String reason = "Duration " + (durationMs / 1000) + "s < minimum " + (minDurationMs / 1000) + "s";
             logger.info("Trip discarded: " + reason);
             discardTrip(reason);
             return;
         }
 
-        if (activeTrip.distanceKm < MIN_TRIP_DISTANCE_KM) {
+        double minDistanceKm = minTripDistanceKm(carSawMove);
+        if (activeTrip.distanceKm < minDistanceKm) {
             VehicleTrace.trip(activeTrip, 6);
-            String reason = "Distance " + activeTrip.distanceKm + "km < minimum " + MIN_TRIP_DISTANCE_KM + "km";
+            String reason = "Distance " + activeTrip.distanceKm + "km < minimum " + minDistanceKm + "km";
             logger.info("Trip discarded: " + reason);
             discardTrip(reason);
             return;
@@ -590,6 +624,7 @@ public class TripDetector {
         TripRecord completedTrip = activeTrip;
         activeTrip = null;
         startOdometerKm = -1;
+        startOdometerStepKm = -1;
         parkStartTime = 0;
         parkSoc = parkKwh = 0;
         state = State.IDLE;
@@ -603,6 +638,31 @@ public class TripDetector {
         }
     }
 
+    /** Shortest trip kept: 10 s when the car's own sensors saw it move, else 60 s. */
+    static long minTripDurationMs(boolean carSawMove) {
+        return carSawMove ? MIN_SENSED_TRIP_DURATION_MS : MIN_TRIP_DURATION_MS;
+    }
+
+    /** Shortest distance kept: 20 m when the car's own sensors saw it move, else 200 m. */
+    static double minTripDistanceKm(boolean carSawMove) {
+        return carSawMove ? MIN_SENSED_TRIP_DISTANCE_KM : MIN_TRIP_DISTANCE_KM;
+    }
+
+    /** Whether a finished trip is long enough to keep. Recovery applies the same floors. */
+    static boolean isLongEnough(long durationMs, double distanceKm, boolean carSawMove) {
+        return durationMs >= minTripDurationMs(carSawMove)
+                && distanceKm >= minTripDistanceKm(carSawMove);
+    }
+
+    /** Trust the odometer pair only on the same fine register, so a coarse 1 km count cannot set distance. */
+    static boolean odometerPairTrusted(double startKm, double startStepKm, double endKm,
+                                     double endStepKm) {
+        if (!(startKm > 0 && endKm > startKm)) return false;
+        if (!(startStepKm > 0 && endStepKm > 0)) return false;
+        if (Math.abs(startStepKm - endStepKm) > 1e-9) return false;
+        return startStepKm <= 0.1 + 1e-9;
+    }
+
     /**
      * Discard a trip that doesn't meet minimum thresholds.
      */
@@ -610,6 +670,7 @@ public class TripDetector {
         TripRecord discardedTrip = activeTrip;
         activeTrip = null;
         startOdometerKm = -1;
+        startOdometerStepKm = -1;
         parkStartTime = 0;
         parkSoc = parkKwh = 0;
         state = State.IDLE;
@@ -709,6 +770,7 @@ public class TripDetector {
         activeTrip = trip;
         VehicleTrace.trip(activeTrip, parked ? 8 : 9);
         startOdometerKm = trip.odometerStartKm > 0 ? trip.odometerStartKm : -1;
+        startOdometerStepKm = -1;
         // A parked resumed trip has no running ICE sampler until driving resumes.
         if (!parked && trip.isPhev) {
             startIceSampler();

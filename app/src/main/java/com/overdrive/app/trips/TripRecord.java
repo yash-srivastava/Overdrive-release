@@ -43,6 +43,7 @@ public class TripRecord {
     public boolean diLink5CarCounters;
     public double efficiencySocPerKm;  // SoC% / km (legacy)
     public double energyPerKm;         // kWh / km (from BMS kWh readings)
+    public double resolvedEnergyKwh;   // kWh used, kept even when a short trip has no rate
     public double electricityRate;     // Cost per kWh at time of trip
     public String currency;            // Currency symbol (₹, $, €, £)
     public double tripCost;            // Total trip cost (electric leg + fuel leg)
@@ -222,6 +223,7 @@ public class TripRecord {
      * Always non-negative.
      */
     public double getResolvedEnergyKwh() {
+        if (resolvedEnergyKwh > 0) return resolvedEnergyKwh;
         double measured = getEnergyUsedKwh();
         if (measured > 0) return measured;
         // energyPerKm is resolved upstream from whichever tier actually answered,
