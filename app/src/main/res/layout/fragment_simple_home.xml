@@ -90,6 +90,18 @@
                                 android:paddingEnd="@dimen/od_space_32"
                                 android:textSize="20sp"
                                 android:visibility="gone" />
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/homeLater"
+                                style="@style/Widget.Material3.Button.TextButton"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:minHeight="68dp"
+                                android:maxWidth="480dp"
+                                android:layout_marginStart="@dimen/od_space_12"
+                                android:text="@string/home_not_now"
+                                android:textSize="18sp"
+                                android:visibility="gone" />
                         </LinearLayout>
                     </LinearLayout>
 
@@ -177,4 +189,6 @@
             </LinearLayout>
         </LinearLayout>
     </ScrollView>
+
+    <include layout="@layout/app_toast" />
 </FrameLayout>

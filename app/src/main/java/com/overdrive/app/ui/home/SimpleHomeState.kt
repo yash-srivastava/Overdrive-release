@@ -20,6 +20,10 @@ object SimpleHomeState {
 
     enum class Action(@StringRes val label: Int) {
         SERVICES(R.string.home_see_why),
+        DASHCAM(R.string.home_open_dashcam),
+        KEEP_RUNNING(R.string.home_watch_parked),
+        SENTRY(R.string.home_open_sentry),
+        PARKING_HISTORY(R.string.home_history_on),
     }
 
     data class Home(val title: Say, val sub: Say?, val action: Action?, val dashcam: Row, val sentry: Row)
@@ -28,6 +32,8 @@ object SimpleHomeState {
     class Input(
         val status: JSONObject?,
         val sentry: JSONObject?,
+        val parking: JSONObject? = null,
+        val inviteDismissed: Boolean = false,
         val waiting: Boolean = false,
         val faultBefore: Boolean = false,
         val dashcamPaused: Boolean = false,
@@ -46,9 +52,24 @@ object SimpleHomeState {
             return if (i.waiting) home(R.string.home_checking)
             else home(R.string.home_no_answer, Say(R.string.home_no_answer_sub), Action.SERVICES)
         }
-        // Nothing to press at the wheel.
-        if (isDriving(i.status)) return home(if (dashcam.tone == Tone.ON) R.string.home_recording else R.string.home_car_on)
+        val driving = isDriving(i.status)
+        if (isFault(i) && i.faultBefore) {
+            return home(R.string.home_not_recording, Say(R.string.home_not_recording_sub), Action.DASHCAM.takeUnless { driving })
+        }
+        if (driving) return home(if (dashcam.tone == Tone.ON) R.string.home_recording else R.string.home_car_on)
         if (i.serviceDown) return home(R.string.home_service, Say(R.string.home_service_sub), Action.SERVICES)
+        when (block(i.sentry)) {
+            // The one-tap button only when it is enough.
+            Block.STOP -> return home(R.string.home_sentry_cant, Say(R.string.home_block_stop), if (carBlock(i.sentry!!) == null) Action.KEEP_RUNNING else Action.SENTRY)
+            Block.POWER -> return home(R.string.home_sentry_cant, Say(R.string.home_block_power), Action.SENTRY)
+            Block.CAMERAS -> return home(R.string.home_sentry_cant, Say(R.string.home_block_cameras), Action.SENTRY)
+            null -> Unit
+        }
+        if (i.parking != null && !i.parking.optBoolean("enabled") && !i.inviteDismissed) {
+            val photos = i.sentry?.optBoolean("enabled") == true && i.parking.optJSONObject("config")?.optBoolean("snapshots", true) != false
+            val sub = if (photos) R.string.home_history_sub else R.string.home_history_sub_off
+            return home(R.string.home_history_title, Say(sub), Action.PARKING_HISTORY)
+        }
         return home(if (dashcam.tone == Tone.ON) R.string.home_recording else R.string.home_your_car)
     }
 
@@ -95,10 +116,20 @@ object SimpleHomeState {
         }
     }
 
-    /** Something keeps Sentry from watching a parked car. Same rule as surveillance.js _parkedBlock(). */
-    private fun isBlocked(c: JSONObject) = c.optString("operatingMode") == "onOnly" ||
-        (c.optString("cameraMode").equals("dilink5", true) && !c.optBoolean("di5ParkedKeepAlive")) ||
-        (c.optBoolean("byd100fParkedSentrySupported") && !c.optBoolean("byd100fParkedSentry"))
+    private enum class Block { STOP, POWER, CAMERAS }
+
+    /** What keeps Sentry from watching a parked car. Same rule as surveillance.js _parkedBlock(). */
+    private fun block(c: JSONObject?): Block? = when {
+        c == null || !c.optBoolean("enabled") -> null
+        c.optString("operatingMode") == "onOnly" -> Block.STOP
+        else -> carBlock(c)
+    }
+
+    private fun carBlock(c: JSONObject): Block? = when {
+        c.optString("cameraMode").equals("dilink5", true) && !c.optBoolean("di5ParkedKeepAlive") -> Block.POWER
+        c.optBoolean("byd100fParkedSentrySupported") && !c.optBoolean("byd100fParkedSentry") -> Block.CAMERAS
+        else -> null
+    }
 
     private fun sentry(i: Input): Row {
         val status = i.status
@@ -106,7 +137,7 @@ object SimpleHomeState {
         if (c == null || status == null) return Row(Say(if (i.waiting) R.string.home_checking_row else R.string.home_cant_check), Tone.IDLE)
         return when {
             !c.optBoolean("enabled") -> Row(Say(R.string.home_sentry_off), Tone.IDLE)
-            isBlocked(c) -> Row(Say(R.string.home_sentry_blocked), Tone.WARN)
+            block(c) != null -> Row(Say(R.string.home_sentry_blocked), Tone.WARN)
             status.optBoolean("gpuSurveillance") -> Row(Say(R.string.home_sentry_now), Tone.ON)
             // The place is not named: this screen is the one people photograph.
             status.optBoolean("safeZoneSuppressed") || status.optBoolean("inSafeZone") -> Row(Say(R.string.home_sentry_paused), Tone.IDLE)

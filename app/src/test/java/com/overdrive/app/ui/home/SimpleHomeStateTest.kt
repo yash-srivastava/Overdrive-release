@@ -27,6 +27,7 @@ class SimpleHomeStateTest {
     )
 
     private val sentry = json("enabled" to true, "operatingMode" to "both", "accOffMode" to "smart", "armMode" to "lock")
+    private val history = json("enabled" to true)
 
     private fun title(i: Input) = SimpleHomeState.of(i).title.id
 
@@ -45,10 +46,11 @@ class SimpleHomeStateTest {
         assertTrue(SimpleHomeState.isFault(Input(idle, sentry)))
         assertEquals(R.string.home_checking_row, SimpleHomeState.of(Input(idle, sentry)).dashcam.text.id)
         val sure = SimpleHomeState.of(Input(idle, sentry, faultBefore = true))
-        assertEquals("nothing is said to be recorded", R.string.home_car_on, sure.title.id)
+        assertEquals(R.string.home_not_recording, sure.title.id)
         assertNull("no button at the wheel", sure.action)
         assertEquals(R.string.home_dash_fault, sure.dashcam.text.id)
         assertEquals(Tone.WARN, sure.dashcam.tone)
+        assertEquals(Action.DASHCAM, SimpleHomeState.of(Input(status(rec = arrayOf("wedged" to true)), sentry, faultBefore = true)).action)
 
         // Off, close-by only, paused by Service Mode, parked: nothing is due.
         for (s in listOf(status(true, "D", "NONE"), status(true, "D", "PROXIMITY_GUARD"), status(true, "P"), status(true, "R"))) {
@@ -74,7 +76,7 @@ class SimpleHomeStateTest {
     @Test fun aStuckRecorderIsNeverSaidToRecord() {
         val stuck = Input(status(true, "D", rec = arrayOf("isRecording" to true, "wedged" to true)), sentry, faultBefore = true)
         assertTrue(SimpleHomeState.isFault(stuck))
-        assertEquals(R.string.home_car_on, title(stuck))
+        assertEquals(R.string.home_not_recording, title(stuck))
         assertEquals(R.string.home_dash_fault, SimpleHomeState.of(stuck).dashcam.text.id)
         assertTrue("due as soon as the car is on", SimpleHomeState.isFault(Input(status(true, "P", "CONTINUOUS"), sentry)))
     }
@@ -92,6 +94,11 @@ class SimpleHomeStateTest {
         assertNull(writing.sub)
         assertNull(writing.action)
         assertEquals(R.string.home_car_on, title(Input(status(true, "D", "NONE"), sentry)))
+        // Nothing else is offered, whatever is wrong.
+        val stop = JSONObject(sentry.toString()).put("operatingMode", "onOnly")
+        val off = json("enabled" to false)
+        assertNull(SimpleHomeState.of(Input(status(true, "D", "NONE"), stop, off)).action)
+        assertNull(SimpleHomeState.of(Input(status(true, "D", "NONE"), sentry, off)).action)
     }
 
     @Test fun aServiceIsSaidToBeStoppedOnlyOnAFreshAndSensibleCheck() {
@@ -111,20 +118,52 @@ class SimpleHomeStateTest {
     }
 
     @Test fun aStoppedServiceIsSaid() {
-        val down = SimpleHomeState.of(Input(status(), sentry, serviceDown = true))
+        val down = SimpleHomeState.of(Input(status(), sentry, history, serviceDown = true))
         assertEquals(R.string.home_service, down.title.id)
         assertEquals(Action.SERVICES, down.action)
     }
 
-    @Test fun sentryIsNotSaidOnWhenItCantWatchAParkedCar() {
-        fun row(vararg change: Pair<String, Any?>) = SimpleHomeState.of(Input(status(), JSONObject(sentry.toString()).apply { change.forEach { put(it.first, it.second) } })).sentry
-        assertEquals(R.string.home_sentry_lock, row().text.id)
-        for (blocked in listOf(row("operatingMode" to "onOnly"), row("cameraMode" to "dilink5"), row("byd100fParkedSentrySupported" to true))) {
-            assertEquals(R.string.home_sentry_blocked, blocked.text.id)
-            assertEquals(Tone.WARN, blocked.tone)
+    @Test fun theMostSeriousProblemComesFirst() {
+        val stop = JSONObject(sentry.toString()).put("operatingMode", "onOnly")
+        val off = json("enabled" to false)
+        val stuck = status(rec = arrayOf("wedged" to true))
+        assertEquals(R.string.home_not_recording, title(Input(stuck, stop, off, faultBefore = true, serviceDown = true)))
+        assertEquals(R.string.home_service, title(Input(status(), stop, off, serviceDown = true)))
+        assertEquals(R.string.home_sentry_cant, title(Input(status(), stop, off)))
+    }
+
+    @Test fun whatKeepsSentryFromWatchingIsSaid() {
+        val stop = JSONObject(sentry.toString()).put("operatingMode", "onOnly")
+        val home = SimpleHomeState.of(Input(status(), stop, history))
+        assertEquals(R.string.home_sentry_cant, home.title.id)
+        assertEquals(Action.KEEP_RUNNING, home.action)
+        assertEquals(Tone.WARN, home.sentry.tone)
+        // The car itself would still keep Sentry from watching: one tap here is not enough.
+        for (car in listOf("cameraMode" to "dilink5", "byd100fParkedSentrySupported" to true)) {
+            val both = SimpleHomeState.of(Input(status(), JSONObject(stop.toString()).put(car.first, car.second)))
+            assertEquals(listOf(Action.SENTRY, R.string.home_block_stop), listOf(both.action, both.sub!!.id))
         }
-        assertEquals(R.string.home_sentry_lock, row("cameraMode" to "dilink5", "di5ParkedKeepAlive" to true).text.id)
-        assertEquals("off by choice is not a problem", R.string.home_sentry_off, row("operatingMode" to "onOnly", "enabled" to false).text.id)
+        val off = JSONObject(stop.toString()).put("enabled", false)
+        assertEquals("off by choice is not a problem", R.string.home_sentry_off, SimpleHomeState.of(Input(status(), off)).sentry.text.id)
+        assertNull(SimpleHomeState.of(Input(status(), off, history)).action)
+        val power = JSONObject(sentry.toString()).put("cameraMode", "dilink5")
+        assertEquals(Action.SENTRY, SimpleHomeState.of(Input(status(), power)).action)
+        val awake = SimpleHomeState.of(Input(status(), power.put("di5ParkedKeepAlive", true)))
+        assertNull(awake.action)
+        assertEquals(R.string.home_sentry_lock, awake.sentry.text.id)
+        val cameras = SimpleHomeState.of(Input(status(), JSONObject(sentry.toString()).put("byd100fParkedSentrySupported", true)))
+        assertEquals(listOf(Action.SENTRY, R.string.home_sentry_blocked), listOf(cameras.action, cameras.sentry.text.id))
+    }
+
+    @Test fun parkingHistoryIsOfferedOnceAndOnlyWhenKnownOff() {
+        val off = json("enabled" to false)
+        assertEquals("no photo nor clip without Sentry", R.string.home_history_sub_off, SimpleHomeState.of(Input(status(), json("enabled" to false), off)).sub!!.id)
+        assertEquals(Action.PARKING_HISTORY, SimpleHomeState.of(Input(status(), sentry, off)).action)
+        assertEquals(R.string.home_history_sub, SimpleHomeState.of(Input(status(), sentry, off)).sub!!.id)
+        val noPhotos = json("enabled" to false, "config" to json("snapshots" to false))
+        assertEquals(R.string.home_history_sub_off, SimpleHomeState.of(Input(status(), sentry, noPhotos)).sub!!.id)
+        assertEquals(R.string.home_your_car, title(Input(status(), sentry, off, inviteDismissed = true)))
+        assertEquals(R.string.home_your_car, title(Input(status(), sentry, null)))
     }
 
     @Test fun whereTheCarIsStaysOffTheScreen() {

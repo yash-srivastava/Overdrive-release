@@ -15,6 +15,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
+import androidx.appcompat.app.AlertDialog
 import androidx.core.content.ContextCompat
 import androidx.core.text.BidiFormatter
 import androidx.core.view.ViewCompat
@@ -24,6 +25,7 @@ import androidx.fragment.app.activityViewModels
 import androidx.navigation.fragment.findNavController
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.color.MaterialColors
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.overdrive.app.R
 import com.overdrive.app.config.ServiceModeFeatureGate
 import com.overdrive.app.config.UnifiedConfigManager
@@ -34,8 +36,10 @@ import com.overdrive.app.ui.home.SimpleHomeState.Action
 import com.overdrive.app.ui.home.SimpleHomeState.Tone
 import com.overdrive.app.ui.fragment.DashboardFragment
 import com.overdrive.app.ui.util.NavOptionsExt
+import com.overdrive.app.ui.util.PreferencesManager
 import com.overdrive.app.ui.vehicle.PaintedVehicleArt
 import com.overdrive.app.ui.vehicle.VehicleArt
+import com.overdrive.app.ui.widget.AppToast
 import com.overdrive.app.ui.viewmodel.DaemonsViewModel
 import com.overdrive.app.util.DaemonHttpClient
 import org.json.JSONObject
@@ -47,7 +51,7 @@ class SimpleHomeFragment : Fragment(R.layout.fragment_simple_home) {
 
     private class Car(val model: String?, val paint: String?, val interior: String?)
 
-    private class Reading(val home: SimpleHomeState.Home, val vehicle: DashboardVehicleSnapshot?, val answered: Boolean)
+    private class Reading(val home: SimpleHomeState.Home, val vehicle: DashboardVehicleSnapshot?, val answered: Boolean, val driving: Boolean)
 
     private val main = Handler(Looper.getMainLooper())
     private val refresh = Runnable { read(full = ++passes % FULL_EVERY == 0) }
@@ -58,23 +62,31 @@ class SimpleHomeFragment : Fragment(R.layout.fragment_simple_home) {
     private var openedAt = 0L
     private var saidDown = false
     private var shownCar: String? = null
+    private var toast: AppToast? = null
+    private var question: AlertDialog? = null
     private var painting: PaintedVehicleArt.Pending? = null
 
     // Touched on the reader thread only. The settings and the car change rarely: not read on every pass.
     private var faultSince = 0L
     private var sentry: JSONObject? = null
+    private var parking: JSONObject? = null
     private var car: Car? = null
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         generation++
         shownCar = null
+        toast = AppToast(view)
         ViewCompat.setAccessibilityHeading(view.findViewById(R.id.homeTitle), true)
         bindRow(R.id.homeDashcam, R.drawable.ic_recording, R.string.home_dashcam, R.id.recordingSettingsWebFragment)
         bindRow(R.id.homeSentry, R.drawable.ic_sentry, R.string.home_sentry, R.id.surveillanceSettingsWebFragment)
         view.findViewById<View>(R.id.homePhone).setOnClickListener { host()?.openRemote() }
         view.findViewById<View>(R.id.homeCar).setOnClickListener { host()?.openVehicleProfile { if (this.view != null) read(full = true) } }
         view.findViewById<View>(R.id.homeBattery).setOnClickListener { go(R.id.chargingFragment) }
+        view.findViewById<View>(R.id.homeLater).setOnClickListener {
+            PreferencesManager.setHomeInviteDismissed()
+            read(full = false)
+        }
         if (resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT) stack(view)
         // The answer of a check asked for by read() comes a second later: not left for the next pass.
         daemons.daemonStates.observe(viewLifecycleOwner) { if (isResumed && serviceDown() != saidDown) read(full = false) }
@@ -97,10 +109,15 @@ class SimpleHomeFragment : Fragment(R.layout.fragment_simple_home) {
         generation++
         painting?.cancel()
         painting = null
+        toast?.cancel()
+        toast = null
+        question?.dismiss()
+        question = null
         super.onDestroyView()
     }
 
     override fun onDestroy() {
+        // What was queued still runs: it can be a setting the driver has just confirmed.
         io.shutdown()
         super.onDestroy()
     }
@@ -155,7 +172,8 @@ class SimpleHomeFragment : Fragment(R.layout.fragment_simple_home) {
         val status = body?.let { runCatching { JSONObject(it) }.getOrNull() }
         if (status != null && (full || sentry == null)) readRest()
         val input = SimpleHomeState.Input(
-            status, sentry,
+            status, sentry, parking,
+            inviteDismissed = PreferencesManager.isHomeInviteDismissed(),
             waiting = waiting,
             faultBefore = faultSince != 0L && SystemClock.elapsedRealtime() - faultSince >= FAULT_SURE_MS,
             dashcamPaused = ServiceModeFeatureGate.isPausedInConfig("dashcam"),
@@ -165,7 +183,7 @@ class SimpleHomeFragment : Fragment(R.layout.fragment_simple_home) {
         val home = SimpleHomeState.of(input)
         if (!SimpleHomeState.isFault(input)) faultSince = 0 else if (faultSince == 0L) faultSince = SystemClock.elapsedRealtime()
         val vehicle = body?.let { DashboardStatusParser.parse(it, get("/api/trips/range")) } as? DashboardStatusResult.Available
-        return Reading(home, vehicle?.snapshot, status != null)
+        return Reading(home, vehicle?.snapshot, status != null, status != null && SimpleHomeState.isDriving(status))
     }
 
     private fun readRest() {
@@ -176,6 +194,8 @@ class SimpleHomeFragment : Fragment(R.layout.fragment_simple_home) {
             val chosen = if (m.has("selectedModelId")) text("selectedModelId") else text("modelId").takeIf { m.optString("modelSource") != "unset" }
             car = Car(chosen, text("color"), text("interior"))
         }
+        // An error reply is not "off".
+        parking = json("/api/parking/status")?.takeIf { it.optBoolean("success") }
     }
 
     private fun json(path: String) = get(path)?.let { runCatching { JSONObject(it) }.getOrNull() }
@@ -188,6 +208,18 @@ class SimpleHomeFragment : Fragment(R.layout.fragment_simple_home) {
             conn.disconnect()
         }
     }.getOrNull()
+
+    private fun post(path: String, body: JSONObject): Boolean = runCatching {
+        val conn = DaemonHttpClient.open(path, "POST", 2_000, 8_000)
+        try {
+            conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "application/json")
+            conn.outputStream.use { it.write(body.toString().toByteArray()) }
+            conn.responseCode == 200 && JSONObject(conn.inputStream.bufferedReader().use { it.readText() }).optBoolean("success")
+        } finally {
+            conn.disconnect()
+        }
+    }.getOrDefault(false)
 
     // ── Drawing ──────────────────────────────────────────────────────────
 
@@ -204,6 +236,8 @@ class SimpleHomeFragment : Fragment(R.layout.fragment_simple_home) {
                 setOnClickListener { act(action) }
             }
         }
+        view.findViewById<View>(R.id.homeLater).isVisible = home.action == Action.PARKING_HISTORY
+        if (r.driving) question?.dismiss()
         drawRow(R.id.homeDashcam, home.dashcam)
         drawRow(R.id.homeSentry, home.sentry)
         drawBattery(r.vehicle)
@@ -280,6 +314,41 @@ class SimpleHomeFragment : Fragment(R.layout.fragment_simple_home) {
     private fun act(action: Action) {
         when (action) {
             Action.SERVICES -> go(R.id.daemonsFragment)
+            Action.DASHCAM -> go(R.id.recordingSettingsWebFragment)
+            Action.SENTRY -> go(R.id.surveillanceSettingsWebFragment)
+            Action.PARKING_HISTORY -> save(action, "/api/parking/config", JSONObject().put("enabled", true))
+            Action.KEEP_RUNNING -> {
+                question?.dismiss()
+                question = MaterialAlertDialogBuilder(requireContext(), R.style.Theme_Overdrive_M3_Dialog)
+                    .setTitle(R.string.home_watch_parked_title)
+                    .setMessage(R.string.home_watch_parked_body)
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .setPositiveButton(R.string.home_watch_parked_yes) { _, _ ->
+                        save(action, "/api/surveillance/config", JSONObject().put("operatingMode", "onAndOff"))
+                    }
+                    .show()
+            }
+        }
+    }
+
+    private fun save(action: Action, path: String, body: JSONObject) {
+        val buttons = view?.let { v -> listOf<View>(v.findViewById(R.id.homeAction), v.findViewById(R.id.homeLater)) } ?: return
+        val now = generation
+        buttons.forEach { it.isEnabled = false }
+        io.execute {
+            // Read again first: the car may be driving by now, or the setting changed elsewhere. Then nothing is sent.
+            val fresh = runCatching { readAll(full = true, waiting = false, serviceDown = false) }.getOrNull()
+            val setting = if (action == Action.PARKING_HISTORY) parking else sentry
+            val failed = fresh?.answered != true || setting == null || (fresh.home.action == action && !post(path, body))
+            main.post {
+                if (view == null || now != generation) return@post
+                buttons.forEach { it.isEnabled = true }
+                if (failed) getString(R.string.home_save_failed).let {
+                    toast?.show(it, AppToast.Kind.WARNING)
+                    view?.announceForAccessibility(it)
+                }
+                read(full = true)
+            }
         }
     }
 
