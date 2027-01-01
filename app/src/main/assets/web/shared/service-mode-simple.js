@@ -16,16 +16,18 @@
         paused: svg('<circle cx="12" cy="12" r="10"/><path d="M10 15V9M14 15V9"/>'),
         back: svg('<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>')
     };
-    // leave: only pause, OverDrive stays on the screen. picked: the owner has chosen in Advanced what pauses. Both null
-    // until the last visit's choices are read.
-    let leave = null, leaveTouched = false, picked = null, form = '', saving = Promise.resolve();
-    let optionsOpen = false, appsOpen = false, detailsOpen = false, shown = false;
+    // leave: only pause, OverDrive stays on the screen. picked: what pauses is a saved choice, "nothing but the apps"
+    // included. Both null until the last visit's choices are read.
+    // appsOnly: what Leave was before it was turned off here, so that turning it on again pauses nothing more.
+    let leave = null, picked = null, appsOnly = false, form = '', saving = Promise.resolve();
+    let optionsOpen = false, appsOpen = false, detailsOpen = false, shown = false, reading;
 
     const $ = (id) => document.getElementById(id);
     const on = () => document.documentElement.getAttribute('data-od-ui') === 'simple';
     const ts = (key, vars) => BYD.i18n.t('service_mode.simple.' + key, vars) || '';
     const show = (id, yes) => { $(id).hidden = !yes; };
-    const toast = (error, fallback) => P.notify(error instanceof TypeError ? ts('unreachable') : error.message || fallback, 'error');
+    const unreachable = () => P.tk('remote_access.simple_unreachable', '');
+    const toast = (error, fallback) => P.notify(error instanceof TypeError ? unreachable() : error.message || fallback, 'error');
     /** Where the page now says what the tap did not know. */
     const changed = () => P.notify(ts('changed'), 'info');
 
@@ -51,21 +53,25 @@
         build(box);
     }
 
+    /** For a live region: the same words written again are read out again. */
+    const say = (id, text) => rebuild(id, text, (box) => { box.textContent = text; });
+
     function draw() {
         if (!on()) return;
         const st = P.lastStatus, visit = !!st && !!(st.active || st.restoring);
-        const failed = !visit && (st ? P.presetRead === false : P.loadFailed), setup = !!st && !visit && !failed;
-        show('svWait', !st && !failed);
+        // The apps a visit hides leave the list: read it, and the choices, again once they are back.
+        if (P.visitSeen && st && !visit && P.presetRead !== false) {
+            P.visitSeen = false;
+            reading = reread();
+        }
+        const failed = !visit && (st ? P.presetRead === false : P.loadFailed);
+        const setup = !!st && !visit && !failed && P.presetRead !== null;
+        show('svWait', !visit && !setup && !failed);
         show('svFail', failed);
         ['svMain', 'svSentry'].forEach((id) => show(id, setup));
         show('svOptions', setup && P.presetRead === true);
         show('svVisit', visit);
         show('svDetails', visit && !st.restoring);
-        // The apps a visit hides leave the list: read it, and the choices, again once they are back.
-        if (P.visitSeen && setup) {
-            P.visitSeen = false;
-            reread();
-        }
         if (visit) drawVisit(st);
         else if (setup) drawSetup(st);
     }
@@ -76,7 +82,7 @@
     function reread() {
         P.selectedPackages.clear();
         leave = picked = null;
-        leaveTouched = false;
+        appsOnly = false;
         return P.loadPreset().then(() => P.loadApps());
     }
 
@@ -87,32 +93,31 @@
     async function fresh(choices) {
         P.setBusy(true);
         try {
-            await saving;
+            await saves();
             const answers = await Promise.all([P.loadStatus(), choices && P.request('/api/service-mode/preset')]);
             if (!choices || same(saved(answers[1].preset), saved(P.preset))) return P.lastStatus;
             await reread();
             changed();
         } catch (error) {
-            toast(error, ts('unreachable'));
+            toast(error, unreachable());
         } finally {
             P.setBusy(false);
         }
         return null;
     }
 
-    /** What a visit keeps is saved as it changes, for Telegram's /service on too. Not saved: the switch goes back. */
-    function save(name, undo) {
+    /** Every save under way, the key combo's too. */
+    const saves = () => Promise.all([saving, P.comboSaving]);
+
+    /** A choice is saved as it changes, for Telegram's /service on too. Not saved: [undo] shows the car's again. */
+    function save(changes, undo) {
         saving = saving.then(() => {
-            const body = { keep: P.keepChoice() }, picks = P.preset.disabledFeatures || [];
-            // The owner's saved picks say too whether the dashcam pauses.
-            if (name === 'dashcam' && picks.length) {
-                body.disabledFeatures = picks.filter((f) => f !== 'dashcam').concat(P.ownFeatures.has('dashcam') ? ['dashcam'] : []);
-            }
+            const body = changes();
             return P.request('/api/service-mode/preset', { method: 'POST', body: JSON.stringify(body) })
                 .then((data) => P.adopt(data.preset, Object.keys(body)));
         }).catch((error) => {
             // To what the car has, not to the opposite: a second tap may have come before this answer.
-            undo(P.preset.keep[name]);
+            undo();
             draw();
             toast(error, P.t('hide_preset_failed', ''));
         });
@@ -139,10 +144,11 @@
         return /^\d{4}-\d{2}-\d{2}$/.test(day) && day >= today && day <= plus(today, 365) ? day : '';
     }
 
-    function dayName(at, timeZone, thisYear) {
+    function dayName(at, timeZone, today) {
         const options = { weekday: 'long', month: 'short', day: 'numeric', timeZone: timeZone };
-        if (at.toISOString().slice(0, 4) !== String(thisYear || '').slice(0, 4)) options.year = 'numeric';
         try {
+            // The year there, not UTC's: the end of Dec 31 is already January in UTC, west of it.
+            if (at.toLocaleDateString('en-US', { year: 'numeric', timeZone: timeZone }) !== String(today || '').slice(0, 4)) options.year = 'numeric';
             return at.toLocaleDateString(document.documentElement.lang || undefined, options);
         } catch (_) {
             return P.formatDateTime(at.getTime());
@@ -163,26 +169,27 @@
     const appsMissing = () => !!(P.presetPackages && P.presetPackages.length);
     // An empty list may be a car that is not ready: said, but no app left is possible too.
     const appsGone = () => P.appsLoaded && !P.apps.length && !!P.preset && P.preset.hiddenPackages.length > 0;
-    const nothing = () => !!leave && !toPause().length && !P.selectedPackages.size;
+    const nothing = () => !!leave && !toPause().length && !P.selectedPackages.size && !appsMissing();
     const ready = () => P.presetRead === true && !appsMissing() && !nothing() && !P.busy;
 
     function drawSetup(st) {
-        if (picked === null && P.presetRead === true) picked = P.ownFeatures.size > 0;
+        // Saved apps without Hide and without picks: the last visit paused nothing, and the next one pauses nothing.
+        if (picked === null && P.presetRead === true) picked = P.ownFeatures.size > 0 || (!P.hidden() && P.preset.hiddenPackages.length > 0);
         if (leave === null && P.presetRead === true) {
-            leave = !P.hidden() && !!(P.ownFeatures.size || P.selectedPackages.size || appsMissing());
+            leave = !P.hidden() && !!(P.ownFeatures.size || P.selectedPackages.size || P.preset.hiddenPackages.length);
         }
         const day = lastDay(st), pauses = leave ? toPause() : P.features;
         const what = nothing() ? 'pause' : kind({ hidden: !leave, disabledFeatures: pauses });
         $('svWhat').textContent = ts(!leave ? 'hide_desc' : everything(pauses) ? 'pause_desc' : pauses.length ? 'pause_own' : 'pause_none');
         $('svSentryText').textContent = sentry(pauses);
-        $('svStart').textContent = ts(what === 'hide' ? 'hide' : what === 'pause' ? 'pause' : 'hide_apps');
+        $('svStart').textContent = verb(what);
         $('svStart').disabled = !ready() || !day;
         if (day) P.fill($('svBack'), ts(what === 'hide' ? 'back_at' : what === 'pause' ? 'resumes_at' : 'apps_back_at'), '{date}', dayText(day, st), 'sv-day');
         else $('svBack').textContent = ts('choose_date');
         $('svDate').min = st.serverLocalDate || '';
         $('svDate').max = st.serverLocalDate ? plus(st.serverLocalDate, 365) : '';
         show('svDateRow', when() === 'pick');
-        $('svAppsFailText').textContent = ts(appsGone() ? 'apps_gone' : 'apps_unread');
+        say('svAppsFailText', ts(appsGone() ? 'apps_gone' : 'apps_unread'));
         show('svAppsFail', (P.appsFailed && appsMissing()) || appsGone());
 
         const apps = P.selectedPackages.size;
@@ -203,7 +210,7 @@
         // What only a hidden visit has.
         ['svAlertsRow', 'svSoundRow', 'svKeysRow', 'svFinds'].forEach((id) => show(id, !leave));
         show('svEditor', !leave);
-        $('svAppsValue').textContent = appsMissing() ? '' : apps ? count('apps', apps) : ts('none');
+        $('svAppsValue').textContent = appsMissing() ? '' : apps ? count('apps', apps) : P.tk('common.none', '');
         drawApps();
         drawKeys('svKeys', 'svKeysNote');
         show('svKeysChange', !P.draftKeys);
@@ -216,7 +223,7 @@
 
     function drawApps() {
         const state = P.appsLoaded ? (P.apps.length ? '' : P.t('no_apps', '')) : P.appsFailed ? P.t('apps_failed', '') : P.t('loading_apps', '');
-        $('svAppsNote').textContent = state || ts('apps_note');
+        say('svAppsNote', state || ts('apps_note'));
         show('svAppsRetry', P.appsFailed);
         rebuild('svAppsList', P.appsLoaded ? P.apps : [], (box) => (P.appsLoaded ? P.apps : []).forEach((app) => {
             if (!app || !app.package) return;
@@ -261,8 +268,10 @@
     /** What a start would send now, with the keys the question names; null (said) when it can't start. */
     async function plan() {
         if (!ready()) return null;
-        const st = await fresh(true);
-        if (!st) return null;
+        const choices = () => JSON.stringify([leave, P.keepChoice(), dashcamKept()]);
+        const was = choices(), st = await fresh(true);
+        // The save of "Leave OverDrive on the screen" failed meanwhile (said): this is no longer the visit asked for.
+        if (!st || choices() !== was) return null;
         if (st.active || st.restoring) {
             P.notify(ts('already_on'), 'info');
             return null;
@@ -283,8 +292,8 @@
         if (hidden && document.documentElement.getAttribute('data-android-embed') === '1') lines.unshift(ts('ask_closes'));
         if (hidden || features.indexOf('proximity') >= 0) lines.push(ts('ask_locks'));
         if (hidden) lines.push(ts('ask_sooner', { keys: asked.keys }));
-        const yes = await BYD.utils.confirmDialog({ title: ts(what === 'hide' ? 'ask_hide' : what === 'pause' ? 'ask_pause' : 'ask_hide_apps'), body: lines.join('\n\n'),
-            confirmLabel: ts(what === 'hide' ? 'hide' : what === 'pause' ? 'pause' : 'hide_apps') });
+        const yes = await BYD.utils.confirmDialog({ title: what === 'hide' ? P.t('hide_confirm_title', '') : ts(what === 'pause' ? 'ask_pause' : 'ask_hide_apps'), body: lines.join('\n\n'),
+            confirmLabel: verb(what) });
         if (!yes) return $('svStart').focus();
         // The question can stay open for minutes: the yes is for what it said.
         const now = await plan();
@@ -294,6 +303,19 @@
         if (P.lastStatus && P.lastStatus.active) {
             P.byId('smHideOverDrive').checked = hidden;
             P.ownFeatures = new Set(features);
+        }
+        land('svStart');
+    }
+
+    const verb = (what) => (what === 'hide' ? P.t('hide_title', '') : ts(what === 'pause' ? 'pause' : 'hide_apps'));
+
+    /** The tapped button left with its card: focus goes to the new one. */
+    async function land(tapped) {
+        if (!$('svVisit').hidden) {
+            if (tapped === 'svStart' || $('svEnd').hidden) $('svVisitTitle').focus();
+        } else {
+            await reading;
+            if (!$('svMain').hidden) $('svStart').focus();
         }
     }
 
@@ -315,6 +337,7 @@
         if (!now || !now.active) return;
         if (!same(seen(now), seen(st))) return changed();
         await send('/api/service-mode/end', { reason: 'phone' }, P.t('end_failed', ''));
+        land('svEnd');
     }
 
     /** The reply is the visit as it now is. A refusal, or no answer, does not say that nothing happened: read it again. */
@@ -348,9 +371,13 @@
         const home = st.home || {};
         $('svVisitIcon').className = 'sv-chip' + (back || pending ? ' is-off' : '');
         rebuild('svVisitIcon', icon, (box) => { box.innerHTML = ICONS[icon]; });
-        $('svVisitTitle').textContent = ts(back ? 'coming_back' : pending ? 'hiding' : hidden ? 'is_hidden' : what === 'pause' ? 'is_paused' : 'apps_are_hidden');
-        if (back || pending) $('svVisitSub').textContent = ts(back ? 'goes_on' : 'icon_left');
-        else P.fill($('svVisitSub'), ts('until_date'), '{date}', dayName(new Date(st.endsAtEpochMs), st.timeZoneId, st.serverLocalDate));
+        say('svVisitTitle', ts(back ? 'coming_back' : pending ? 'hiding' : hidden ? 'is_hidden' : what === 'pause' ? 'is_paused' : 'apps_are_hidden'));
+        const sub = back || pending ? [ts(back ? 'goes_on' : 'icon_left')]
+            : [ts('until_date'), dayName(new Date(st.endsAtEpochMs), st.timeZoneId, st.serverLocalDate)];
+        rebuild('svVisitSub', sub, (box) => {
+            if (sub.length > 1) P.fill(box, sub[0], '{date}', sub[1]);
+            else box.textContent = sub[0];
+        });
         show('svEnd', !back);
         $('svEnd').disabled = P.busy;
         $('svEnd').textContent = ts(hidden ? 'bring_back' : what === 'pause' ? 'resume' : 'show_apps');
@@ -389,6 +416,14 @@
             box.appendChild(line);
         }));
 
+        // The ADB rescue, as classic says it. Details is hidden while restoring: on the card then.
+        const rescue = $('svRescue'), at = $(back ? 'svVisit' : 'svDetailsBody');
+        if (rescue.parentNode !== at) at.appendChild(rescue);
+        show('svRescue', !!st.enabled && (hidden || apps.length > 0));
+        const command = 'sh ' + (st.rescueScriptPath || '/data/local/tmp/overdrive-service-mode-rescue.sh');
+        const rescueText = P.t(hidden ? 'manual_recovery_hidden' : 'manual_recovery', '');
+        rebuild('svRescue', [rescueText, command], (box) => P.fill(box, rescueText, '{command}', command, 'sm-path'));
+
         fold('svDetails', detailsOpen);
         // The keys are the preset's: not shown while it is not read.
         show('svVisitKeysBox', hidden && P.presetRead === true);
@@ -425,11 +460,9 @@
         if (simple && leave !== null && form !== now()) {
             leave = !P.hidden();
             picked = null;
+            appsOnly = false;
         }
-        if (!simple) {
-            if (leaveTouched) P.byId('smHideOverDrive').checked = !leave;
-            form = now();
-        }
+        if (!simple) form = now();
         if (P.lastStatus) P.renderStatus(P.lastStatus);
         if (P.appsLoaded) P.renderApps();
         if (!simple) P.applyHideState();
@@ -450,14 +483,25 @@
 
     function keepSwitch(id, classic, name) {
         $(id).addEventListener('change', () => {
+            // A pause with a saved choice takes the dashcam from the picks; a hidden visit's switch leaves them alone.
+            const pause = name === 'dashcam' && leave && picked;
             const set = (kept) => {
-                // The owner's own picks, when there are some, say too whether the dashcam pauses.
-                if (id === 'svDashcam' && picked) P.ownFeatures[kept ? 'delete' : 'add']('dashcam');
+                if (pause) P.ownFeatures[kept ? 'delete' : 'add']('dashcam');
                 P.byId(classic).checked = kept;
             };
             const kept = $(id).checked;
             set(kept);
-            save(name, set);
+            save(() => {
+                const body = { keep: P.keepChoice() }, picks = P.preset.disabledFeatures || [];
+                if (pause) {
+                    body.disabledFeatures = picks.filter((f) => f !== 'dashcam').concat(P.ownFeatures.has('dashcam') ? ['dashcam'] : []);
+                }
+                return body;
+            }, () => {
+                set(P.preset.keep[name]);
+                // The saved picks and the saved switch can differ.
+                if (pause) P.ownFeatures[(P.preset.disabledFeatures || []).indexOf('dashcam') < 0 ? 'delete' : 'add']('dashcam');
+            });
             draw();
         });
     }
@@ -476,9 +520,23 @@
         keepSwitch('svAlerts', 'smKeepAlerts', 'alerts');
         keepSwitch('svSound', 'smKeepCabinAudio', 'cabin_audio');
         $('svLeave').addEventListener('change', () => {
-            leave = $('svLeave').checked;
-            leaveTouched = true;
+            const set = (stays, hidden, features) => {
+                leave = stays;
+                picked = null;
+                P.ownFeatures = new Set(features);
+                P.byId('smHideOverDrive').checked = hidden;
+                P.applyHideState();
+            };
+            const stays = $('svLeave').checked;
+            if (!stays) appsOnly = !!picked && !P.ownFeatures.size && P.preset.hiddenPackages.length > 0;
+            // Nothing picked: what the switch says pauses is picked now, so a reload and /service on pause it too.
+            set(stays, !stays, stays && !P.ownFeatures.size && !appsOnly
+                ? P.features.filter((f) => f !== 'dashcam' || !P.byId('smKeepDashcam').checked) : Array.from(P.ownFeatures));
             if (leave && P.draftKeys) P.editCombo(false);
+            // Saved as classic saves its switch, with what pauses; not saved: what a reload would show.
+            save(() => (P.hidden() ? { hidden: true } : { hidden: false, disabledFeatures: Array.from(P.ownFeatures) }),
+                () => set(!P.preset.hidden && ((P.preset.disabledFeatures || []).length > 0 || P.preset.hiddenPackages.length > 0),
+                    P.preset.hidden, P.preset.disabledFeatures));
             draw();
         });
         Object.keys(DAYS).concat('pick').forEach((id) => $('svDay_' + id).addEventListener('change', () => {
@@ -496,7 +554,7 @@
             if (document.hidden || !on() || P.busy) return;
             if (!P.lastStatus || !P.preset) return P.load();
             P.loadStatus().catch(() => {});
-            saving.then(() => P.request('/api/service-mode/preset')).then((data) => {
+            saves().then(() => P.request('/api/service-mode/preset')).then((data) => {
                 if (!P.busy && !same(saved(data.preset), saved(P.preset))) return reread();
             }).catch(() => {});
         });
