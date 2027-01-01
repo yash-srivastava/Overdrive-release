@@ -61,14 +61,16 @@ object CardCatalog {
 
     /** No glass behind it: its large figures on the wallpaper. */
     private val BARE = setOf(CardStyle.Option.GLASS)
-    /** The Clock: every look ([CardStyle]). */
-    private val CLOCK_STYLES = CardStyle.Option.entries.toSet()
+    /** The Clock: every look of its own ([CardStyle]); another kind's option (the Trip card's) is not the Clock's. */
+    private val CLOCK_STYLES = setOf(CardStyle.Option.GLASS, CardStyle.Option.WEIGHT, CardStyle.Option.ALIGN,
+        CardStyle.Option.DATE, CardStyle.Option.AM_PM, CardStyle.Option.COLOUR)
 
     val KINDS: List<Kind> = listOf(
         // the glass widgets
         Kind("battery", R.string.glass_card_battery, Group.GLASS, ALL_SHAPES, span(5, 2), styles = BARE, face = ::BatteryFace),
         Kind("charging", R.string.glass_card_charging, Group.GLASS, ALL_SHAPES, span(7, 2), face = ::ChargingFace),
-        Kind("trip", R.string.glass_card_trip, Group.GLASS, ALL_SHAPES, span(5, 2), face = ::TripFace),
+        Kind("trip", R.string.glass_card_trip, Group.GLASS, ALL_SHAPES, span(5, 2),
+            styles = setOf(CardStyle.Option.TRIP_DETAILS), face = ::TripFace),
         Kind("drive", R.string.glass_card_drive_live, Group.GLASS, setOf(GlassShape.PILL, GlassShape.STRIP, GlassShape.CARD, GlassShape.LARGE), span(4, 2), face = ::DriveFace),
         Kind("dynamics", R.string.glass_card_dynamics, Group.GLASS, ALL_SHAPES, span(3, 2), face = ::DynamicsFace),
         Kind("roadsense", R.string.glass_card_roadsense, Group.GLASS, NO_PILL, span(3, 2), maxRows = 3, face = ::RoadFace),

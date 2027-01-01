@@ -12,6 +12,8 @@ package com.overdrive.glasskit.card
  * @property date the Clock's date line.
  * @property amPm the Clock's AM/PM, in 12 hours.
  * @property accent the Clock's time in the accent instead of the ink.
+ * @property tripDetails the Trip card's average speed, battery start to now and efficiency bar (#2907); off, the
+ *   card is as it always was.
  * @property tile a Car value or Car control tile's own options ([CardTile]).
  */
 data class CardStyle(
@@ -21,6 +23,7 @@ data class CardStyle(
     val date: Boolean = true,
     val amPm: Boolean = true,
     val accent: Boolean = false,
+    val tripDetails: Boolean = false,
     val tile: CardTile = CardTile.DEFAULT,
 ) {
     enum class Weight { LIGHT, REGULAR, BOLD }
@@ -29,7 +32,7 @@ data class CardStyle(
     enum class Align { LEFT, CENTRE, RIGHT }
 
     /** The options a kind can offer ([CardCatalog.Kind.styles]). */
-    enum class Option { GLASS, WEIGHT, ALIGN, DATE, AM_PM, COLOUR }
+    enum class Option { GLASS, WEIGHT, ALIGN, DATE, AM_PM, COLOUR, TRIP_DETAILS }
 
     companion object {
         @JvmField val DEFAULT = CardStyle()
