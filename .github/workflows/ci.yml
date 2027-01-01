@@ -82,6 +82,8 @@ jobs:
         run: node app/src/test/js/storage_simple_harness.js
       - name: Simple Trips page
         run: node app/src/test/js/trips_simple_harness.js
+      - name: Live View reads saved stream quality once and honors newer choices
+        run: node app/src/test/js/live_view_quality_load_harness.js
       - name: Simple Charging page
         run: node app/src/test/js/charging_simple_harness.js
       - name: Simple Parking page
