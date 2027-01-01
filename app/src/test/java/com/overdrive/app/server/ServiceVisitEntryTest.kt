@@ -177,6 +177,49 @@ class ServiceVisitEntryTest {
     }
 
     @Test
+    fun hideTakesTheKeepOptionsAsBits() {
+        // Dashcam and alerts off, cabin audio on: the int (or the long `content call` may hand over) of keepBits.
+        for (bits in listOf<Any>(2, 2L)) {
+            val answer = ServiceVisitEntry.call(host, SHELL, "hide", null, bits)!!
+            assertTrue(answer.ok)
+            assertFalse("$bits", ServiceVisit.keeps(ServiceVisit.KEEP_DASHCAM))
+            assertTrue("$bits", ServiceVisit.keeps(ServiceVisit.KEEP_CABIN_AUDIO))
+            assertFalse("$bits", ServiceVisit.keeps(ServiceVisit.KEEP_ALERTS))
+        }
+    }
+
+    @Test
+    fun keepBitsRoundTrip() {
+        for (bits in 0..7) {
+            val keep = ServiceVisit.keepFromBits(bits.toLong())
+            ServiceVisit.applyInApp(true, keep)
+            assertEquals(bits, ServiceVisit.keepBits())
+        }
+    }
+
+    @Test
+    fun everyExtraTheDaemonSendsHasTwoColons() {
+        // Android 9 and 10 split a binding at its first two colons, 11 and later at each unescaped colon and want
+        // three parts: only a value with no colon reads the same on both.
+        val commands = mutableListOf<String>()
+        val device = ServiceModePlatform.Device(
+            java.util.function.Function { command ->
+                commands.add(command)
+                ServiceModePlatform.Shell(true, "Result: Bundle[{ok=true, state=2}]")
+            },
+            ServiceModePlatform.Device.GlobalReader { null })
+        ServiceVisit.apply(true, JSONObject().put(ServiceVisit.KEEP_DASHCAM, false))
+        device.entry(10, "hide", DISABLED)
+        device.entry(10, "show", ENABLED)
+        assertEquals(2, commands.size)
+        for (command in commands) {
+            val bindings = Regex("--extra '([^']*)'").findAll(command).map { it.groupValues[1] }.toList()
+            assertEquals(command, 1, bindings.size)
+            for (binding in bindings) assertEquals(binding, 2, binding.count { it == ':' })
+        }
+    }
+
+    @Test
     fun hideWithAnUnreadableKeepUsesTheDefaults() {
         val answer = ServiceVisitEntry.call(host, SHELL, "hide", null, "{not json")!!
 
@@ -418,15 +461,9 @@ class ServiceVisitEntryTest {
 
         assertTrue(hidden.error, hidden.ok)
         assertEquals(DISABLED, hidden.state)
-        val hide = commands.single()
-        val prefix = "content call --user 10 --uri content://com.overdrive.app.rails --method serviceVisit" +
-                " --arg 'hide' --extra 'keep:s:"
-        assertTrue(hide, hide.startsWith(prefix) && hide.endsWith("'"))
-        val keep = JSONObject(hide.substring(prefix.length, hide.length - 1))
-        assertEquals(3, keep.length())
-        assertTrue(keep.getBoolean(ServiceVisit.KEEP_DASHCAM))
-        assertTrue(keep.getBoolean(ServiceVisit.KEEP_CABIN_AUDIO))
-        assertTrue(keep.getBoolean(ServiceVisit.KEEP_ALERTS))
+        // Dashcam, cabin audio and alerts all kept: three bits. A value with no colon: every `content` takes it whole.
+        assertEquals("content call --user 10 --uri content://com.overdrive.app.rails --method serviceVisit" +
+                " --arg 'hide' --extra 'keep:i:7'", commands.single())
 
         commands.clear()
         reply = "Result: Bundle[{ok=true, state=1}]"
