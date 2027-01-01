@@ -55,7 +55,7 @@ export async function validateSetupGuide(root, guide, reference) {
 
     // Native fragments that wrap a page inherit that page's feature walkthroughs.
     const nativeRoutes = {
-        DashboardFragment: ["personalise.dashboard"],
+        HomeFragment: ["personalise.dashboard"],
         RecordingsFragment: ["recording.library"],
         ProjectionFragment: ["personalise.projection"],
         IntegrationsFragment: ["integrations"],

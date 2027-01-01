@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Home in the new interface. -->
+<resources>
+    <string name="home_remote_on">Turn on remote access</string>
+</resources>

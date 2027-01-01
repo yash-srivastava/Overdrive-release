@@ -2770,7 +2770,11 @@ open class MainActivity : AppCompatActivity(), com.overdrive.app.overlay.SetupGu
         // Reselecting an already-visible top-level screen is a no-op. Besides avoiding a
         // pointless transition, this prevents Surface-backed screens such as Projection from
         // being torn down and recreated while a resize transaction is still settling.
-        if (!reselect && navController.currentDestination?.id == destinationId) return
+        if (!reselect && navController.currentDestination?.id == destinationId) {
+            // Home's own screen over Home (remote access) closes.
+            homeFragment()?.closeTop()
+            return
+        }
         // A late click can race Activity state saving (for example while a configuration
         // transition is settling). Navigation cannot commit after that point; FragmentManager
         // would throw. Stash the target and re-drive it from onResume (once the Activity is
@@ -5669,22 +5673,15 @@ open class MainActivity : AppCompatActivity(), com.overdrive.app.overlay.SetupGu
      * chapter cannot resolve against the old renderer fallback model.
      */
     fun openVehicleProfileForOnboarding(onFinished: () -> Unit): Boolean {
-        val nav = supportFragmentManager.findFragmentById(R.id.navHostFragment)
-                as? androidx.navigation.fragment.NavHostFragment
-        val dash = nav?.childFragmentManager?.primaryNavigationFragment
-                as? com.overdrive.app.ui.fragment.DashboardFragment
-                ?: return false
-        return dash.showVehicleCapacityDialog(onFinished)
+        return homeFragment()?.openVehicleProfile(onFinished) == true
     }
 
     /** Live DashboardFragment root for the orientation tour anchors (null if not current). */
     fun currentDashboardRoot(): android.view.View? {
-        val nav = supportFragmentManager.findFragmentById(R.id.navHostFragment)
-                as? androidx.navigation.fragment.NavHostFragment
-        val dash = nav?.childFragmentManager?.primaryNavigationFragment
-                as? com.overdrive.app.ui.fragment.DashboardFragment
-        return dash?.view
+        return homeFragment()?.dashboard?.view
     }
+
+    private fun homeFragment() = currentNavFragment() as? com.overdrive.app.ui.home.HomeFragment
 
     /** Setup-guide camera tip: land the user on Diagnostics, where the camera probe lives. */
     fun invokeDiagnosticsScreen() = navigateToRailDestination(R.id.diagnosticsFragment)
