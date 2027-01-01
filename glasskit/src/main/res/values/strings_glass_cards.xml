@@ -113,6 +113,10 @@
     <string name="glass_card_minutes">%1$d min</string>
     <string name="glass_card_regen_kwh">Regen %1$s kWh</string>
     <string name="glass_card_top_speed">Top %1$d %2$s</string>
+    <string name="glass_card_trip_details">Trip details</string>
+    <string name="glass_card_avg_speed">Avg %1$d %2$s</string>
+    <string name="glass_card_battery_range">%1$d→%2$d%%</string>
+    <string name="glass_card_battery_now">%1$d%%</string>
 
     <!-- Drive -->
     <string name="glass_card_acc">ACC %1$d</string>

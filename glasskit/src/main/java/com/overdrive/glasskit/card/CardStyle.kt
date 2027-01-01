@@ -12,6 +12,8 @@ package com.overdrive.glasskit.card
  * @property date the Clock's date line.
  * @property amPm the Clock's AM/PM, in 12 hours.
  * @property accent the Clock's time in the accent instead of the ink.
+ * @property tripDetails the Trip card's average speed, battery start to now and efficiency bar (#2907); off, the
+ *   card is as it always was.
  * @property tile a Car value or Car control tile's own options ([CardTile]).
  */
 data class CardStyle(
@@ -21,6 +23,7 @@ data class CardStyle(
     val date: Boolean = true,
     val amPm: Boolean = true,
     val accent: Boolean = false,
+    val tripDetails: Boolean = false,
     val tile: CardTile = CardTile.DEFAULT,
 ) {
     enum class Weight { LIGHT, REGULAR, BOLD }
@@ -29,7 +32,7 @@ data class CardStyle(
     enum class Align { LEFT, CENTRE, RIGHT }
 
     /** The options a kind can offer ([CardCatalog.Kind.styles]). */
-    enum class Option { GLASS, WEIGHT, ALIGN, DATE, AM_PM, COLOUR }
+    enum class Option { GLASS, WEIGHT, ALIGN, DATE, AM_PM, COLOUR, TRIP_DETAILS }
 
     companion object {
         @JvmField val DEFAULT = CardStyle()
@@ -43,8 +46,9 @@ data class CardStyle(
  * reading's own), its [unit] (null: the car's own display units; else a CarValueFormat.unitChoices wire), its glyph
  * ([iconHidden]), a gauge or bar's own range ([min], [max], NaN: the catalog's) and the bounds past which it shows in
  * the warning colour ([warnBelow], [warnAbove], NaN: none), all in the reading's catalog unit; for a control what a
- * tap sends ([tap]: null toggles or steps through; "on", "off" or one of its choices sends just that) and [hold]: a
- * hold confirms every press (a risky control always needs one).
+ * tap sends ([tap]: null toggles or steps through; "on", "off" or one of its choices sends just that), [hold]: a
+ * hold confirms every press (a risky control always needs one) and [showLevels]: level bars under a seat
+ * heating/ventilation key (off by default).
  */
 data class CardTile(
     val style: String? = null,
@@ -59,6 +63,7 @@ data class CardTile(
     val warnBelow: Double = Double.NaN,
     val warnAbove: Double = Double.NaN,
     val tap: String? = null,
+    val showLevels: Boolean = false,
 ) {
     companion object {
         @JvmField val DEFAULT = CardTile()

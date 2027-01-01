@@ -2,6 +2,7 @@ package com.overdrive.glasskit.card
 
 import com.overdrive.glasskit.R
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** The home's Trip card (#2749): the word for the trip's consumption, and which figures its bottom line keeps. */
@@ -49,6 +50,29 @@ class TripCardTest {
         assertEquals(listOf(0, 1, 2, 3), shown(356f))
         assertEquals("the energy goes first", listOf(0, 2, 3), shown(355f))
         assertEquals("then the top speed", listOf(0, 2), shown(263f))
+    }
+
+    /** Time 50, energy 60, cost 45, top 105, average 110, battery 90 wide, 32 apart, Trip details on. */
+    private fun shownDetails(room: Float): List<Int> {
+        val mask = TripFace.footShown(floatArrayOf(50f, 60f, 45f, 105f, 110f, 90f), 32f, room,
+            intArrayOf(5, 4), intArrayOf(0, 4, 5, 2))
+        return listOf(0, 4, 5, 2).filter { mask and (1 shl it) != 0 }
+    }
+
+    @Test
+    fun withTripDetailsTheLineIsTimeAverageBatteryCost() {
+        assertEquals(listOf(0, 4, 5, 2), shownDetails(391f))
+        assertEquals("the battery goes first", listOf(0, 4, 2), shownDetails(390f))
+        assertEquals("then the average speed", listOf(0, 2), shownDetails(268f))
+    }
+
+    @Test
+    fun theEfficiencyBarMarkerSitsAcrossTheBands() {
+        val bounds = floatArrayOf(136f, 176f, 216f, 288f)
+        assertEquals(0f, TripFace.effFraction(0f, bounds), 0.001f)
+        assertEquals(0.5f, TripFace.effFraction(144f, bounds), 0.001f)
+        assertEquals(1f, TripFace.effFraction(400f, bounds), 0.001f)
+        assertTrue(TripFace.effFraction(136f, bounds) < TripFace.effFraction(216f, bounds))
     }
 
     @Test

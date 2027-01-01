@@ -41,13 +41,22 @@ class TripFace(ctx: Context) : CardFace(ctx) {
     private val word = CardTxt(24)
     private var wordTone = Tone.MUTED
     private val wordP = textPaint()
-    // the bottom line: the time, the energy, the cost, and the energy won back or the top speed
-    private val foot = arrayOf("", "", "", "")
+    // the bottom line: the time, the energy, the cost, and the energy won back or the top speed; with Trip details
+    // (#2907) the average speed and the battery start to now instead of the energy and the regen/top speed
+    private val foot = arrayOf("", "", "", "", "", "")
+    private var details = false
+    private var barOn = false
+    private var effWh = 0f
+    private var effJudged = false
+    private var effBounds = GlassEffBands.bounds(null)
+    private var stripDetails = ""
+    private val barRect = RectF()
     private val footW = FloatArray(foot.size)
     private val footX = FloatArray(foot.size)
     private var footOn = 0
     private val st = VStack()
     private var iBig = 0
+    private var iBar = -1
     private var iSpark = 0
     private var iFoot = -1
     private var bigSize = 48f
@@ -66,18 +75,29 @@ class TripFace(ctx: Context) : CardFace(ctx) {
     override fun layout() {
         st.reset()
         iFoot = -1
+        iBar = -1
+        details = cardStyle.tripDetails
+        barOn = details && (shape == GlassShape.CARD || shape == GlassShape.LARGE)
         if (compact) {
             bigSize = min(if (shape == GlassShape.PILL) 34f else 40f, h / u * .34f)
             bigType(bigSize)
             sparkL = if (shape == GlassShape.STRIP) w * .55f else 0f
             sparkR = w - pad
-            sparkT = padY + 6f * u
+            // a strip with Trip details keeps its top line for the average speed and battery, the sparkline below it
+            sparkT = padY + (if (shape == GlassShape.STRIP && details) 24f else 6f) * u
             sparkB = h - padY
         } else {
             st.add(10f * u, 6f * u, .5f)
             iBig = st.add(43.2f * u, 34f * u)
-            st.add(8f * u, 4f * u, .5f)
-            iSpark = st.add(44f * u, 22f * u, 3f)
+            if (barOn) {
+                // the efficiency bar under the consumption, taking the sparkline's height, not the big figures'
+                st.add(6f * u, 4f * u, .5f)
+                iBar = st.add(10f * u, 8f * u)
+                iSpark = st.add(36f * u, 20f * u, 3f)
+            } else {
+                st.add(8f * u, 4f * u, .5f)
+                iSpark = st.add(44f * u, 22f * u, 3f)
+            }
             if (shape != GlassShape.SQUARE) {
                 st.add(4f * u, 2f * u)
                 iFoot = st.add(17f * u)
@@ -157,22 +177,52 @@ class TripFace(ctx: Context) : CardFace(ctx) {
             tr.topKmh != NONE -> str(R.string.glass_card_top_speed, GlassUnits.speed(tr.topKmh.toFloat(), miles).roundToInt(), GlassUnits.speedUnit(miles)).uppercase()
             else -> ""
         }
+        foot[4] = if (!details || tr.avgKmh <= 0) "" else
+            str(R.string.glass_card_avg_speed, GlassUnits.speed(tr.avgKmh.toFloat(), miles).roundToInt(), GlassUnits.speedUnit(miles)).uppercase()
+        foot[5] = if (!details) "" else batteryText(tr)
+        effWh = if (tr.kwh100Deci > 0) tr.kwh100Deci.toFloat() else 0f
+        // as the word: a hybrid's electric figure alone is not judged once its engine ran, nor while that is unknown
+        effJudged = effWh > 0f && tr.engine == NO
+        effBounds = GlassEffBands.bounds(tr.usualWhPerKm.takeIf { it > 0 })
+        stripDetails = ""
+        if (details && shape == GlassShape.STRIP) {
+            val both = listOf(foot[4], foot[5]).filter { it.isNotEmpty() }
+            val room = sparkR - sparkL
+            stripDetails = when {
+                both.isEmpty() -> ""
+                footP.measureText(both.joinToString("  ·  ")) <= room -> both.joinToString("  ·  ")
+                footP.measureText(both.first()) <= room -> both.first()
+                else -> ""
+            }
+        }
         layoutFoot()
         buildSpark()
+    }
+
+    /** The battery start to now, as the glass overlay's cell: both ends, else the end alone, else nothing. */
+    private fun batteryText(tr: CardTrip): String {
+        val from = tr.socStart.takeIf { it > 0 }
+        val to = tr.socEnd.takeIf { it > 0 }
+        return when {
+            from != null && to != null -> str(R.string.glass_card_battery_range, from, to)
+            to != null -> str(R.string.glass_card_battery_now, to)
+            else -> ""
+        }
     }
 
     /** The bottom line's figures from edge to edge; of three, the middle one on the card's middle (as the Battery card). */
     private fun layoutFoot() {
         for (i in foot.indices) footW[i] = if (foot[i].isEmpty()) 0f else footP.measureText(foot[i])
         val room = w - pad * 2
-        footOn = footShown(footW, 32f * u, room)
+        val order = if (details) FOOT_ORDER_DETAILS else FOOT_ORDER
+        footOn = footShown(footW, 32f * u, room, if (details) FOOT_DROPS_DETAILS else FOOT_DROPS, order)
         val n = Integer.bitCount(footOn)
         var used = 0f
-        for (i in foot.indices) if (footOn and (1 shl i) != 0) used += footW[i]
+        for (i in order) if (footOn and (1 shl i) != 0) used += footW[i]
         val gap = if (n > 1) (room - used) / (n - 1) else 0f
         var x = pad
         var k = 0
-        for (i in foot.indices) {
+        for (i in order) {
             if (footOn and (1 shl i) == 0) continue
             footX[i] = if (n == 3 && k == 1) (w - footW[i]) / 2f else x
             x += footW[i] + gap
@@ -201,6 +251,7 @@ class TripFace(ctx: Context) : CardFace(ctx) {
                 val base = h - padY
                 val r = drawBig(c, pad, base, km, kmUnit)
                 if (r + 20f * u + bigWidth(eff, effUnit) < sparkL) drawEff(c, r + 20f * u, base, sparkL - 20f * u)
+                if (details) drawStripDetails(c)
                 if (!area.isEmpty) { c.drawPath(area, areaPaint); c.drawPath(line, linePaint) }
             }
             else -> {
@@ -209,6 +260,7 @@ class TripFace(ctx: Context) : CardFace(ctx) {
                 val base = bigBaseline(st.top(iBig), bigSize * u)
                 val r = drawBig(c, pad, base, km, kmUnit)
                 if (r + 34f * u + bigWidth(eff, effUnit) <= w - pad) drawEff(c, r + 34f * u, base, w - pad)
+                if (barOn && iBar >= 0) drawEffBar(c, st.top(iBar))
                 if (!area.isEmpty) {
                     c.drawPath(area, areaPaint)
                     c.drawPath(line, linePaint)
@@ -221,6 +273,50 @@ class TripFace(ctx: Context) : CardFace(ctx) {
                     for (i in foot.indices) if (footOn and (1 shl i) != 0) c.drawText(foot[i], footX[i], fb, footP)
                 }
             }
+        }
+    }
+
+    /** A strip's average speed and battery over its sparkline, right-aligned; what does not fit gives way. */
+    private fun drawStripDetails(c: Canvas) {
+        if (stripDetails.isEmpty()) return
+        c.drawText(stripDetails, sparkR - footP.measureText(stripDetails), padY + 14f * u, footP)
+    }
+
+    /**
+     * The efficiency bar (#2907): the glass overlay meter's bands ([GlassEffBands]) across the card under the
+     * consumption, filled to the trip's figure with a marker there. Static, drawn on bind like the rest of the
+     * face; unjudged (a hybrid's engine ran, or unknown) it stays faint with a muted marker, as the overlay's.
+     */
+    private fun drawEffBar(c: Canvas, top: Float) {
+        val barH = 7f * u
+        val gap = 2.5f * u
+        val colours = intArrayOf(t.good, t.accent, t.warn, t.dangerGlow)
+        fun x(wh: Float) = pad + (w - pad * 2) * effFraction(wh, effBounds)
+        var from = 0f
+        for (i in effBounds.indices) {
+            val to = effBounds[i]
+            barRect.set(x(from) + if (i > 0) gap / 2f else 0f, top, x(to) - if (i < effBounds.size - 1) gap / 2f else 0f, top + barH)
+            if (barRect.right > barRect.left) {
+                fill.color = CardColor.alpha(colours[i], .22f)
+                c.drawRoundRect(barRect, barH / 2f, barH / 2f, fill)
+                if (effJudged && effWh > from) {
+                    barRect.right = min(barRect.right, x(effWh))
+                    if (barRect.right > barRect.left) {
+                        fill.color = colours[i]
+                        c.drawRoundRect(barRect, barH / 2f, barH / 2f, fill)
+                    }
+                }
+            }
+            from = to
+        }
+        if (effWh > 0f) {
+            val mx = x(effWh)
+            val cy = top + barH / 2f
+            fill.color = t.ink
+            c.drawCircle(mx, cy, 4.8f * u, fill)
+            stroke.color = if (effJudged) colours[GlassEffBands.band(effWh, effBounds)] else t.ink3
+            stroke.strokeWidth = 1.8f * u
+            c.drawCircle(mx, cy, 4.8f * u, stroke)
         }
     }
 
@@ -248,6 +344,20 @@ class TripFace(ctx: Context) : CardFace(ctx) {
         /** What gives way on the bottom line when it gets tight: the energy, then the top speed. */
         private val FOOT_DROPS = intArrayOf(1, 3)
 
+        /** With Trip details: the battery first, then the average speed; the time and the cost stay. */
+        private val FOOT_DROPS_DETAILS = intArrayOf(5, 4)
+
+        /** The bottom line left to right: time, energy, cost, regen/top speed. */
+        private val FOOT_ORDER = intArrayOf(0, 1, 2, 3)
+
+        /** With Trip details: time, average speed, battery, cost. */
+        private val FOOT_ORDER_DETAILS = intArrayOf(0, 4, 5, 2)
+
+        /** Where [wh] sits on the efficiency bar, 0 to 1 across [bounds] (the meter's end is its last bound). */
+        internal fun effFraction(wh: Float, bounds: FloatArray): Float =
+            if (bounds.isEmpty() || bounds[bounds.size - 1] <= 0f) 0f
+            else (wh / bounds[bounds.size - 1]).coerceIn(0f, 1f)
+
         /** The word for the trip's consumption, as the trip widget says it (#1605): by the car's usual one; 0 for none. */
         @StringRes
         internal fun wordOf(t: CardTrip): Int = when {
@@ -262,12 +372,13 @@ class TripFace(ctx: Context) : CardFace(ctx) {
          * Which of the bottom line's figures ([widths], 0 for none) show in [room], [gap] apart, as a mask: all of them,
          * else without the first of [FOOT_DROPS], and so on. The time and the cost stay.
          */
-        internal fun footShown(widths: FloatArray, gap: Float, room: Float): Int {
+        internal fun footShown(widths: FloatArray, gap: Float, room: Float,
+                               drops: IntArray = FOOT_DROPS, order: IntArray = FOOT_ORDER): Int {
             var mask = 0
-            for (i in widths.indices) if (widths[i] > 0f) mask = mask or (1 shl i)
-            for (drop in FOOT_DROPS) {
+            for (i in order) if (i in widths.indices && widths[i] > 0f) mask = mask or (1 shl i)
+            for (drop in drops) {
                 var used = -gap
-                for (i in widths.indices) if (mask and (1 shl i) != 0) used += widths[i] + gap
+                for (i in order) if (mask and (1 shl i) != 0) used += widths[i] + gap
                 if (used <= room) break
                 mask = mask and (1 shl drop).inv()
             }
