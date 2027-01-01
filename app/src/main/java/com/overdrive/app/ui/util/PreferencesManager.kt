@@ -32,6 +32,7 @@ object PreferencesManager {
     )
 
     private const val KEY_SIMPLE_HOME = "simple_home"
+    private const val KEY_HOME_INVITE_DISMISSED = "home_invite_dismissed"
 
     private var prefs: SharedPreferences? = null
     // Held so theme-mode changes can poke the floating overlay service —
@@ -129,6 +130,10 @@ object PreferencesManager {
     fun setSimpleHome(simple: Boolean) {
         if (isSimpleHome() != simple) requirePrefs().edit().putBoolean(KEY_SIMPLE_HOME, simple).apply()
     }
+
+    fun isHomeInviteDismissed(): Boolean = requirePrefs().getBoolean(KEY_HOME_INVITE_DISMISSED, false)
+
+    fun setHomeInviteDismissed() = requirePrefs().edit().putBoolean(KEY_HOME_INVITE_DISMISSED, true).apply()
 
     // Enabled Daemons
     fun getEnabledDaemons(): Set<DaemonType> {

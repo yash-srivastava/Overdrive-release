@@ -19,9 +19,28 @@
     <string name="home_service">Part of OverDrive has stopped.</string>
     <string name="home_service_sub">Some things may not work until it starts again.</string>
     <string name="home_see_why">See what’s wrong</string>
+    <string name="home_not_recording">The dashcam is not recording.</string>
+    <string name="home_not_recording_sub">It is on, but no video is being saved.</string>
+    <string name="home_open_dashcam">Open Dashcam</string>
     <string name="home_recording">The dashcam is recording.</string>
     <string name="home_car_on">Your car is on.</string>
     <string name="home_your_car">Your car</string>
+    <string name="home_sentry_cant">Sentry can’t watch when you park.</string>
+    <string name="home_block_stop">OverDrive is set to stop when the car is off.</string>
+    <string name="home_block_power">This car cuts the power soon after you park.</string>
+    <string name="home_keep_running">Keep it running</string>
+    <string name="home_open_sentry">Open Sentry</string>
+    <string name="home_keep_running_title">Keep OverDrive running while parked?</string>
+    <string name="home_keep_running_body">This uses some battery. If you use Proximity, your car locks and unlocks by itself again. It can lock with people or pets inside.</string>
+    <string name="home_saved_running">OverDrive keeps running while parked.</string>
+    <string name="home_history_title">Keep a history of each time you park.</string>
+    <string name="home_history_sub">Where and when, with photos and clips while Sentry is watching.</string>
+    <string name="home_history_sub_off">Where and when you parked.</string>
+    <string name="home_history_on">Turn on parking history</string>
+    <string name="home_saved_history">Parking history is on.</string>
+    <string name="home_save_failed">That did not work. Try again.</string>
+    <string name="home_save_changed">Something else changed. Nothing was saved.</string>
+    <string name="home_save_driving">Nothing was saved. Try again when you are parked.</string>
 
     <!-- Dashcam and Sentry rows -->
     <string name="home_checking_row">Checking…</string>
