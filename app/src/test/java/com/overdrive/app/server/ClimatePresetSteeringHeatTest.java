@@ -30,10 +30,10 @@ public class ClimatePresetSteeringHeatTest {
         String preset = src.substring(src.indexOf("private static void handleClimatePreset("));
         preset = preset.substring(0, preset.indexOf("HttpResponse.sendJson(out, result.toString());\n    }"));
         assertTrue(preset.contains("String steeringHeat = req.optString(\"steeringHeat\", \"keep\")"));
-        int passenger = preset.indexOf("climatePresetSeatHeatResult(2, passengerHeat)");
+        int passenger = preset.indexOf("climatePresetSeatHeatResult(steps, 2, passengerHeat)");
         int wheel = preset.indexOf("if (!\"keep\".equals(steeringHeat)) {");
         assertTrue(passenger > 0 && wheel > passenger);
-        assertTrue(preset.contains("climatePresetSteeringHeatResult(\"on\".equals(steeringHeat))"));
+        assertTrue(preset.contains("climatePresetSteeringHeatResult(steps, \"on\".equals(steeringHeat))"));
         // Validated before the step-up gate and before anything runs.
         assertTrue(preset.indexOf("steeringHeat must be keep, on or off")
                 < preset.indexOf("StepUpGate.require(StepUpGate.POWER_ON, out)"));

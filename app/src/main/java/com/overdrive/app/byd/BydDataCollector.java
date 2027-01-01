@@ -11443,6 +11443,20 @@ public class BydDataCollector {
         return diLink5 ? inferUnitFromSetpoint(currentSetpoint) : 1;
     }
 
+    /** Whether both dials show this temperature, in the unit they use; null when the car doesn't say. */
+    public Boolean acSetpointIs(double celsius) {
+        Boolean all = null;
+        for (int area : new int[] {AC_TEMP_AREA_DRIVER, AC_TEMP_AREA_PASSENGER}) {
+            int shown = readAcSetpointNow(area);
+            if (shown == BydVehicleData.UNAVAILABLE) continue;
+            int unit = inferUnitFromSetpoint(shown);
+            long wanted = Math.round(unit == TEMP_UNIT_FAHRENHEIT ? celsius * 9.0 / 5.0 + 32.0 : celsius);
+            if (shown != clampSetpoint((int) wanted, unit)) return false;
+            all = true;
+        }
+        return all;
+    }
+
     /** Clamp a setpoint into the dial range for [unit] (mirrors the OEM's own clamp). */
     public static int clampSetpoint(int value, int unit) {
         boolean f = unit == TEMP_UNIT_FAHRENHEIT;
