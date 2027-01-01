@@ -33,6 +33,8 @@ final class PaneHeal {
     static final int RELAUNCH = 3;
     /** Nothing more: covered until it draws, until the pane shows again. */
     static final int GIVE_UP = 4;
+    /** A pane drawn in part only ({@link #partStep}): watched again in {@link #PART_AGAIN_MS}. */
+    static final int PART_LOOK = 5;
 
     /** A moment for an app whose window isn't shown to come back by itself (it resumes as the view closes). */
     static final long WAIT_MS = 1_500L;
@@ -62,6 +64,10 @@ final class PaneHeal {
     static final int WATCH_PICTURE = 1;
     static final int WATCH_BARE = 2;
     static final int WATCH_NO_FRAME = 3;
+    /** The watch's answer for the app's picture in part only: rows of the backdrop alone at one edge. */
+    static final int WATCH_PARTIAL = 4;
+    /** panehealth: a pane drawn in part is watched again this long after, before anything is done. */
+    static final long PART_AGAIN_MS = 1_500L;
 
     /** panenav: a held start is asked again after this first, then ever further apart, up to {@link #HELD_MAX_MS}. */
     static final long HELD_MS = 5_500L;
@@ -189,9 +195,24 @@ final class PaneHeal {
      * {@code ageMs} into it: a picture at once; the backdrop alone, or no frame at all, only at its end. Pure.
      */
     static int watchVerdict(int frames, boolean picture, long ageMs) {
+        return watchVerdict(frames, picture, false, ageMs);
+    }
+
+    /** {@link #watchVerdict}; {@code part}: the last frame showed the app in part only, answered at the end. Pure. */
+    static int watchVerdict(int frames, boolean picture, boolean part, long ageMs) {
         if (picture) return WATCH_PICTURE;
         if (ageMs < WATCH_MS) return WATCH_MORE;
+        if (part) return WATCH_PARTIAL;
         return frames > 0 ? WATCH_BARE : WATCH_NO_FRAME;
+    }
+
+    /**
+     * What a pane drawn in part for the {@code seen}-th look in a row this showing gets: watched again, then one
+     * re-wake where {@code mayRewake} and none was taken ({@code rewoken}), then nothing more: it shows as drawn. Pure.
+     */
+    static int partStep(int seen, boolean rewoken, boolean mayRewake) {
+        if (seen < 2) return PART_LOOK;
+        return !rewoken && mayRewake ? REWAKE : NONE;
     }
 
     /** How long after its {@code tries}-th hold (1, 2, ...) a held start is asked again. Pure. */

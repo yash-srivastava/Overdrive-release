@@ -275,6 +275,45 @@ public class PaneMapTest {
         assertFalse(PaneLayers.backdropOnly(java.nio.ByteBuffer.allocate(0), 64, 48, 64 * 4, 4, clearNight));
     }
 
+    /** A 64x48 frame of {@code rest} whose pixel rows above {@code y} are {@code top}. */
+    private static java.nio.ByteBuffer topped(int top, int y, int rest) {
+        java.nio.ByteBuffer b = frame(rest);
+        for (int i = 0; i < 64 * y; i++) put(b, i * 4, top);
+        return b;
+    }
+
+    @Test
+    public void aPaneWhoseTopIsTheBackdropAloneShowsItsAppOnlyInPart() {
+        int clearNight = 0xFF14181B;
+        int map = 0xFF2E8B8B;
+        // the top five of the eight sample rows the backdrop alone, the map under them: not bare, drawn in part
+        java.nio.ByteBuffer part = topped(clearNight, 30, map);
+        assertFalse(PaneLayers.backdropOnly(part, 64, 48, 64 * 4, 4, clearNight));
+        int rows = PaneLayers.blankRows(part, 64, 48, 64 * 4, 4, clearNight);
+        assertEquals(0x1F, rows);
+        assertTrue(PaneLayers.partly(rows));
+        assertEquals("bbbbb...", PaneLayers.rowsName(rows));
+        // from the bottom edge too, and from a quarter of the pane on
+        assertTrue(PaneLayers.partly(0xC0));
+        assertTrue(PaneLayers.partly(0x03));
+        assertFalse(PaneLayers.partly(0x01));
+        // the backdrop alone is bare, not drawn in part; the whole picture isn't either
+        assertEquals(0xFF, PaneLayers.blankRows(frame(clearNight), 64, 48, 64 * 4, 4, clearNight));
+        assertFalse(PaneLayers.partly(0xFF));
+        assertEquals(0, PaneLayers.blankRows(frame(map), 64, 48, 64 * 4, 4, clearNight));
+        // both edges (a letterbox, a dialog in the middle) or rows inside: never
+        assertFalse(PaneLayers.partly(0xC3));
+        assertFalse(PaneLayers.partly(0x18));
+        // black rows are told apart, never taken for the backdrop (a video, a dark screen of the app's own)
+        int black = PaneLayers.blankRows(topped(0xFF000000, 30, map), 64, 48, 64 * 4, 4, clearNight);
+        assertEquals(0x1F << 8, black);
+        assertFalse(PaneLayers.partly(black));
+        assertEquals("kkkkk...", PaneLayers.rowsName(black));
+        // OverDrive Map's night land, a shade off the pane's colour, is its picture; nothing readable is nothing
+        assertEquals(0, PaneLayers.blankRows(topped(0xFF0E1519, 30, map), 64, 48, 64 * 4, 4, clearNight));
+        assertEquals(0, PaneLayers.blankRows(java.nio.ByteBuffer.allocate(0), 64, 48, 64 * 4, 4, clearNight));
+    }
+
     @Test
     public void theMapHearsEachChangeAndAgainWhenItStartsAnew() {
         assertTrue(PaneMap.mustTell(null, -1, false, 85));

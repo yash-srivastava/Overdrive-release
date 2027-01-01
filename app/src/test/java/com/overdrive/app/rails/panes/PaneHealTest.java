@@ -196,6 +196,25 @@ public class PaneHealTest {
     }
 
     @Test
+    public void aPaneDrawnInPartIsWatchedAgainThenReWokenOnceOnly() {
+        // drawn in part: watched to the end of the moment (a whole frame may still come), then so answered
+        assertEquals(PaneHeal.WATCH_MORE, PaneHeal.watchVerdict(1, false, true, PaneHeal.WATCH_MS - 1));
+        assertEquals(PaneHeal.WATCH_PARTIAL, PaneHeal.watchVerdict(1, false, true, PaneHeal.WATCH_MS));
+        assertEquals(PaneHeal.WATCH_PICTURE, PaneHeal.watchVerdict(2, true, true, 40L));
+        // the backdrop alone as before
+        assertEquals(PaneHeal.WATCH_BARE, PaneHeal.watchVerdict(3, false, false, PaneHeal.WATCH_MS));
+        // watched again first, then one re-wake, then left as drawn
+        assertEquals(PaneHeal.PART_LOOK, PaneHeal.partStep(1, false, true));
+        assertEquals(PaneHeal.REWAKE, PaneHeal.partStep(2, false, true));
+        assertEquals(PaneHeal.NONE, PaneHeal.partStep(3, true, true));
+        // OverDrive Map, a phone's screen, or after a re-wake that didn't help: only watched
+        assertEquals(PaneHeal.PART_LOOK, PaneHeal.partStep(1, false, false));
+        assertEquals(PaneHeal.NONE, PaneHeal.partStep(2, false, false));
+        // the second look gives the app a moment to finish drawing, no longer
+        assertTrue(PaneHeal.PART_AGAIN_MS >= 1_000L && PaneHeal.PART_AGAIN_MS <= 3_000L);
+    }
+
+    @Test
     public void theViewClosingRightAfterTheShowingAddsNoSecondLook() {
         assertTrue(PaneHeal.checkAgain(-1L, T0));
         assertFalse(PaneHeal.checkAgain(T0, T0 + 900L));

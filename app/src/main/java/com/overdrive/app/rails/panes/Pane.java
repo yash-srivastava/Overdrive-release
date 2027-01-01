@@ -206,6 +206,11 @@ final class Pane implements PaneLayers.ProbeListener {
     private boolean watchTell;
     /** panehealth: "no watch here" was said (once per core). */
     private static volatile boolean noWatchSaid;
+    /** panehealth: looks in a row that saw the app in part, its one re-wake this showing, one that didn't help. */
+    private int partSeen;
+    private boolean partRewoken;
+    private boolean partFutile;
+    private final Runnable partLook = () -> look("drawn in part a moment ago", true);
     /** panehealth: BYD's camera view was up while this pane was hidden (for the log; the host sets it too). */
     boolean viewWhileHidden;
     /** panenav: roots moved (or tried) off the display from under the pane's app, by root id, with the time. */
@@ -1493,6 +1498,10 @@ final class Pane implements PaneLayers.ProbeListener {
                 + " frame(s)" + (content ? "" : " (no content yet)") + waited + ", output gen " + gen
                 + (blank ? "; covered until " + state.packageName + " draws" : ""));
         if (shows && !startHeld()) healed(); // panehealth
+        // panehealth: drawn in part (not a launch: its first frames may be), as when a watch saw it so
+        if (shows && p.kind != PaneLayers.PROBE_LAUNCH && PaneLayers.partly(p.rows)) {
+            partDrawn(p.rows, p.frames, kindName(p.kind));
+        }
     }
 
     /** panehealth: the pane's start waits for Android to let it through (its picture is no frame of its app yet). */
@@ -1699,6 +1708,12 @@ final class Pane implements PaneLayers.ProbeListener {
         if (vd == null || !shown || parked || away || state.phase != PanesContract.PHASE_RUNNING) return;
         long ms = w.ageMs();
         if (verdict == PaneHeal.WATCH_PICTURE) {
+            partSeen = 0;
+            if (PaneLayers.partly(w.rows >> 8)) {
+                // black rows at one edge may be the app's own (a video, a dark screen): only said
+                logger.info("Pane " + key + ": " + state.packageName + " draws black rows "
+                        + PaneLayers.rowsName(w.rows) + " (" + why + "); left as drawn");
+            }
             if (covered()) {
                 // its picture came meanwhile, into the layer the launcher has: the cover goes, nothing else
                 logger.info("Pane " + key + ": " + state.packageName + " draws (" + why + "): its picture in " + ms
@@ -1710,6 +1725,15 @@ final class Pane implements PaneLayers.ProbeListener {
                 logger.info("Pane " + key + ": " + state.packageName + " draws (" + why + "): its picture in " + ms
                         + " ms after " + w.frames + " frame(s), nothing to do");
             }
+            return;
+        }
+        if (verdict == PaneHeal.WATCH_PARTIAL) {
+            if (covered()) {
+                healed(); // its app's picture all the same: the cover goes, as for a whole one
+                covered(false);
+                publish();
+            }
+            partDrawn(w.rows, w.frames, why);
             return;
         }
         if (verdict == PaneHeal.WATCH_BARE) {
@@ -1724,6 +1748,29 @@ final class Pane implements PaneLayers.ProbeListener {
             return;
         }
         byWindow(why + "; no frame watched in " + ms + " ms", true);
+    }
+
+    /**
+     * panehealth: a watch or a probe saw the app in part only: watched again, then re-woken once (never OverDrive Map
+     * or a phone's screen), then left as drawn. Never covered: a map drawn in part still shows the road.
+     */
+    private void partDrawn(int rows, int frames, @Nullable String why) {
+        if (vd == null || !shown || parked || away || state.phase != PanesContract.PHASE_RUNNING) return;
+        if (mirror.on() || secureSeen) return; // as look(): a secure window's part may be left out of the frames
+        boolean may = !projection && !PaneMap.named(state.packageName, null) && !partFutile;
+        int step = PaneHeal.partStep(++partSeen, partRewoken, may);
+        if (step == PaneHeal.NONE && partRewoken) partFutile = true;
+        logger.info("Pane " + key + ": " + state.packageName + " draws in part (" + why + "): rows "
+                + PaneLayers.rowsName(rows) + " in " + frames + " frame(s); " + (step == PaneHeal.PART_LOOK
+                ? "watched again in " + PaneHeal.PART_AGAIN_MS + " ms" : step == PaneHeal.REWAKE ? "re-woken once"
+                : "left as drawn"));
+        if (step == PaneHeal.PART_LOOK) {
+            handler.removeCallbacks(partLook);
+            handler.postDelayed(partLook, PaneHeal.PART_AGAIN_MS);
+        } else if (step == PaneHeal.REWAKE) {
+            partRewoken = true;
+            rewake(state.packageName + " still draws in part");
+        }
     }
 
     /**
@@ -1792,6 +1839,15 @@ final class Pane implements PaneLayers.ProbeListener {
         handler.removeCallbacks(rewakeOn);
         covered(false);
         checkOnShow = false;
+        partShowingEnds();
+        partFutile = false;
+    }
+
+    /** panehealth: the showing a pane drawn in part was watched in ends (hidden, or its app gone). */
+    private void partShowingEnds() {
+        handler.removeCallbacks(partLook);
+        partSeen = 0;
+        partRewoken = false;
     }
 
     /**
@@ -1910,6 +1966,7 @@ final class Pane implements PaneLayers.ProbeListener {
      */
     private void pauseHeal() {
         stopWatch();
+        partShowingEnds();
         handler.removeCallbacks(healStep);
         if (heal.active()) {
             logger.info("Pane " + key + ": hidden while " + state.packageName + " was brought back (last step: "
