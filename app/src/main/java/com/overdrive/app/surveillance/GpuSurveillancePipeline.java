@@ -2534,14 +2534,15 @@ public class GpuSurveillancePipeline {
                 // passing the configured pair made probedWidth/Height a
                 // self-confirming copy of the profile default, so a car whose
                 // HAL emits a different size could never be detected.
-                com.overdrive.app.camera.CameraConfigResolver.persistPanoramicProbe(
+                if (com.overdrive.app.camera.CameraConfigResolver.persistPanoramicProbe(
                     cameraId,
                     surfaceMode,
                     camera.getObservedProducerWidth(),
                     camera.getObservedProducerHeight(),
                     true,
-                    false);
-                logger.info("Saved camera config for next launch");
+                    false)) {
+                    logger.info("Saved camera config for next launch");
+                }
             } catch (Exception ex) {
                 logger.warn("Failed to save camera config: " + ex.getMessage());
             }
