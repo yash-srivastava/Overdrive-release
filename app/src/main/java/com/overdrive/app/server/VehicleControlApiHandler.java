@@ -2718,6 +2718,14 @@ public class VehicleControlApiHandler {
                 Messages.get("vehicle_control.climate_preset_auto_off_timer"));
         invalidateClimateLiveReadbacks();
 
+        // A start through BYD's cloud leaves the head unit asleep: nothing to read back, so each setting is sent once.
+        ClimatePresetSteps steps = climateResult.path == VehicleCommandRouter.Path.SDK ? new ClimatePresetSteps(CLIMATE_PRESET_CLOCK) : null;
+        if (steps != null) {
+            addClimatePresetOptionalResult(optionalResults, warnings,
+                    climatePresetTemperatureResult(steps, suppliedTemp.doubleValue()),
+                    Messages.get("vehicle_control.climate_preset_temperature"));
+        }
+
         if (airflowMode != null) {
             addClimatePresetOptionalResult(optionalResults, warnings,
                     climatePresetAirflowResult(airflowMode.intValue()),
@@ -2730,17 +2738,17 @@ public class VehicleControlApiHandler {
         }
         if (!"keep".equals(driverHeat)) {
             addClimatePresetOptionalResult(optionalResults, warnings,
-                    climatePresetSeatHeatResult(1, driverHeat),
+                    climatePresetSeatHeatResult(steps, 1, driverHeat),
                     Messages.get("vehicle_control.climate_preset_driver_seat_heat"));
         }
         if (!"keep".equals(passengerHeat)) {
             addClimatePresetOptionalResult(optionalResults, warnings,
-                    climatePresetSeatHeatResult(2, passengerHeat),
+                    climatePresetSeatHeatResult(steps, 2, passengerHeat),
                     Messages.get("vehicle_control.climate_preset_passenger_seat_heat"));
         }
         if (!"keep".equals(steeringHeat)) {
             addClimatePresetOptionalResult(optionalResults, warnings,
-                    climatePresetSteeringHeatResult("on".equals(steeringHeat)),
+                    climatePresetSteeringHeatResult(steps, "on".equals(steeringHeat)),
                     Messages.get("vehicle_control.climate_preset_steering_heat"));
         }
 
@@ -2792,13 +2800,66 @@ public class VehicleControlApiHandler {
         }
     }
 
-    private static JSONObject climatePresetSeatHeatResult(int position, String level) throws Exception {
+    private static final ClimatePresetSteps.Clock CLIMATE_PRESET_CLOCK = new ClimatePresetSteps.Clock() {
+        @Override public long now() {
+            return android.os.SystemClock.elapsedRealtime();
+        }
+
+        @Override public void sleep(long ms) throws InterruptedException {
+            Thread.sleep(ms);
+        }
+    };
+
+    private interface ClimatePresetCommand {
+        CommandResult run() throws Exception;
+    }
+
+    /** Sends the command until {@code holds} says the car has it; once, without a look, when {@code steps} is null. */
+    private static JSONObject climatePresetStep(ClimatePresetSteps steps, String setting, String wanted, String name, boolean sent,
+            ClimatePresetCommand command, java.util.function.Supplier<Boolean> holds) throws Exception {
+        CommandResult[] last = new CommandResult[1];
+        int[] sends = new int[1];
+        ClimatePresetSteps.Step step = new ClimatePresetSteps.Step() {
+            @Override public boolean send() {
+                sends[0]++;
+                try {
+                    last[0] = command.run();
+                    return last[0].outcome == VehicleCommandRouter.Outcome.SUCCESS;
+                } catch (Exception e) {
+                    logger.warn("Climate preset " + setting + " failed: " + e.getMessage());
+                    last[0] = null;
+                    return false;
+                }
+            }
+
+            @Override public Boolean holds() {
+                return holds.get();
+            }
+        };
+        boolean took = steps == null ? step.send() : sent ? steps.confirm(step) : steps.run(step);
+        logger.info("Climate preset: " + setting + " " + wanted + " " + (last[0] == null ? "" : last[0].outcome + " ")
+                + (took ? "done" : "did not take") + " sends=" + sends[0] + " holds=" + (steps == null ? "not read" : step.holds()));
+        JSONObject out = last[0] == null ? new JSONObject() : routedResponse(last[0], name);
+        // The car's answer to the write is not enough: what it reads afterwards decides.
+        return out.put("setting", setting).put("success", took);
+    }
+
+    /** The start wrote the temperature right before the climate power, and that write can be lost. */
+    private static JSONObject climatePresetTemperatureResult(ClimatePresetSteps steps, double celsius) throws Exception {
+        return climatePresetStep(steps, "temperature", celsius + "C", "temperature", true,
+                () -> VehicleCommandRouter.getInstance().execute(new VehicleCommandRouter.ClimateSetTempCommand(0, celsius)),
+                () -> BydDataCollector.getInstance().acSetpointIs(celsius));
+    }
+
+    private static JSONObject climatePresetSeatHeatResult(ClimatePresetSteps steps, int position, String level) throws Exception {
         String setting = position == 1 ? "driver seat heating" : "passenger seat heating";
+        int wanted = climatePresetSeatLevel(level);
         try {
-            CommandResult result = runClimatePresetSeatHeat(position, climatePresetSeatLevel(level));
-            logger.info("Climate preset: " + setting + " " + level + " " + result.outcome);
-            return routedResponse(result, position == 1 ? "driver-seat-heating" : "passenger-seat-heating")
-                    .put("setting", setting);
+            return climatePresetStep(steps, setting, level, position == 1 ? "driver-seat-heating" : "passenger-seat-heating", false,
+                    () -> runClimatePresetSeatHeat(position, wanted), () -> {
+                        int now = BydDataCollector.getInstance().readSeatClimateNow(true, position);
+                        return now == BydVehicleData.UNAVAILABLE ? null : now == wanted;
+                    });
         } catch (Exception e) {
             logger.warn("Climate preset " + setting + " failed: " + e.getMessage());
             return new JSONObject().put("setting", setting).put("success", false)
@@ -2810,13 +2871,14 @@ public class VehicleControlApiHandler {
         return "keep".equals(value) || "on".equals(value) || "off".equals(value);
     }
 
-    private static JSONObject climatePresetSteeringHeatResult(boolean on) throws Exception {
+    private static JSONObject climatePresetSteeringHeatResult(ClimatePresetSteps steps, boolean on) throws Exception {
         String setting = "steering wheel heating";
         try {
-            CommandResult result = VehicleCommandRouter.getInstance()
-                    .execute(new VehicleCommandRouter.SteeringWheelHeatCommand(on));
-            logger.info("Climate preset: steering wheel heat " + (on ? "on" : "off") + " " + result.outcome);
-            return routedResponse(result, "steering-heat").put("setting", setting);
+            return climatePresetStep(steps, setting, on ? "on" : "off", "steering-heat", false,
+                    () -> VehicleCommandRouter.getInstance().execute(new VehicleCommandRouter.SteeringWheelHeatCommand(on)), () -> {
+                        int now = BydDataCollector.getInstance().getSteeringWheelHeatingState();
+                        return now == BydVehicleData.UNAVAILABLE ? null : (now == 2) == on;
+                    });
         } catch (Exception e) {
             logger.warn("Climate preset " + setting + " failed: " + e.getMessage());
             return new JSONObject().put("setting", setting).put("success", false)

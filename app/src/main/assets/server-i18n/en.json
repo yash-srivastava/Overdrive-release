@@ -1098,6 +1098,7 @@
     "cloud_tailgate_outcome_unknown": "Couldn't tell whether the cloud tailgate request worked",
     "climate_preset_partial": "Climate started, but these preset settings could not be applied: {0}.",
     "climate_preset_auto_off_timer": "automatic shutoff timer",
+    "climate_preset_temperature": "temperature",
     "climate_preset_airflow": "airflow direction",
     "climate_preset_fan_speed": "AC fan speed",
     "climate_preset_driver_seat_heat": "driver seat heating",
