@@ -90,6 +90,22 @@ public final class PanoCameraFallbackOrder {
         return NO_CANDIDATE;
     }
 
+    /** Configured width from which a profile expects a four-view strip. */
+    private static final int STRIP_PROFILE_MIN_WIDTH = 5000;
+
+    /**
+     * True when the profile expects a four-view strip but the producer was
+     * observed delivering something narrower than three heights wide. A strip of
+     * four tiles is at least 5:1 (5120x960); a single view (1920x1080, 1280x720)
+     * or a two-tile half (2560x960) is not. Unknown observed size is never a
+     * rejection, so nothing changes where the size cannot be read.
+     */
+    public static boolean notAStrip(int configuredWidth, int observedWidth, int observedHeight) {
+        return configuredWidth >= STRIP_PROFILE_MIN_WIDTH
+                && observedWidth > 0 && observedHeight > 0
+                && observedWidth < 3 * observedHeight;
+    }
+
     private static boolean isValidCameraId(int cameraId) {
         return cameraId >= 0 && cameraId <= MAX_CAMERA_ID;
     }
