@@ -305,6 +305,59 @@ final class PaneLayers {
     private static final int BACKDROP_SLACK = 2;
 
     /**
+     * panehealth: which of a frame's 8 sample rows ({@link #backdropOnly}'s grid, bit 0 the top one) show one colour
+     * only: bits 0-7 the backdrop alone, bits 8-15 black alone. A row with nothing read is neither. Pure.
+     */
+    static int blankRows(ByteBuffer b, int width, int height, int rowStride, int pixelStride, int backdropArgb) {
+        int br = (backdropArgb >> 16) & 255, bg = (backdropArgb >> 8) & 255, bb = backdropArgb & 255;
+        int rows = 0;
+        for (int gy = 0; gy < 8; gy++) {
+            int y = (int) ((gy + 0.5f) * height / 8f);
+            int read = 0;
+            boolean backdrop = true;
+            boolean black = true;
+            for (int gx = 0; gx < 8; gx++) {
+                int x = (int) ((gx + 0.5f) * width / 8f);
+                int o = y * rowStride + x * pixelStride;
+                if (o + 2 >= b.limit()) continue;
+                read++;
+                int r = b.get(o) & 255, g = b.get(o + 1) & 255, bl = b.get(o + 2) & 255;
+                backdrop &= Math.abs(r - br) <= BACKDROP_SLACK && Math.abs(g - bg) <= BACKDROP_SLACK
+                        && Math.abs(bl - bb) <= BACKDROP_SLACK;
+                black &= r + g + bl < 12;
+            }
+            if (read == 0) continue;
+            if (backdrop) rows |= 1 << gy;
+            else if (black) rows |= 1 << (8 + gy);
+        }
+        return rows;
+    }
+
+    /** panehealth: rows of the backdrop alone from one edge that make a frame drawn in part: a quarter of it. */
+    static final int PART_ROWS = 2;
+
+    /**
+     * panehealth: whether rows {@code mask} (bits 0-7 of {@link #blankRows}) leave the app's picture in part: at least
+     * {@link #PART_ROWS} from one edge only (both edges: a letterbox, a centred dialog), two rows of picture. Pure.
+     */
+    static boolean partly(int mask) {
+        mask &= 0xFF;
+        int top = 0;
+        while (top < 8 && (mask & (1 << top)) != 0) top++;
+        int bottom = 0;
+        while (bottom < 8 && (mask & (0x80 >> bottom)) != 0) bottom++;
+        if (top > 0 && bottom > 0) return false;
+        return Math.max(top, bottom) >= PART_ROWS && Integer.bitCount(~mask & 0xFF) >= 2;
+    }
+
+    /** panehealth: {@link #blankRows} top to bottom, for the log: b the backdrop alone, k black, . the picture. */
+    static String rowsName(int rows) {
+        StringBuilder s = new StringBuilder(8);
+        for (int i = 0; i < 8; i++) s.append((rows & (1 << i)) != 0 ? 'b' : (rows & (1 << (8 + i))) != 0 ? 'k' : '.');
+        return s.toString();
+    }
+
+    /**
      * Watches the frames of a pane display for a while and calls back once: after a launch when the app drew
      * something other than the backdrop; after a resize when the frames went quiet (the app relayouted); after a wake
      * when content is back and quiet. Each kind has a deadline, after which it settles anyway, unless the display still
@@ -330,6 +383,8 @@ final class PaneLayers {
         private boolean done;
         /** panewake: the last frame (or none yet) is the display's backdrop alone. */
         boolean bare = true;
+        /** panehealth: the last frame's {@link #blankRows} (0 before one, or unreadable). */
+        int rows;
         /** panewake: past its deadline, waiting for a frame of its app: that frame brings the next look. */
         private boolean awaiting;
         /** panewake: it waited so (for the log). */
@@ -406,6 +461,7 @@ final class PaneLayers {
                 lastFrameAt = SystemClock.uptimeMillis();
                 if (contentAt == 0L && hasContent(img)) contentAt = lastFrameAt;
                 bare = isBare(img); // panewake (panehealth: a resize's too, though its verdict never waits on it)
+                rows = bare ? 0xFF : rowsOf(img);
             } finally {
                 img.close();
             }
@@ -506,6 +562,17 @@ final class PaneLayers {
             } catch (Throwable unreadable) {
                 // Not bare: never hold a pane covered on an unreadable buffer.
                 return false;
+            }
+        }
+
+        /** panehealth: the frame's {@link #blankRows}; 0 (all picture) when unreadable. */
+        private int rowsOf(Image img) {
+            try {
+                Image.Plane plane = img.getPlanes()[0];
+                return blankRows(plane.getBuffer(), img.getWidth(), img.getHeight(), plane.getRowStride(),
+                        plane.getPixelStride(), backdropArgb);
+            } catch (Throwable unreadable) {
+                return 0;
             }
         }
     }

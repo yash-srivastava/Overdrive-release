@@ -39,6 +39,8 @@ final class PaneWatch implements ImageReader.OnImageAvailableListener {
     @Nullable private IBinder token;
     /** Frames seen so far. */
     int frames;
+    /** panehealth: the last frame's {@link PaneLayers#blankRows}. */
+    int rows;
     private boolean done;
     private final Runnable end = this::end;
 
@@ -107,24 +109,30 @@ final class PaneWatch implements ImageReader.OnImageAvailableListener {
         }
         if (img == null) return;
         boolean picture;
+        boolean part = false;
         try {
             frames++;
             Image.Plane p = img.getPlanes()[0];
-            picture = !PaneLayers.backdropOnly(p.getBuffer(), img.getWidth(), img.getHeight(), p.getRowStride(),
+            boolean bare = PaneLayers.backdropOnly(p.getBuffer(), img.getWidth(), img.getHeight(), p.getRowStride(),
                     p.getPixelStride(), backdropArgb);
+            rows = bare ? 0xFF : PaneLayers.blankRows(p.getBuffer(), img.getWidth(), img.getHeight(),
+                    p.getRowStride(), p.getPixelStride(), backdropArgb);
+            part = PaneLayers.partly(rows);
+            picture = !bare && !part; // panehealth: a frame drawn in part waits for a whole one
         } catch (Throwable unreadable) {
+            rows = 0;
             picture = true; // never send a pane to its look on a frame that couldn't be read
         } finally {
             img.close();
         }
-        if (!done && PaneHeal.watchVerdict(frames, picture, ageMs()) == PaneHeal.WATCH_PICTURE) {
+        if (!done && PaneHeal.watchVerdict(frames, picture, part, ageMs()) == PaneHeal.WATCH_PICTURE) {
             finish(PaneHeal.WATCH_PICTURE);
         }
     }
 
     private void end() {
         if (done) return;
-        finish(PaneHeal.watchVerdict(frames, false, Math.max(ageMs(), PaneHeal.WATCH_MS)));
+        finish(PaneHeal.watchVerdict(frames, false, PaneLayers.partly(rows), Math.max(ageMs(), PaneHeal.WATCH_MS)));
     }
 
     long ageMs() {
