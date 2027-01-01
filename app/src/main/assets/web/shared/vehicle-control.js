@@ -5684,6 +5684,11 @@ var VC = {
             gate._vcBound = true;
             gate.addEventListener('change', function() { self.saveRemoteKeyDiag(); });
         }
+        var direct = document.getElementById('vcRkdiagDirect');
+        if (direct && !direct._vcBound) {
+            direct._vcBound = true;
+            direct.addEventListener('change', function() { self.saveRemoteKeyDiag(); });
+        }
     },
 
     setRemoteKeyDiagDisabled: function(disabled) {
@@ -5691,6 +5696,8 @@ var VC = {
         var gate = document.getElementById('vcRkdiagGate');
         if (format) format.disabled = disabled;
         if (gate) gate.disabled = disabled;
+        var direct = document.getElementById('vcRkdiagDirect');
+        if (direct) direct.disabled = disabled;
     },
 
     setRemoteKeyDiagStatus: function(key, fallback, isError) {
@@ -5716,6 +5723,10 @@ var VC = {
         var gate = document.getElementById('vcRkdiagGate');
         if (format) format.value = data.frameFormat === 'dynamic' ? 'dynamic' : 'fixed';
         if (gate) gate.checked = data.mcuReadyGate;
+        var direct = document.getElementById('vcRkdiagDirect');
+        var directRow = document.getElementById('vcRkdiagDirectRow');
+        if (direct) direct.checked = data.directDoorWrite === true;
+        if (directRow) directRow.style.display = data.directDoorWriteSupported === true ? '' : 'none';
         var activeFormat = document.getElementById('vcRkdiagActiveFormat');
         if (activeFormat) {
             activeFormat.textContent = (format && format.value === 'dynamic')
@@ -5737,7 +5748,8 @@ var VC = {
         // Dot the tab when a non-default option (dynamic format, or gate off) is active.
         var tab = document.querySelector('[data-panel="panelRemoteKeyDiag"]');
         if (tab) {
-            var nonDefault = (format && format.value === 'dynamic') || data.mcuReadyGate === false;
+            var nonDefault = (format && format.value === 'dynamic') || data.mcuReadyGate === false
+                || (data.directDoorWriteSupported === true && data.directDoorWrite === true);
             if (nonDefault) tab.classList.add('has-active'); else tab.classList.remove('has-active');
             var shell = window.OverdriveAppShell;
             if (shell && shell.setCustomized) shell.setCustomized('remoteKey', nonDefault ? [tab] : []);
@@ -5784,6 +5796,9 @@ var VC = {
             frameFormat: format ? (format.value === 'dynamic' ? 'dynamic' : 'fixed') : 'fixed',
             mcuReadyGate: gate ? !!gate.checked : true
         };
+        var direct = document.getElementById('vcRkdiagDirect');
+        var directRow = document.getElementById('vcRkdiagDirectRow');
+        if (direct && directRow && directRow.style.display !== 'none') payload.directDoorWrite = !!direct.checked;
         this._rkdiagSaving = true;
         this.setRemoteKeyDiagDisabled(true);
         return fetch('/api/debug/remote-key', {

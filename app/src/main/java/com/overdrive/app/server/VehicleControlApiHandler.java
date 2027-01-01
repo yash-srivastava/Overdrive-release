@@ -1975,7 +1975,10 @@ public class VehicleControlApiHandler {
         BydDataCollector collector = BydDataCollector.getInstance();
         VehicleCommandRouter router = VehicleCommandRouter.getInstance();
         JSONObject remoteAccess = com.overdrive.app.remoteaccess.RemoteAccessSettings.read();
-        boolean cloudFallbackOn = com.overdrive.app.remoteaccess.RemoteAccessSettings.cloudFallback(remoteAccess);
+        // The direct write is judged alone: a cloud leg would hide whether it worked.
+        boolean direct = com.overdrive.app.byd.dilink5.DirectDoorWrite.isActive();
+        boolean cloudFallbackOn = !direct
+                && com.overdrive.app.remoteaccess.RemoteAccessSettings.cloudFallback(remoteAccess);
         java.util.function.Supplier<CommandResult> cloudCommand = () -> router.executeCloudOnly(cmd);
         // Null: a lock or a Di5 car, whose order never changes.
         String situation = lock || diLink5 ? null : com.overdrive.app.byd.UnlockMethodMemory.situation(collector);
@@ -2092,6 +2095,7 @@ public class VehicleControlApiHandler {
         // local confirmation.
         boolean cloudLegDue = cloudFirst == null && !cloudFirstAttempted && (!sdkAccepted || (cloudFallbackOn
                 && first != com.overdrive.app.remoteaccess.DiLink5GateActuationPolicy.Confirmation.CONFIRMED));
+        if (direct) cloudLegDue = false;
         if (cloudLegDue && situation != null
                 && com.overdrive.app.byd.routing.UnlockCloudLeg.lockRequests() != locksBefore) {
             logger.info("Unlock: a lock was asked for meanwhile, no cloud command");
@@ -2148,6 +2152,7 @@ public class VehicleControlApiHandler {
                 + " cloud=" + (cloud == null ? "not_run" : cloud.outcome.name())
                 + " secondReadback=" + (second == null ? "none" : second.name())
                 + " cloudFirst=" + cloudFirstAttempted
+                + " direct=" + direct
                 + " alarmArmed=" + (alarmArmed == null ? "null"
                         : alarmArmed == com.overdrive.app.remoteaccess.DiLink5GateActuationPolicy.ANTI_THEFT_ARMED ? "true"
                         : alarmArmed == 0 ? "false" : "unknown")

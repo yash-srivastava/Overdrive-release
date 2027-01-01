@@ -4964,6 +4964,8 @@
     "rkdiag_mcu_status": "Live MCU status",
     "rkdiag_mcu_unavailable": "Unavailable",
     "rkdiag_active_format": "Active format",
+    "rkdiag_direct": "Experimental: direct door command (BYD UI method)",
+    "rkdiag_direct_desc": "Lock and Unlock send the single door command the BYD UI app uses, with no BYD Cloud fallback from the Lock and Unlock buttons. Unlocking by phone proximity does not change. Reported working on one DiLink 5 car while switched on; keep a key with you.",
     "rkdiag_rail": "Local rail",
     "rkdiag_rail_enabled": "Enabled",
     "rkdiag_rail_disabled": "Disabled",
