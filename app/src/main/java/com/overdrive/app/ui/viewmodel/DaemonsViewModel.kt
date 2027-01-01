@@ -191,8 +191,8 @@ class DaemonsViewModel(app: Application) : AndroidViewModel(app) {
             DaemonType.TELEGRAM_DAEMON to TelegramDaemonController(adbLauncher)
         )
         
-        // Initialize all states as stopped
-        val initialStates = DaemonType.values().associateWith { withIntent(DaemonState.stopped(it)) }
+        // Initialize all states as stopped, with no date: nothing has been checked yet
+        val initialStates = DaemonType.values().associateWith { withIntent(DaemonState.stopped(it).copy(lastUpdated = 0)) }
         authoritativeStates.putAll(initialStates)
         _daemonStates.value = initialStates
         

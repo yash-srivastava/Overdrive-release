@@ -25,7 +25,18 @@ class DashboardTourCoach(
     fun begin() {
         if (state.dashboardTourDone && !replay) { onFinished(); return }
         overlay.consumeCutoutTouch = false
-        stepTiles()
+        if (com.overdrive.app.ui.util.PreferencesManager.isSimpleHome()) stepSimple() else stepTiles()
+    }
+
+    /** The simple Home has no tiles nor chips: one card. */
+    private fun stepSimple() {
+        activity.findViewById<View>(R.id.homeRows)?.let { overlay.spotlight(it, animate = false) } ?: overlay.showCentered()
+        overlay.bindStep(
+            title = activity.getString(R.string.home_tour_title),
+            body = activity.getString(R.string.home_tour_body),
+            primaryText = activity.getString(R.string.onboarding_done_short),
+            onPrimary = { finish() },
+        )
     }
 
     private fun stepTiles() {

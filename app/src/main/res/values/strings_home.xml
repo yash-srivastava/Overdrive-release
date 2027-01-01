@@ -1,5 +1,45 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Home in the new interface. -->
 <resources>
+    <dimen name="home_radius">24dp</dimen>
+
+    <string name="home_dashcam">Dashcam</string>
+    <string name="home_sentry">Sentry</string>
+    <string name="home_phone">Use OverDrive on your phone</string>
     <string name="home_remote_on">Turn on remote access</string>
+    <string name="home_tour_title">Start here</string>
+    <string name="home_tour_body">The big card says what matters now. Dashcam and Sentry are just below: tap one to change it.</string>
+    <string name="home_tour_vehicle">When Home shows your car, tap its picture to set its model and battery size. They give you the right range and battery health.</string>
+    <string name="home_vehicle_cd">Your car. Tap to set its model and battery size.</string>
+
+    <!-- Main sentence, with its small line and button -->
+    <string name="home_checking">Checking your car…</string>
+    <string name="home_no_answer">Can’t check your car right now.</string>
+    <string name="home_no_answer_sub">OverDrive is not answering.</string>
+    <string name="home_service">Part of OverDrive has stopped.</string>
+    <string name="home_service_sub">Some things may not work until it starts again.</string>
+    <string name="home_see_why">See what’s wrong</string>
+    <string name="home_recording">The dashcam is recording.</string>
+    <string name="home_car_on">Your car is on.</string>
+    <string name="home_your_car">Your car</string>
+
+    <!-- Dashcam and Sentry rows -->
+    <string name="home_checking_row">Checking…</string>
+    <string name="home_cant_check">Can’t check</string>
+    <string name="home_dash_now">Recording now</string>
+    <string name="home_dash_off">Off. Your drives are not recorded.</string>
+    <string name="home_dash_off_windshield">Off</string>
+    <string name="home_dash_driving">On. Records while you drive.</string>
+    <string name="home_dash_car_on">On. Records whenever the car is on.</string>
+    <string name="home_dash_close">On. Records when something gets close.</string>
+    <string name="home_dash_fault">Not recording</string>
+    <string name="home_dash_service">Paused. Service Mode is on.</string>
+    <string name="home_sentry_now">Watching your car</string>
+    <string name="home_sentry_off">Off. Your car is not watched while parked.</string>
+    <string name="home_sentry_lock">On. Starts when you lock the car.</string>
+    <string name="home_sentry_power">On. Starts when you turn the car off.</string>
+    <string name="home_sentry_always">On. Records the whole time you are parked.</string>
+    <string name="home_sentry_hours">On, during your set hours only.</string>
+    <string name="home_sentry_paused">Paused. You are at a safe place.</string>
+    <string name="home_sentry_blocked">Can’t watch while parked</string>
 </resources>

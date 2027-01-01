@@ -2308,6 +2308,8 @@ open class MainActivity : AppCompatActivity(), com.overdrive.app.overlay.SetupGu
             }.getOrNull() ?: return@execute
             runOnUiThread {
                 railSimple = simple
+                com.overdrive.app.ui.util.PreferencesManager.setSimpleHome(simple)
+                homeFragment()?.showMode(simple)
                 refreshNavigationRailVisibility()
             }
         }
