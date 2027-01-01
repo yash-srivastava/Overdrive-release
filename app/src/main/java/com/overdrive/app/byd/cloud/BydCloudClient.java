@@ -36,6 +36,8 @@ public final class BydCloudClient {
     private BydCloudTransport transport;
     private BydCloudSession session;
     private boolean commandsVerified = false;
+    /** The user asked for this sign-in, so the "signed out elsewhere" pause (#1600) does not stop it. */
+    private boolean userSignIn = false;
 
     private static final long CAPABILITY_CACHE_TTL_MS = 30L * 60L * 1000L;
     private volatile CloudCapabilities cloudCapabilities;
@@ -109,7 +111,7 @@ public final class BydCloudClient {
         if (!isReady()) throw new IllegalStateException("Client not initialized");
         // #1600: never sign in on our own after another device took the session; that would log
         // the phone app out and the two would keep kicking each other off.
-        if (CloudSignOutState.isSignedOutElsewhere()) {
+        if (!userSignIn && CloudSignOutState.isSignedOutElsewhere()) {
             session = null;
             throw new SignedOutElsewhereException();
         }
@@ -179,12 +181,26 @@ public final class BydCloudClient {
     }
 
     /**
-     * The user chose to sign in again after another device took the session (#1600). Clears the
-     * signed-out state, then logs in (which logs the other device out).
+     * The user chose to sign in again after another device took the session (#1600). Logs in (which
+     * logs the other device out), then clears the signed-out state; a failed login leaves it set.
      */
     public synchronized void signInAgainByUser() throws IOException {
-        CloudSignOutState.clear();
         session = null;
+        userSignIn = true;
+        try {
+            login();
+        } finally {
+            userSignIn = false;
+        }
+        CloudSignOutState.clear();
+    }
+
+    /**
+     * Login of the short-lived client that checks an account before it is saved. The signed-out
+     * state belongs to the saved account, so it does not stop this client.
+     */
+    public synchronized void loginForSetup() throws IOException {
+        userSignIn = true;
         login();
     }
 
@@ -231,7 +247,7 @@ public final class BydCloudClient {
      */
     public synchronized BydCloudSession ensureSession() throws IOException {
         throwIfInterrupted();
-        if (CloudSignOutState.isSignedOutElsewhere()) {
+        if (!userSignIn && CloudSignOutState.isSignedOutElsewhere()) {
             session = null;
             throw new SignedOutElsewhereException();
         }

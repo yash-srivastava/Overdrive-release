@@ -78,5 +78,30 @@ function test(name, fn) { return Promise.resolve(fn()).then(() => { passed++; co
             { ok: false, status: 502, text: () => Promise.resolve('<html>Bad gateway</html>') })),
             '✗ T[byd_cloud.setting_save_failed]');
     });
-    console.log(passed + '/5 localized surveillance error tests passed');
+    await test('a refused BYD account change keeps what was typed', async () => {
+        const els = { bydEmail: { value: ' new@example.com ' }, bydPassword: { value: 'pw' }, bydPin: { value: '1234' },
+            bydCountryCode: { value: 'FR' }, bydSaveBtn: { innerHTML: 'Save' }, bydCloudStatus: { style: {} } };
+        const doc = { getElementById: (id) => els[id] || null, querySelector: () => null, querySelectorAll: () => [],
+            addEventListener() {}, readyState: 'loading', body: {} };
+        let reply = { success: false, error: 'refused' };
+        const ctx = { document: doc, console: { warn() {}, log() {} }, setTimeout() {}, clearTimeout() {},
+            addEventListener() {}, location: { search: '' }, AbortController,
+            localStorage: { getItem() { return null; }, setItem() {} },
+            fetch: () => Promise.resolve({ json: () => Promise.resolve(reply) }), BYD: { i18n: { t } } };
+        ctx.window = ctx.globalThis = ctx;
+        vm.createContext(ctx);
+        vm.runInContext(fs.readFileSync(path.join(shared, 'surveillance.js'), 'utf8'), ctx);
+        const cloud = ctx.BydCloud;
+        let country = '';
+        cloud.getCountryMeta = (code) => ({ code, region: 'eu', language: 'fr' });
+        cloud.applyCountrySelection = (code) => { country = code; };
+        // The car still holds the account that worked, and the reload shows it.
+        cloud.loadStatus = async () => { els.bydEmail.value = 'old@example.com'; country = 'GB'; };
+        await cloud.saveCredentials();
+        assert.deepStrictEqual([els.bydEmail.value, els.bydPassword.value, country], ['new@example.com', 'pw', 'FR']);
+        reply = { success: true, vin: 'V' };
+        await cloud.saveCredentials();
+        assert.deepStrictEqual([els.bydEmail.value, els.bydPassword.value], ['old@example.com', '']);
+    });
+    console.log(passed + '/6 localized surveillance error tests passed');
 })().catch((e) => { console.error(e); process.exit(1); });

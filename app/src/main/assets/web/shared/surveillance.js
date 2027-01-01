@@ -6500,6 +6500,7 @@ window.BydCloud = {
             return;
         }
 
+        let saved = false;
         saveBtn.disabled = true;
         saveBtn.textContent = BYD.i18n.t('surveillance.byd_saving');
         this.showStatus(BYD.i18n.t('surveillance.byd_save_progress'), 'info');
@@ -6527,6 +6528,7 @@ window.BydCloud = {
             const data = await resp.json();
 
             if (data.success) {
+                saved = true;
                 this.showStatus(BYD.i18n.t('surveillance.byd_save_verified', {vin: data.vin}), 'success');
                 document.getElementById('bydPassword').value = '';
                 document.getElementById('bydPin').value = '';
@@ -6546,6 +6548,12 @@ window.BydCloud = {
             saveBtn.disabled = false;
             if (saveBtnHtml != null) saveBtn.innerHTML = saveBtnHtml;
             await this.loadStatus();
+            // The car keeps the account that worked, so the reload shows that one: put back what
+            // was typed, to correct it.
+            if (!saved) {
+                document.getElementById('bydEmail').value = email;
+                if (countryMeta) this.applyCountrySelection(countryMeta.code, region);
+            }
         }
     },
 
