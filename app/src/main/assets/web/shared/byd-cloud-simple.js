@@ -20,20 +20,24 @@
     const REASONS = ['signin', 'pin_rejected', 'no_car', 'no_answer'];
 
     // failed: the first read got no answer. step: '' (the account, or which one), 'how', 'form'. base: the account the
-    // form changes ('' = none). need: what BYD refused, so its field can't stay empty. sent: a sign-in without an answer.
-    let failed = false, step = '', own = false, base = '', busy = '', need = {}, sent = null, localKey = null;
+    // form changes ('' = none). named: the form opened on that account. need: what BYD refused, so its field can't stay
+    // empty. sent: a sign-in without an answer; it outlives the form, only check() clears it.
+    let failed = false, step = '', own = false, base = '', named = false, busy = '', need = {}, sent = null, localKey = null;
     let note = null, lights = null, reading = Promise.resolve();
+    const drawn = {};
 
     const $ = (id) => document.getElementById(id);
     const mode = () => document.documentElement.getAttribute('data-od-ui');
     const ts = (key, vars) => BYD.i18n.t('byd_cloud.simple.' + key, vars) || '';
     const toast = (text, type) => BYD.core.toast(text, type || 'error');
     const show = (id, yes) => $(id).classList.toggle('ts-off', !yes);
-    const text = (id, value) => { $(id).textContent = value; };
+    // Only on a change: a screen reader reads a live region again each time it is written.
+    const text = (id, value) => { if ($(id).textContent !== String(value)) $(id).textContent = value; };
     const value = (id) => $(id).value.trim();
     const same = (a, b) => String(a || '').toLowerCase() === String(b || '').toLowerCase();
     const status = () => C.lastStatus || null;
     const account = () => (status() && status().configured ? status().username || '' : '');
+    const unanswered = () => (sent ? { kind: 'wait', text: ts(sent.again ? 'err_again_time' : 'err_time') } : null);
 
     function make(tag, content, className) {
         const node = document.createElement(tag);
@@ -122,18 +126,18 @@
 
     function close() {
         step = '';
-        note = sent = null;
+        note = unanswered();
         need = {};
         ['bcPassword', 'bcPin'].forEach((id) => { $(id).value = ''; });
         if ($('bcPassword').type !== 'password') C.togglePasswordVisibility('bcPassword', $('bcEye'));
     }
 
     function go(next) {
-        note = null;
+        note = unanswered();
         step = next;
         draw();
         window.scrollTo(0, 0);
-        const title = $(next === 'how' ? 'bcHowTitle' : next === 'form' ? 'bcTitle' : account() ? 'bcTitle' : 'bcChoiceTitle');
+        const title = $(next === 'how' ? 'bcHowTitle' : next === 'form' ? 'bcTitle' : account() || sent ? 'bcTitle' : 'bcChoiceTitle');
         title.focus();
     }
 
@@ -144,19 +148,26 @@
         need = refused;
         own = mine;
         base = account();
+        named = !!name;
         $('bcEmail').value = name || '';
         $('bcCountry').value = name && status().countryCode ? status().countryCode : '';
         go('form');
+    }
+
+    /** The page's words for a refusal, or the server's [error] when it has none. */
+    function refusal(reason, error) {
+        let line = REASONS.indexOf(reason) >= 0 ? ts(reason === 'signin' && china() ? 'err_signin_phone' : 'err_' + reason) : error || ts('err_other');
+        // in_progress: another sign-in is under way, so which account stays is not known yet.
+        const going = reason === 'in_progress';
+        if (step === 'form' && base && status().verified && !going) line += ' ' + ts('kept');
+        return { kind: going || reason === 'no_answer' ? 'wait' : 'warn', text: line };
     }
 
     function failure(data) {
         need = { password: data.reason === 'signin', pin: data.reason === 'pin_rejected' };
         if (need.password) $('bcPassword').value = '';
         if (need.pin) $('bcPin').value = '';
-        const known = REASONS.indexOf(data.reason) >= 0;
-        let line = known ? ts(data.reason === 'signin' && china() ? 'err_signin_phone' : 'err_' + data.reason) : data.error || ts('err_other');
-        if (base && status().verified) line += ' ' + ts('kept');
-        return { kind: data.reason === 'no_answer' ? 'wait' : 'warn', text: line, detail: need.password || need.pin ? data.error : '' };
+        return Object.assign(refusal(data.reason, data.error), { detail: need.password || need.pin ? data.error : '' });
     }
 
     function signedIn() {
@@ -174,12 +185,14 @@
         const data = await post('setup', body);
         if (data.unknown) {
             sent = { at: at, name: body.username, unsure: checked && same(body.username, base) };
-            note = { kind: 'wait', text: ts('err_time') };
+            note = unanswered();
         } else if (data.success) {
             await adopt({ configured: true, verified: true, username: body.username, vin: data.vin || '', countryCode: body.countryCode, region: body.region, cloudPush: { cloudDataMerge: !!(status().cloudPush || {}).cloudDataMerge } });
             signedIn();
         } else {
             sent = null;
+            // Refused on the PIN or the car list, the car may have signed its own account in again.
+            await load();
             note = failure(data);
         }
     }
@@ -187,23 +200,35 @@
     /** After no answer: only reads, a second sign-in could cross the first one. */
     async function check() {
         if (!(await load())) return toast(ts('unreachable'));
-        const now = status(), done = now.verified && same(now.username, sent.name);
-        if (!(done && !sent.unsure) && performance.now() - sent.at < SETTLE_MS) {
-            toast(ts('err_time'), 'info');
+        const now = status(), late = performance.now() - sent.at >= SETTLE_MS;
+        const done = now.verified && same(now.username, sent.name);
+        if (!late && (sent.again ? now.signedOutElsewhere : !done || sent.unsure)) {
+            toast(unanswered().text, 'info');
+        } else if (sent.again) {
+            sent = null;
+            note = now.signedOutElsewhere ? { kind: 'warn', text: ts('err_again') } : null;
+            if (done && !note) toast(ts('title_ok'), 'success');
         } else if (sent.unsure) {
             // The same account as before: nothing tells whether the new password or PIN was saved.
+            sent = null;
             close();
             lights = { kind: 'warn', text: ts('unsure') };
             go('');
+            // The lights row, which would say it, is not there on these cards.
+            if (!now.configured) toast(ts('err_not_yet'), 'info');
+            else if (now.signedOutElsewhere) note = { kind: 'warn', text: ts('err_not_yet') + ' ' + ts('kept') };
         } else if (done) {
+            sent = null;
             signedIn();
         } else {
             sent = null;
-            note = { kind: 'warn', text: ts('err_not_yet') };
+            note = { kind: 'warn', text: ts('err_not_yet') + (now.verified ? ' ' + ts('kept') : '') };
+            // With no account the choice screen comes back, which has no place for the note.
+            if (step !== 'form' && !now.configured) toast(note.text, 'info');
         }
     }
 
-    function connect() {
+    async function connect() {
         if (busy) return;
         if (sent) return during('check', check);
         if (!ready()) return;
@@ -211,8 +236,13 @@
         const body = { username: value('bcEmail'), countryCode: country.code, region: country.region, language: country.language };
         if (typed.password) body.password = typed.password;
         if (typed.pin) body.controlPin = typed.pin;
+        // Another device may have taken this account: saving signs it out, so read, then ask.
+        if (!(await during('read', () => still(base)))) return;
+        if (keeps() && status().signedOutElsewhere && !(await ask('again'))) return;
         note = null;
-        during('connect', () => signIn(body));
+        await during('connect', () => signIn(body));
+        // The tapped button is off now: a refusal is read from the top of the card.
+        if (step === 'form') $('bcTitle').focus();
     }
 
     // ---------------------------------------------------------------- the account
@@ -227,14 +257,23 @@
         note = null;
         await during('connect', async () => {
             if (!(await still(name)) || !status().signedOutElsewhere) return;
-            const data = await post('signin-again');
+            const at = performance.now(), data = await post('signin-again');
             if (data.success) {
                 await adopt(Object.assign({}, status(), { signedOutElsewhere: false }));
                 toast(ts('title_ok'), 'success');
-                return;
+                return go('');
             }
-            note = data.unknown ? { kind: 'wait', text: ts('err_again_time') }
-                : data.reason === 'no_answer' ? { kind: 'warn', text: ts('err_again') } : { kind: 'warn', text: data.error || ts('err_other') };
+            if (data.unknown) {
+                sent = { at: at, name: name, again: true };
+                note = unanswered();
+            } else if (data.reason === 'signin') {
+                // The saved password no longer works: the form asks for the new one.
+                need = { password: true };
+                $('bcCountry').value = status().countryCode;
+                note = Object.assign(refusal('signin'), { detail: data.error });
+            } else {
+                note = { kind: 'warn', text: data.reason === 'no_answer' ? ts('err_again') : data.error || ts('err_other') };
+            }
             await load();
         });
     }
@@ -259,12 +298,13 @@
             if (data.success) {
                 await adopt({ configured: false, verified: false });
                 close();
+                go('');
                 // The classic form was filled with this account.
                 ['bydEmail', 'bydPassword', 'bydPin'].forEach((id) => { $(id).value = ''; });
                 toast(ts('off_done'), 'success');
             } else {
                 await load();
-                if (account()) toast(ts('unreachable'));
+                if (account()) toast(data.error || ts('unreachable'));
             }
         });
     }
@@ -296,14 +336,18 @@
 
     function drawNote(id, what) {
         show(id, !!what);
+        // Simple says what to do; Advanced adds the server's own words, with BYD's code.
+        const detail = what && what.detail && mode() === 'advanced' ? what.detail : '';
+        const next = what ? [what.kind, what.text, detail].join('\n') : '';
+        if (drawn[id] === next) return;
+        drawn[id] = next;
         const box = $(id);
         box.textContent = '';
         if (!what) return;
         box.className = 'bc-note is-' + what.kind;
         box.innerHTML = ICONS[what.kind];
         const line = make('span', what.text);
-        // Simple says what to do; Advanced adds the server's own words, with BYD's code.
-        if (what.detail && mode() === 'advanced') line.appendChild(make('small', what.detail, 'ts-hint'));
+        if (detail) line.appendChild(make('small', detail, 'ts-hint'));
         box.appendChild(line);
     }
 
@@ -311,13 +355,14 @@
         const keep = keeps(), phone = china(), waiting = busy === 'connect';
         text('bcEmailLabel', ts(phone ? 'phone' : 'email'));
         $('bcEmail').type = phone ? 'tel' : 'email';
-        text('bcEmailHint', base ? '' : ts((own ? 'own_hint' : 'second_hint') + (phone && !own ? '_phone' : '')));
+        text('bcEmailHint', named ? '' : ts((own ? 'own_hint' : 'second_hint') + (phone && !own ? '_phone' : '')));
         text('bcPasswordHint', keep && !need.password ? ts('keep') : '');
         text('bcPinHint', ts(keep && !need.pin ? 'keep' : 'pin_hint'));
-        const warning = keep ? '' : own ? 'phone_out' : base ? 'phone_out_if' : 'phone_out_own';
+        // Saving the same account signs out the device that took it.
+        const warning = keep ? (status().signedOutElsewhere ? 'phone_out' : status().verified ? '' : 'phone_out_if') : own ? 'phone_out' : base ? 'phone_out_if' : 'phone_out_own';
         text('bcPhone', warning && ts(warning));
         ['bcCountry', 'bcEmail', 'bcPassword', 'bcPin', 'bcEye'].forEach((id) => { $(id).disabled = !!busy || !!sent; });
-        $('bcForm').classList.toggle('is-busy', waiting);
+        $('bcForm').classList.toggle('is-busy', waiting || !!sent);
         text('bcGo', waiting ? ts('connecting') : sent ? ts('check') : note ? ts('try_again') : base ? BYD.i18n.t('common.save') : ts('connect'));
         $('bcGo').disabled = !!busy || !(sent || ready());
     }
@@ -333,7 +378,7 @@
         if (!verified) return;
         const push = st.cloudPush || {}, age = push.lastMessageAge;
         if (busy !== 'merge') $('bcMerge').checked = push.cloudDataMerge === true;
-        $('bcMerge').disabled = !!busy || typeof push.cloudDataMerge !== 'boolean';
+        $('bcMerge').disabled = !!busy || !!sent || typeof push.cloudDataMerge !== 'boolean';
         text('bcVin', st.vin || '—');
         text('bcAge', !(age >= 0) ? ts('news_none') : age < 60 ? BYD.i18n.t('surveillance.byd_age_seconds', { n: age })
             : BYD.i18n.t('surveillance.byd_age_minutes', { n: Math.floor(age / 60) }));
@@ -352,18 +397,18 @@
         if (!mode()) return;
         const st = status(), read = !!st, set = read && st.configured === true, verified = set && st.verified === true;
         const out = verified && st.signedOutElsewhere === true, form = read && step === 'form', how = read && step === 'how';
-        const card = set && !form && !how;
+        const card = (set || !!sent) && !form && !how;
         show('bcWait', !read && !failed);
         show('bcFail', !read && failed);
-        show('bcChoice', read && !set && !form && !how);
-        show('bcGains', read && !set && !form && !how);
+        show('bcChoice', read && !set && !sent && !form && !how);
+        show('bcGains', read && !set && !sent && !form && !how);
         show('bcHow', how);
         show('bcMain', form || card);
         show('bcForm', form);
         show('bcFoot', form);
-        show('bcAct', card && (out || !verified));
-        show('bcSecond', card && out);
-        show('bcRows', card);
+        show('bcAct', card && (!!sent || out || !verified));
+        show('bcSecond', card && out && !sent);
+        show('bcRows', card && set);
         show('bcLights', card && verified && !out);
         show('bcRetry', card && !verified && !sent);
         show('bcChange', card && verified);
@@ -371,18 +416,21 @@
         if (localKey === null && !set) readLocalKey();
         text('bcGain4', ts(localKey === false ? 'gain_keys' : 'gain_backup'));
 
-        const state = form ? 'form' : out ? 'out' : verified ? 'ok' : 'saved';
+        // Without an account the card only waits for a first sign-in's answer.
+        const state = form || !set ? 'form' : out ? 'out' : verified ? 'ok' : 'saved';
         $('bcIcon').className = 'bc-chip is-' + state;
         $('bcIcon').innerHTML = ICONS[{ form: 'cloud', ok: 'ok' }[state] || 'warn'];
-        text('bcTitle', form ? ts(base ? 'title_change' : 'title_form') : ts('title_' + state));
-        text('bcSub', form ? ts(base ? (verified ? 'sub_change' : 'sub_fix') : own ? 'sub_own' : 'sub_second') : state === 'ok' ? '' : ts('sub_' + state));
+        text('bcTitle', state === 'form' ? ts(form && base ? 'title_change' : 'title_form') : ts('title_' + state));
+        text('bcSub', form ? ts(base ? (verified ? 'sub_change' : 'sub_fix') : own ? 'sub_own' : 'sub_second') : state === 'out' || state === 'saved' ? ts('sub_' + state) : '');
         text('bcAccount', card ? st.username || '' : '');
-        text('bcAct', busy === 'connect' ? ts('connecting') : ts(sent ? 'check' : out ? 'again_yes' : 'check_details'));
+        text('bcAct', busy === 'connect' ? ts('connecting') : ts(sent ? 'check' : out && !need.password ? 'again_yes' : 'check_details'));
         text('bcOffText', ts(verified ? 'off_yes' : 'forget_yes'));
         text('bcFlash', ts(busy === 'lights' ? 'flashing' : 'flash'));
         drawNote('bcNote', form || card ? note : null);
         drawNote('bcLightsNote', card && verified && !out ? lights : null);
         Array.from($('bcSimple').querySelectorAll('button')).forEach((button) => { button.disabled = !!busy; });
+        // Until a sign-in without an answer is settled, "Check again" is the only action.
+        ['bcRetry', 'bcChange', 'bcFlash', 'bcOff'].forEach((id) => { $(id).disabled = !!busy || !!sent; });
         drawForm();
         drawDetails(st, verified);
     }
@@ -422,10 +470,9 @@
     function init() {
         const tap = (id, action) => $(id).addEventListener('click', action);
         const back = () => {
-            const unanswered = sent;
             close();
             go('');
-            if (unanswered) load().then(draw);
+            if (sent) load().then(draw);
         };
         tap('bcReload', () => { failed = false; draw(); load().then(draw); });
         tap('bcPickSecond', () => { own = false; go('how'); });
@@ -435,8 +482,8 @@
         tap('bcBack', back);
         tap('bcGo', connect);
         tap('bcEye', () => C.togglePasswordVisibility('bcPassword', $('bcEye')));
-        tap('bcAct', () => (sent ? connect() : status().verified ? signInAgain() : openForm(false, account())));
-        tap('bcSecondRow', () => go('how'));
+        tap('bcAct', () => (sent ? connect() : status().verified && !need.password ? signInAgain() : openForm(false, account())));
+        tap('bcSecondRow', () => { need = {}; go('how'); });
         tap('bcFlash', flash);
         tap('bcChange', () => openForm(false, account()));
         tap('bcRetry', retrySaved);
@@ -446,7 +493,7 @@
         fillCountries();
         BYD.i18n.onChange(() => {
             // These keep the words of the old language.
-            note = sent ? { kind: 'wait', text: ts('err_time') } : null;
+            note = unanswered() || (need.password ? refusal('signin') : need.pin ? refusal('pin_rejected') : null);
             lights = null;
             fillCountries();
             draw();
@@ -454,7 +501,15 @@
         nameAdvancedTile();
         // The car app has its texts before the menu script has made the switch.
         document.addEventListener('app-shell:ready', nameAdvancedTile);
-        window.addEventListener('od:ui-mode', draw);
+        window.addEventListener('od:ui-mode', () => {
+            // Classic can change the account: what was said was about the one before.
+            if (!mode()) {
+                lights = null;
+                need = {};
+                note = unanswered();
+            }
+            draw();
+        });
         // The phone can take the account while the page is in the background.
         document.addEventListener('visibilitychange', () => {
             if (!document.hidden && mode() && !busy && !sent) load().then(draw);
