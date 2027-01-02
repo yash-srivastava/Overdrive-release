@@ -9420,6 +9420,8 @@ public class CameraDaemon {
                 log("Clearing safeZoneSuppressed flag on ACC ON (was set during last sentry suppression)");
                 safeZoneSuppressed = false;
             }
+            // Always: the daemon may have restarted since the safe zone stopped Sentry.
+            com.overdrive.app.server.timeline.TimelineJournal.safeZone(false);
 
             // Recreate app context if it was broken (system server was dead during init).
             // createAppContext() can block, but no transition monitor is held; a newer

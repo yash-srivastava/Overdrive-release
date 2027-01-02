@@ -29,6 +29,7 @@ import java.util.Map;
 public final class TimelineJournal {
 
     public static final String KIND_SURVEILLANCE = "surveillance";
+    private static final String SAFE_ZONE = "safe_zone";
     public static final String KIND_POWER = "power";
     public static final String KIND_DAEMON = "daemon";
     public static final String KIND_STORAGE = "storage";
@@ -171,6 +172,11 @@ public final class TimelineJournal {
 
     public static void surveillanceOn() {
         note(KIND_SURVEILLANCE, "on", null, null);
+    }
+
+    /** Entering a safe zone stopped Sentry; later, the zone no longer applies or the car is on. */
+    public static void safeZone(boolean stopped) {
+        note(KIND_SURVEILLANCE, stopped ? "off" : "on", SAFE_ZONE, null);
     }
 
     /** One road detection; UNKNOWN hazards are skipped. */
@@ -531,7 +537,8 @@ public final class TimelineJournal {
 
     /**
      * Journal rows (any order) to state intervals. "on" closes its kind; surveillance on and
-     * the next trip start also close an open power interval.
+     * the next trip start also close an open power interval. A surveillance "on" with reason
+     * safe_zone only closes a safe_zone interval.
      */
     static List<Interval> intervals(List<Entry> rows, List<Long> tripStarts) {
         List<Entry> sorted = new ArrayList<>(rows);
@@ -541,6 +548,12 @@ public final class TimelineJournal {
         for (Entry row : sorted) {
             if (!isStateKind(row.kind)) continue;
             if ("on".equals(row.state)) {
+                if (KIND_SURVEILLANCE.equals(row.kind) && SAFE_ZONE.equals(row.reason)) {
+                    // Only the safe zone is over: another reason may still hold, and Sentry may still be off.
+                    Open gap = open.get(row.kind);
+                    if (gap != null && SAFE_ZONE.equals(gap.reason)) close(open, out, row.kind, row.ts);
+                    continue;
+                }
                 close(open, out, row.kind, row.ts);
                 if (KIND_SURVEILLANCE.equals(row.kind)) close(open, out, KIND_POWER, row.ts);
                 continue;
