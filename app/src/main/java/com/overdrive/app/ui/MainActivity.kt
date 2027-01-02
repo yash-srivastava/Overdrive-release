@@ -748,6 +748,7 @@ open class MainActivity : AppCompatActivity(), com.overdrive.app.overlay.SetupGu
                         com.overdrive.app.ui.fragment.VideoPlayerFragment.ARG_VIDEO_TITLE,
                         com.overdrive.app.ui.util.RecordingUiText.headline(this@MainActivity, clip),
                     )
+                    com.overdrive.app.ui.fragment.VideoPlayerFragment.putWatchMarks(this, listOf(clip))
                 })
             }
         }, "OpenSentryClip").start()

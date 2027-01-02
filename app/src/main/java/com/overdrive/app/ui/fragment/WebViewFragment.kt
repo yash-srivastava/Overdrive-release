@@ -1467,6 +1467,7 @@ class WebViewFragment : Fragment() {
                                 com.overdrive.app.ui.fragment.VideoPlayerFragment.ARG_VIDEO_TITLE,
                                 resolved.file.name
                             )
+                            com.overdrive.app.ui.fragment.VideoPlayerFragment.putWatchMarks(this, listOf(resolved))
                         }
                         nav.navigate(R.id.action_global_videoPlayer, bundle)
                     } else {
