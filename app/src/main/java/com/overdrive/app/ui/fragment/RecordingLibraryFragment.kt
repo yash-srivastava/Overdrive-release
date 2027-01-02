@@ -1599,6 +1599,7 @@ class RecordingLibraryFragment : Fragment() {
                     putStringArray(VideoPlayerFragment.ARG_PLAYLIST_TITLES, titles)
                     putInt(VideoPlayerFragment.ARG_PLAYLIST_INDEX, idx.coerceAtLeast(0))
                     VideoPlayerFragment.putCameraSources(this, ordered, advancedOptions)
+                    VideoPlayerFragment.putWatchMarks(this, ordered)
                 }
             }
             androidx.navigation.fragment.NavHostFragment.findNavController(this)

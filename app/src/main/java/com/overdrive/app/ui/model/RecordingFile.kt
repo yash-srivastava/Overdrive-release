@@ -55,6 +55,9 @@ data class RecordingFile(
     // Stable server identity and action URLs. Null for direct-filesystem rows
     // and daemons predating the volume-aware v4 index.
     val recordingId: String? = null,
+    /** Kept by the daemon with the watched mark. */
+    val mp4Mtime: Long = 0L,
+    val watched: Boolean = false,
     val videoUrl: String? = null,
     val thumbnailUrl: String? = null,
     val deleteUrl: String? = null,

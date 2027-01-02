@@ -427,6 +427,12 @@ object RecordingsApiClient {
         JSONObject().put("section", "recordings").put("data", JSONObject().put("listGroupBy", group))
     )?.optBoolean("success", false) == true
 
+    /** The clip was played: the same mark as the timeline and the web player save. */
+    fun markWatched(clip: WatchedClip): Boolean = daemonJson(
+        "/api/recordings/id/${enc(clip.id)}/watched",
+        JSONObject().put("sizeBytes", clip.sizeBytes).put("mp4Mtime", clip.mp4Mtime)
+    )?.optBoolean("success", false) == true
+
     /** POST /api/recordings/delete-events: each event's 360° video, then the dashcam front videos listed. */
     data class DeleteEventsResult(val deleted: Int, val failed: Int, val partial: Int, val firstStatus: String?)
 
@@ -845,6 +851,8 @@ object RecordingsApiClient {
             bucketLabel = bucketLabel,
             storageType = storageType,
             recordingId = rec.optString("id").takeIf { it.isNotEmpty() },
+            mp4Mtime = rec.optLong("mp4Mtime", 0L),
+            watched = rec.optBoolean("watched", false),
             videoUrl = videoUrl?.let(::absoluteUrl),
             thumbnailUrl = thumbnailUrl?.let(::absoluteUrl),
             deleteUrl = rec.optString("deleteUrl").takeIf { it.isNotEmpty() }?.let(::absoluteUrl),

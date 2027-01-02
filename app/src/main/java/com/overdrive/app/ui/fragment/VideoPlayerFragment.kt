@@ -19,7 +19,10 @@ import android.widget.TextView
 import androidx.fragment.app.Fragment
 import androidx.navigation.fragment.findNavController
 import com.overdrive.app.R
+import com.overdrive.app.ui.util.PlayedTime
 import com.overdrive.app.ui.util.PlayerCameraSwitch
+import com.overdrive.app.ui.util.RecordingsApiClient
+import com.overdrive.app.ui.util.WatchedClip
 import com.overdrive.app.ui.view.EventTimelineView
 import com.overdrive.app.ui.view.ZoomableVideoView
 import com.overdrive.app.util.RecordingSizeFormatter
@@ -82,6 +85,13 @@ class VideoPlayerFragment : Fragment() {
                 ordered.map { it.partners.firstOrNull()?.offsetMs ?: 0L }.toLongArray())
             args.putBoolean(ARG_SHOW_FILE_NAME, showFileName)
         }
+        private const val ARG_WATCH_MARKS = "watch_marks"
+        private val marksSent = java.util.Collections.synchronizedSet(HashSet<String>())
+
+        /** So that [clips] (the playlist in its order, or the only clip) are marked as watched once played. */
+        fun putWatchMarks(args: Bundle, clips: List<com.overdrive.app.ui.model.RecordingFile>) =
+            args.putStringArray(ARG_WATCH_MARKS, clips.map(WatchedClip::toArg).toTypedArray())
+
         /** Clip not written by OverDrive: no event sidecar and no camera-mosaic quadrants. */
         const val ARG_EXTERNAL_SOURCE = "external_source"
         private const val SEEK_UPDATE_MS = 250L
@@ -191,6 +201,8 @@ class VideoPlayerFragment : Fragment() {
 
     private val handler = Handler(Looper.getMainLooper())
     private var isUserSeeking = false
+    private var watchMarks: Array<String> = emptyArray()
+    private val played = PlayedTime(SEEK_UPDATE_MS)
     private var timelineExecutor: ExecutorService? = null
     private var timelineGeneration: Int = 0
     /** Event markers are loaded for the current clip, so scrubber taps can snap to them. */
@@ -212,6 +224,7 @@ class VideoPlayerFragment : Fragment() {
         override fun run() {
             if (!isUserSeeking && videoView.isPlaying) {
                 val pos = videoView.currentPosition
+                if (played.tick(pos.toLong(), videoView.duration.toLong())) markWatched()
                 seekBar.progress = pos
                 tvCurrentTime.text = formatTime(pos)
                 eventTimeline.setPlayhead(pos.toLong())
@@ -304,6 +317,7 @@ class VideoPlayerFragment : Fragment() {
         playlistPaths = arguments?.getStringArray(ARG_PLAYLIST_PATHS) ?: emptyArray()
         playlistTitles = arguments?.getStringArray(ARG_PLAYLIST_TITLES) ?: emptyArray()
         playlistIndex = arguments?.getInt(ARG_PLAYLIST_INDEX, -1) ?: -1
+        watchMarks = arguments?.getStringArray(ARG_WATCH_MARKS) ?: emptyArray()
         frontPaths = arguments?.getStringArray(ARG_PLAYLIST_FRONT_PATHS) ?: emptyArray()
         frontOffsets = arguments?.getLongArray(ARG_PLAYLIST_FRONT_OFFSETS) ?: LongArray(0)
         showFileName = arguments?.getBoolean(ARG_SHOW_FILE_NAME, false) ?: false
@@ -379,6 +393,23 @@ class VideoPlayerFragment : Fragment() {
         videoView.resetLensDewarp()
         setupVideoPlayer(path)
         loadEventTimeline(path)
+    }
+
+    /** Either camera counts for the clip. */
+    private fun markWatched() {
+        val index = playlistIndex.coerceAtLeast(0)
+        if (currentPath != playlistPaths.getOrElse(index) { currentPath } && currentPath != frontFor(index)) return
+        val mark = watchMarks.getOrElse(index) { "" }
+        val clip = WatchedClip.fromArg(mark) ?: return
+        if (!marksSent.add(mark)) return
+        Thread({
+            // The index can be busy for a moment: same delays as the web player. Then the next viewing tries again.
+            val saved = longArrayOf(0, 1_000, 2_000, 4_000).any { wait ->
+                Thread.sleep(wait)
+                RecordingsApiClient.markWatched(clip)
+            }
+            if (!saved) marksSent.remove(mark)
+        }, "ClipWatched").start()
     }
 
     private fun frontFor(index: Int): String? = frontPaths.getOrNull(index)?.takeIf { it.isNotEmpty() }
@@ -662,6 +693,7 @@ class VideoPlayerFragment : Fragment() {
             if (videoView.shouldAutoResume()) {
                 videoView.start()
                 refreshPlayPauseButton(true)
+                played.reset()
                 handler.post(updateRunnable)
                 scheduleOverlayHide()
             } else {
@@ -671,6 +703,9 @@ class VideoPlayerFragment : Fragment() {
         }
 
         videoView.setOnCompletionListener {
+            // The end of a short clip comes between two ticks.
+            val end = videoView.duration.toLong()
+            if (played.tick(end, end)) markWatched()
             refreshPlayPauseButton(false)
             handler.removeCallbacks(updateRunnable)
             handler.removeCallbacks(hideOverlayRunnable)
@@ -711,6 +746,7 @@ class VideoPlayerFragment : Fragment() {
                 videoView.start()
                 refreshPlayPauseButton(true)
                 handler.removeCallbacks(updateRunnable)
+                played.reset()
                 handler.post(updateRunnable)
                 scheduleOverlayHide()
             }
@@ -774,7 +810,10 @@ class VideoPlayerFragment : Fragment() {
                     eventTimeline.setPlayhead(progress.toLong())
                 }
             }
-            override fun onStartTrackingTouch(sb: SeekBar?) { isUserSeeking = true }
+            override fun onStartTrackingTouch(sb: SeekBar?) {
+                isUserSeeking = true
+                played.reset()
+            }
             override fun onStopTrackingTouch(sb: SeekBar?) {
                 isUserSeeking = false
                 videoView.seekTo(sb?.progress ?: 0)
@@ -784,6 +823,7 @@ class VideoPlayerFragment : Fragment() {
         eventTimeline.setOnSeekRequestedListener { positionMs ->
             if (videoView.duration > 0) {
                 val target = positionMs.coerceIn(0L, videoView.duration.toLong()).toInt()
+                played.reset()
                 videoView.seekTo(target)
                 seekBar.progress = target
                 tvCurrentTime.text = formatTime(target)
@@ -1112,6 +1152,7 @@ class VideoPlayerFragment : Fragment() {
         }
         videoView.start()
         refreshPlayPauseButton(true)
+        played.reset()
         handler.post(updateRunnable)
         scheduleOverlayHide()
     }
