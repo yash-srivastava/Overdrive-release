@@ -2489,6 +2489,7 @@ public class SurveillanceApiHandler {
                         
                         if (!withinWindow && currentlyActive) {
                             CameraDaemon.log("SCHEDULE: Immediately stopping surveillance (outside new schedule window)");
+                            com.overdrive.app.server.timeline.TimelineJournal.reasonHint("schedule_end");
                             CameraDaemon.disableSurveillance();
                         } else if (withinWindow && !currentlyActive 
                                 && !com.overdrive.app.monitor.AccMonitor.isAccOn()

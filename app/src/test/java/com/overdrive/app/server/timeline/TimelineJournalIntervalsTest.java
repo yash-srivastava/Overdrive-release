@@ -35,6 +35,17 @@ public class TimelineJournalIntervalsTest {
     }
 
     @Test
+    public void safeZoneEndsWithTheZoneAndHidesNoOtherReason() {
+        assertEquals(Arrays.asList("surveillance:off/safe_zone[100..200)", "surveillance:off/user_off[300..400)"),
+                describe(TimelineJournal.intervals(Arrays.asList(
+                        row(100, "surveillance", "off", "safe_zone"),
+                        row(200, "surveillance", "on", "safe_zone"),
+                        row(300, "surveillance", "off", "user_off"),
+                        row(350, "surveillance", "on", "safe_zone"),
+                        row(400, "surveillance", "on", null)), null)));
+    }
+
+    @Test
     public void tripStartsAreStrictAndCanCloseOpenTail() {
         List<TimelineJournal.Entry> rows = Arrays.asList(
                 row(100, "power", "off", "one"),

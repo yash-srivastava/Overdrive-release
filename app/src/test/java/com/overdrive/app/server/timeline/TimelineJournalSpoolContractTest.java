@@ -13,9 +13,11 @@ import java.nio.file.Paths;
 import java.util.Arrays;
 import java.util.List;
 
+import com.overdrive.app.config.SourceTextForTest;
+
 import org.junit.Test;
 
-/** Guards the short spool lock scope without requiring a running camera daemon. */
+/** Guards the short spool lock scope and who tells the journal, without requiring a running camera daemon. */
 public class TimelineJournalSpoolContractTest {
 
     @Test
@@ -49,6 +51,22 @@ public class TimelineJournalSpoolContractTest {
         assertEquals(124L, restored.get(1).ts);
         assertNull(restored.get(1).reason);
         assertNull(restored.get(1).extra);
+    }
+
+    @Test
+    public void automaticSentryStopsGiveTheirReason() throws IOException {
+        String zones = SourceTextForTest.withoutComments(readRepositoryFile(
+                "app/src/main/java/com/overdrive/app/surveillance/SafeLocationManager.java"));
+        assertTrue(between(zones, "pipeline.isSurveillanceMode()) {", "} else {").contains("TimelineJournal.safeZone(true);"));
+        assertTrue(SourceTextForTest.body(zones, "private void onLeftSafeZone()").contains("TimelineJournal.safeZone(false);"));
+        String daemon = SourceTextForTest.withoutComments(readRepositoryFile(
+                "app/src/main/java/com/overdrive/app/daemon/CameraDaemon.java"));
+        assertTrue(between(daemon, "if (safeZoneSuppressed) {", "isContextBroken()")
+                .replaceAll("\\s+", "").contains("safeZoneSuppressed=false;}com.overdrive.app.server.timeline.TimelineJournal.safeZone(false);"));
+        String hours = SourceTextForTest.withoutComments(readRepositoryFile(
+                "app/src/main/java/com/overdrive/app/server/SurveillanceApiHandler.java"));
+        assertTrue(between(hours, "if (!withinWindow && currentlyActive) {", "CameraDaemon.disableSurveillance();")
+                .contains("TimelineJournal.reasonHint(\"schedule_end\");"));
     }
 
     private static String between(String source, String start, String end) {

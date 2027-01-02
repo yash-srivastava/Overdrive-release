@@ -393,6 +393,8 @@ public class SafeLocationManager {
             // sentry.disable() + currentMode=Mode.IDLE; it does not touch
             // the camera handle. The pipeline stays alive; the next
             // safe-zone exit re-arms sentry on the live pipeline.
+            // Not CameraDaemon.disableSurveillance(), so the timeline is told here.
+            com.overdrive.app.server.timeline.TimelineJournal.safeZone(true);
             pipeline.disableSurveillance();
             boolean dilink4 = false;
             try {
@@ -425,6 +427,7 @@ public class SafeLocationManager {
         CameraDaemon.log(TAG + ": LEFT safe zone — resuming surveillance");
         if (CameraDaemon.isSafeZoneSuppressed()) {
             CameraDaemon.setSafeZoneSuppressed(false);
+            com.overdrive.app.server.timeline.TimelineJournal.safeZone(false);
             // Check persisted config — only restart if user actually wants surveillance
             if (com.overdrive.app.config.UnifiedConfigManager.isSurveillanceEnabled()) {
                 CameraDaemon.enableSurveillance();   // fires OEM recalc internally
