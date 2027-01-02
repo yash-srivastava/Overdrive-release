@@ -554,6 +554,8 @@ public class GpuMosaicRecorder {
      * @param encoder Hardware encoder that provides the input surface
      */
     public void init(EGLCore eglCore, HardwareEventRecorderGpu encoder) {
+        // Retire the previous writer before replacing the encoder or its timestamp floor.
+        if (cpuLane != null) stopCpuLane();
         // Reuse GL objects only within their owning EGLCore; a new context drops
         // the old names (its owner tears that context down).
         boolean sameGlContext = eglCore != null && glResourcesEglCore == eglCore;
@@ -2125,11 +2127,7 @@ public class GpuMosaicRecorder {
     public void release() {
         cpuOverlayClosingEncoder = null;
         recording = false;
-        CpuLane lane = cpuLane;
-        cpuLane = null;
-        if (lane != null && !lane.stop(1000)) {
-            logger.warn("CPU recording thread still copying after 1 s; releasing anyway");
-        }
+        if (cpuLane != null) stopCpuLane();
         
         if (programId != 0) {
             GlUtil.deleteProgram(programId);
@@ -2201,6 +2199,17 @@ public class GpuMosaicRecorder {
         return null;
     }
 
+    private void stopCpuLane() {
+        CpuLane lane;
+        synchronized (cpuLaneLock) {
+            lane = cpuLane;
+            cpuLane = null;
+        }
+        if (lane != null && !lane.stop(1000)) {
+            logger.warn("CPU recording thread still copying after 1 s; releasing anyway");
+        }
+    }
+
     private void initCpuEngine() {
         // Free GL objects left by an earlier GPU-engine init of this recorder.
         if (programId != 0) {
@@ -2228,8 +2237,6 @@ public class GpuMosaicRecorder {
         cpuCodecErrors = 0;
         cpuMissingFrames = 0;
         cpuSrcX = cpuStripColumns(quadrantStripOffsetX, viewportWidth * 2, viewportWidth / 2);
-        CpuLane oldLane = cpuLane;
-        if (oldLane != null) oldLane.stop(1000);
         CpuLane lane = new CpuLane();
         cpuLane = lane;
         lane.start();
@@ -2276,7 +2283,7 @@ public class GpuMosaicRecorder {
         if (frame == null) {
             // A camera path that never binds an Image can't feed this engine.
             if (++cpuMissingFrames >= 30) {
-                failCpuEngine(RecordingEngine.WHY_FRAMES_UNREADABLE, "no CPU frames from this camera path");
+                failCpuEngine(lane, RecordingEngine.WHY_FRAMES_UNREADABLE, "no CPU frames from this camera path");
             }
             return;
         }
@@ -2305,7 +2312,7 @@ public class GpuMosaicRecorder {
         // A DiLink 4 layout setting only the shader renders: never record a wrong frame.
         String incompatible = cpuIncompatibleReason();
         if (incompatible != null) {
-            failCpuEngine(incompatible, "a DiLink 4 camera setting needs the GPU");
+            failCpuEngine(lane, incompatible, "a DiLink 4 camera setting needs the GPU");
             return;
         }
 
@@ -2336,13 +2343,14 @@ public class GpuMosaicRecorder {
     }
 
     /** CPU recording thread: one frame into the encoder. */
-    private void writeCpuFrame(CpuGridWriter w, CpuFrameJob job) {
+    private void writeCpuFrame(CpuLane lane, CpuFrameJob job) {
         HardwareEventRecorderGpu enc = encoder;
-        if (!cpuEngine || cpuEngineFailed || enc == null) return;
+        if (cpuLane != lane || !cpuEngine || cpuEngineFailed || enc == null) return;
+        CpuGridWriter w = lane.writer;
         long start = System.nanoTime();
         long cpuStart = android.os.Debug.threadCpuTimeNanos();
         if (!w.bindSource(job.source.image)) {
-            failCpuEngine(RecordingEngine.WHY_FRAMES_UNREADABLE, w.error);
+            failCpuEngine(lane, RecordingEngine.WHY_FRAMES_UNREADABLE, w.error);
             return;
         }
         // A windshield frame the CPU can't read falls back to the 360 front too.
@@ -2358,63 +2366,26 @@ public class GpuMosaicRecorder {
 
         int result;
         try {
-            result = enc.queueCpuFrame(w, ptsNs / 1000L, job.rawLens);
+            result = enc.queueCpuFrame(w, ptsNs / 1000L, job.rawLens, lane);
         } finally {
             w.releaseSource();
             w.job = null;
             cpuOverlayPublication.release();
         }
 
-        switch (result) {
-            case HardwareEventRecorderGpu.CPU_FRAME_QUEUED:
-                lastSwappedPtsNs = ptsNs;
-                cpuCodecErrors = 0;
-                cpuQueued++;
-                long lagNs = System.nanoTime() - job.ptsNs;  // capture to encoder input
-                PipelineStats.timing(PipelineStats.CODEC_INPUT, lagNs);
-                if (lagNs > cpuWorstLagNs) cpuWorstLagNs = lagNs;
-                if (recording) {
-                    frameCount++;
-                }
-                break;
-            case HardwareEventRecorderGpu.CPU_FRAME_NO_BUFFER:
-                PipelineStats.count(PipelineStats.NO_BUFFER);
-                cpuNoBuffer++;
-                break;
-            case HardwareEventRecorderGpu.CPU_FRAME_BUSY:
-                PipelineStats.count(PipelineStats.BUSY);
-                cpuBusy++;
-                break;
-            case HardwareEventRecorderGpu.CPU_FRAME_WRITE_FAILED:
-                PipelineStats.count(PipelineStats.INPUT_FAILED);
-                // A rejected ImageWriter image means buffer input, not the GPU engine.
-                if (!w.sourceRejected && enc.failWriterInput("frame write rejected: " + w.error)) {
-                    needsReinit = true;
-                    return;
-                }
-                failCpuEngine(w.sourceRejected
-                        ? RecordingEngine.WHY_FRAMES_UNREADABLE
-                        : RecordingEngine.WHY_CODEC_REJECTED,
-                    w.error);
-                return;
-            case HardwareEventRecorderGpu.CPU_FRAME_INPUT_FALLBACK:
-                needsReinit = true;  // the encoder re-inits with buffer input
-                return;
-            default:
-                if (++cpuCodecErrors >= SURFACE_ERROR_REINIT_THRESHOLD) {
-                    logger.error("Encoder rejected " + cpuCodecErrors
-                        + " CPU frames in a row, requesting reinit");
-                    cpuCodecErrors = 0;
-                    needsReinit = true;
-                }
-                break;
+        long now = System.nanoTime();
+        long elapsedNs = now - start;
+        if (!commitCpuFrame(lane, enc, result, ptsNs, elapsedNs)) return;
+        if (result == HardwareEventRecorderGpu.CPU_FRAME_QUEUED) {
+            long lagNs = now - job.ptsNs;  // capture to encoder input
+            PipelineStats.timing(PipelineStats.CODEC_INPUT, lagNs);
+            if (lagNs > cpuWorstLagNs) cpuWorstLagNs = lagNs;
+        } else if (result == HardwareEventRecorderGpu.CPU_FRAME_NO_BUFFER) {
+            PipelineStats.count(PipelineStats.NO_BUFFER);
+        } else if (result == HardwareEventRecorderGpu.CPU_FRAME_BUSY) {
+            PipelineStats.count(PipelineStats.BUSY);
         }
-
-        long elapsedNs = System.nanoTime() - start;
-        lastDrawDurationNs = elapsedNs;
         CameraLoadProbe.noteDraw(elapsedNs);
-        if (elapsedNs > maxDrawDurationNs) consecutiveSlowFrames++;
-        else consecutiveSlowFrames = 0;
         if (elapsedNs > cpuWorstTotalNs) {
             cpuWorstTotalNs = elapsedNs;
             cpuWorstComposeNs = w.composeNs;
@@ -2441,18 +2412,80 @@ public class GpuMosaicRecorder {
         }
     }
 
-    private final Object cpuFailLock = new Object();
+    // Only the lane handoff and state commits. Never held over a queue, callback or join.
+    private final Object cpuLaneLock = new Object();
+
+    /** A result can arrive after a timed-out join, including a failed write or a stale PTS. */
+    private boolean commitCpuFrame(CpuLane lane, HardwareEventRecorderGpu enc, int result,
+                                   long ptsNs, long elapsedNs) {
+        CpuGridWriter w = lane.writer;
+        boolean writerRejected = false;
+        boolean codecRejected = false;
+        synchronized (cpuLaneLock) {
+            if (cpuLane != lane) return false;
+            switch (result) {
+                case HardwareEventRecorderGpu.CPU_FRAME_QUEUED:
+                    lastSwappedPtsNs = ptsNs;
+                    cpuCodecErrors = 0;
+                    cpuQueued++;
+                    if (recording) frameCount++;
+                    break;
+                case HardwareEventRecorderGpu.CPU_FRAME_NO_BUFFER:
+                    cpuNoBuffer++;
+                    break;
+                case HardwareEventRecorderGpu.CPU_FRAME_BUSY:
+                    cpuBusy++;
+                    break;
+                case HardwareEventRecorderGpu.CPU_FRAME_WRITE_FAILED:
+                    // A rejected ImageWriter image means buffer input, not the GPU engine.
+                    writerRejected = !w.sourceRejected && enc.markWriterInputFailed("frame write rejected: " + w.error);
+                    if (writerRejected) needsReinit = true;
+                    break;
+                case HardwareEventRecorderGpu.CPU_FRAME_INPUT_FALLBACK:
+                    needsReinit = true;
+                    return false;
+                default:
+                    if (++cpuCodecErrors >= SURFACE_ERROR_REINIT_THRESHOLD) {
+                        cpuCodecErrors = 0;
+                        needsReinit = true;
+                        codecRejected = true;
+                    }
+                    break;
+            }
+            if (result != HardwareEventRecorderGpu.CPU_FRAME_WRITE_FAILED) {
+                lastDrawDurationNs = elapsedNs;
+                if (elapsedNs > maxDrawDurationNs) consecutiveSlowFrames++;
+                else consecutiveSlowFrames = 0;
+            }
+        }
+        if (result == HardwareEventRecorderGpu.CPU_FRAME_WRITE_FAILED) {
+            PipelineStats.count(PipelineStats.INPUT_FAILED);
+            if (writerRejected) {
+                logger.warn("ImageWriter frame rejected (" + w.error + "), falling back to buffer input");
+            } else {
+                failCpuEngine(lane, w.sourceRejected
+                        ? RecordingEngine.WHY_FRAMES_UNREADABLE
+                        : RecordingEngine.WHY_CODEC_REJECTED, w.error);
+            }
+            return false;
+        }
+        if (codecRejected) {
+            logger.error("Encoder rejected " + SURFACE_ERROR_REINIT_THRESHOLD
+                + " CPU frames in a row, requesting reinit");
+        }
+        return true;
+    }
 
     /** Camera or CPU recording thread; the listener hears about it once. */
-    private void failCpuEngine(String reason, String detail) {
-        synchronized (cpuFailLock) {
-            if (cpuEngineFailed) return;
+    private void failCpuEngine(CpuLane lane, String reason, String detail) {
+        synchronized (cpuLaneLock) {
+            if (cpuLane != lane || cpuEngineFailed) return;
             cpuEngineFailed = true;
         }
         logger.warn("CPU recording engine stopped (" + reason + ": " + detail
             + ") — switching recording to the GPU engine");
         java.util.function.Consumer<String> listener = cpuEngineFailureListener;
-        if (listener != null) {
+        if (listener != null && cpuLane == lane) {
             try {
                 listener.accept(reason);
             } catch (Throwable t) {
@@ -2706,13 +2739,18 @@ public class GpuMosaicRecorder {
      * CPU_LANE_DEPTH wait in order; a full queue drops its oldest frame, whose
      * images go back at once.
      */
-    private final class CpuLane implements Runnable {
+    private final class CpuLane implements Runnable, java.util.function.BooleanSupplier {
         private final Object lock = new Object();
         private final CpuGridWriter writer = new CpuGridWriter();
         private final Thread thread = com.overdrive.app.daemon.DaemonThreads.thread("CpuRecordLane", com.overdrive.app.daemon.DaemonThreads.Work.CAMERA, this);
         private final java.util.ArrayDeque<CpuFrameJob> waiting =
             new java.util.ArrayDeque<>(CPU_LANE_DEPTH);  // guarded by lock
         private boolean running = true;  // guarded by lock
+
+        @Override
+        public boolean getAsBoolean() {
+            return cpuLane == this;
+        }
 
         void start() {
             thread.setDaemon(true);
@@ -2786,7 +2824,7 @@ public class GpuMosaicRecorder {
                     job = waiting.pollFirst();
                 }
                 try {
-                    writeCpuFrame(writer, job);
+                    writeCpuFrame(this, job);
                 } catch (Throwable t) {
                     logger.warn("CPU frame failed: " + t);
                 } finally {

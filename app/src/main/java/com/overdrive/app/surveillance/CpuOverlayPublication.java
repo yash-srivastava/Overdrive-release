@@ -1,6 +1,7 @@
 package com.overdrive.app.surveillance;
 
 import java.nio.ByteBuffer;
+import java.util.concurrent.atomic.AtomicReference;
 
 /** Ownership and generation of the three CPU overlay table slots. */
 final class CpuOverlayPublication {
@@ -20,6 +21,7 @@ final class CpuOverlayPublication {
 
     private volatile int generation;
     private volatile Table front;
+    private final AtomicReference<Thread> reader = new AtomicReference<>();
     private volatile int hazard = -1;
 
     int generation() {
@@ -34,18 +36,25 @@ final class CpuOverlayPublication {
     }
 
     ByteBuffer acquire(int expectedGeneration, boolean strip) {
-        Table table;
-        do {
-            if (expectedGeneration != generation) return null;
-            table = front;
-            if (table == null || table.strip != strip) return null;
+        // A replacement lane can start before the old one exits. Only one slot can be pinned.
+        if (expectedGeneration != generation) return null;
+        if (!reader.compareAndSet(null, Thread.currentThread())) return null;
+        while (true) {
+            Table table = front;
+            if (table == null || table.strip != strip) break;
             hazard = table.slot;
-        } while (table != front);
-        return expectedGeneration == generation ? table.pixels : null;
+            if (expectedGeneration != generation) break;
+            if (table == front) return table.pixels;
+        }
+        release();
+        return null;
     }
 
     void release() {
+        // A busy encoder skips acquire() but still runs the queue's finally block.
+        if (reader.get() != Thread.currentThread()) return;
         hazard = -1;
+        reader.set(null);
     }
 
     synchronized int freeSlot() {

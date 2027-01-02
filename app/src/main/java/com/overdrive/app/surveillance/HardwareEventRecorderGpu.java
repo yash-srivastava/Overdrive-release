@@ -3853,11 +3853,18 @@ public class HardwareEventRecorderGpu {
      * {@code rawLens}: raw grid tiles for a player to dewarp (overlay only as the opaque strip).
      */
     public int queueCpuFrame(CpuFrameWriter writer, long ptsUs, boolean rawLens) {
+        return queueCpuFrame(writer, ptsUs, rawLens, null);
+    }
+
+    int queueCpuFrame(CpuFrameWriter writer, long ptsUs, boolean rawLens,
+                      java.util.function.BooleanSupplier currentLane) {
         if (!cpuInputOpen || !cpuInputLock.tryLock()) return CPU_FRAME_BUSY;
         try {
+            // Recovery may reuse this encoder. Bind both handles before validating the lane.
             MediaCodec codec = encoder;
-            if (!cpuInputOpen || codec == null) return CPU_FRAME_BUSY;
             ImageWriter iw = imageWriter;
+            if (currentLane != null && !currentLane.getAsBoolean()) return CPU_FRAME_BUSY;
+            if (!cpuInputOpen || codec == null) return CPU_FRAME_BUSY;
             if (iw != null) return queueWriterFrame(iw, writer, ptsUs, rawLens);
             int index = codec.dequeueInputBuffer(0);
             if (index < 0) return CPU_FRAME_NO_BUFFER;
@@ -3970,11 +3977,18 @@ public class HardwareEventRecorderGpu {
      * Returns false when this encoder is not on ImageWriter input.
      */
     public boolean failWriterInput(String why) {
+        boolean failed = writerFailed;
+        if (!markWriterInputFailed(why)) return false;
+        if (!failed) logger.warn("ImageWriter input failed (" + why + ") — falling back to buffer input");
+        return true;
+    }
+
+    // The recorder commits a write rejection with its lane check and logs after unlocking.
+    boolean markWriterInputFailed(String why) {
         if (!writerSession) return false;
         if (!writerFailed) {
             writerFailed = true;
             writerInputBlock = why;
-            logger.warn("ImageWriter input failed (" + why + ") — falling back to buffer input");
         }
         return true;
     }
@@ -4099,17 +4113,25 @@ public class HardwareEventRecorderGpu {
     }
 
     private void closeCpuInput() {
-        boolean locked = false;
-        try {
-            // A frame copy holds the lock ~10 ms. Waiting past the 3 s GL watchdog means
-            // either the copy finished or the process is already being restarted.
-            locked = cpuInputLock.tryLock(3500, java.util.concurrent.TimeUnit.MILLISECONDS);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
         cpuInputOpen = false;
-        if (locked) cpuInputLock.unlock();
-        else if (cpuInput) logger.warn("CPU input fence timed out; releasing anyway");
+        long deadline = System.nanoTime() + 3_500_000_000L;
+        boolean interrupted = false;
+        try {
+            // A join can restore an interrupt. Still allow the active copy its full deadline.
+            while (!cpuInputLock.tryLock()) {
+                try {
+                    long left = deadline - System.nanoTime();
+                    if (left > 0 && cpuInputLock.tryLock(left, java.util.concurrent.TimeUnit.NANOSECONDS)) break;
+                    if (cpuInput) logger.warn("CPU input fence timed out; releasing anyway");
+                    return;
+                } catch (InterruptedException e) {
+                    interrupted = true;
+                }
+            }
+            cpuInputLock.unlock();
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt();
+        }
     }
 
     private static boolean acceptsFlexibleYuv(MediaCodec codec, String mime) {
